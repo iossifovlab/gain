@@ -24,8 +24,10 @@
 //                        gate (#1431): a would-be abort becomes a
 //                        warning, announced on Zulip. Default false.
 //   - DRY_RUN         — run every pre-flight, build nothing past
-//                        the conda-builder image, publish nothing.
-//                        An already-published tag is reported, not
+//                        the conda-builder image, publish nothing,
+//                        then render the release notes in
+//                        `Publish GitHub release`. An
+//                        already-published tag is reported, not
 //                        rejected. Default false.
 //
 // Gates, in order: the master CI build for the tag's commit passed
@@ -164,10 +166,12 @@ pipeline {
             defaultValue: false,
             description: 'Run every pre-flight (tag checkout, release ' +
                 'notes, master CI gate, conda integration gate, tag ' +
-                'freshness, credentials) and stop: nothing is built ' +
-                'past the conda-builder image and nothing is ' +
-                'published. An already-published tag is reported, ' +
-                'not rejected.',
+                'freshness, credentials), then skip the build and ' +
+                'publish stages: nothing is built past the ' +
+                'conda-builder image and nothing is published. The ' +
+                'dry run renders the release notes as GitHub ' +
+                'Markdown and archives them as release-notes.md. An ' +
+                'already-published tag is reported, not rejected.',
         )
     }
 
@@ -731,7 +735,7 @@ pipeline {
         }
 
         stage('Fetch base-images.lock') {
-            // DRY_RUN stops at the pre-flights.
+            // A DRY_RUN skips this stage.
             when { expression { !params.DRY_RUN } }
             // Pull the digest lockfile from the master build
             // identified above. fingerprintArtifacts:true pairs
@@ -750,7 +754,7 @@ pipeline {
         }
 
         stage('Build wheels + sdists') {
-            // DRY_RUN stops at the pre-flights.
+            // A DRY_RUN skips this stage.
             when { expression { !params.DRY_RUN } }
             // hatch-vcs derives the embedded version from `git
             // describe --tags`; at a tagged commit this resolves
@@ -810,7 +814,7 @@ pipeline {
         }
 
         stage('Build conda packages') {
-            // DRY_RUN stops at the pre-flights.
+            // A DRY_RUN skips this stage.
             when { expression { !params.DRY_RUN } }
             // Reuses the rattler-build flow from the (now-deleted)
             // root multibranch Conda packages stage, with
@@ -852,7 +856,7 @@ pipeline {
         }
 
         stage('Build prod Docker (digest-pinned)') {
-            // DRY_RUN stops at the pre-flights.
+            // A DRY_RUN skips this stage.
             when { expression { !params.DRY_RUN } }
             // Same Dockerfiles the master build uses, but with
             // PYTHON_IMAGE / NODE_IMAGE / HTTPD_IMAGE pinned to
@@ -884,7 +888,7 @@ pipeline {
         }
 
         stage('Publish') {
-            // DRY_RUN stops at the pre-flights. beforeOptions:
+            // A DRY_RUN skips this stage. beforeOptions:
             // otherwise the lock below is taken before `when`
             // is evaluated, and a dry run would queue behind a
             // real publish for nothing.
@@ -1209,12 +1213,56 @@ EOF
             }
         }
 
+        stage('Publish GitHub release') {
+            // Renders the section of TAG_NAME in changes.rst as GitHub
+            // Markdown and archives it as release-notes.md. As in
+            // `Pre-flight: release notes`, the script and the notes
+            // come from origin/master, and the system python3 of the
+            // agent runs the script. This slice runs `publish
+            // --dry-run` only: #2367 adds the call to the GitHub API.
+            //
+            // No `when` guard: a DRY_RUN renders the notes too, so an
+            // operator reads the Markdown before the real release.
+            // Advisory: the packages are published at this point, so
+            // a failure marks the build UNSTABLE and this stage
+            // FAILURE, and the pipeline carries on to Notify. A failure
+            // sets RELEASE_NOTES_NOTE, and Notify adds it to its line.
+            steps {
+                script {
+                    boolean rendered = false
+                    catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                        sh '''
+                            d=.release-notes-publish
+                            rm -rf "$d" release-notes.md
+                            mkdir -p "$d/scripts" "$d/docs/source"
+                            git fetch --no-tags origin +master:refs/remotes/origin/master
+                            git show origin/master:scripts/release_notes.py > "$d/scripts/release_notes.py"
+                            git show origin/master:docs/source/changes.rst > "$d/docs/source/changes.rst"
+                            cd "$d"
+                            /usr/bin/python3 scripts/release_notes.py publish "${TAG_NAME}" --dry-run > release-notes.md
+                            cd ..
+                            mv "$d/release-notes.md" release-notes.md
+                            rm -rf "$d"
+                        '''
+                        archiveArtifacts artifacts: 'release-notes.md'
+                        rendered = true
+                    }
+                    if (!rendered) {
+                        env.RELEASE_NOTES_NOTE = 'release notes: ' +
+                            'UNSTABLE — release-notes.md was not ' +
+                            "rendered, see ${env.BUILD_URL}console"
+                    }
+                }
+            }
+        }
+
         stage('Notify') {
             // A dry run says so and claims no release. A real
             // release's line carries the post-publish smoke result,
             // and an operator override of the conda gate is announced
             // on the same line as the release it let through, so the
-            // audit trail is the releases topic itself.
+            // audit trail is the releases topic itself. A failed
+            // `Publish GitHub release` adds its note to either line.
             steps {
                 script {
                     String message
@@ -1244,6 +1292,9 @@ EOF
                     }
                     if (params.SKIP_CONDA_GATE) {
                         message += " — ⚠️ ${env.CONDA_GATE_NOTE}"
+                    }
+                    if (env.RELEASE_NOTES_NOTE) {
+                        message += " — ⚠️ ${env.RELEASE_NOTES_NOTE}"
                     }
                     zulipSend(topic: 'releases', message: message)
                 }
