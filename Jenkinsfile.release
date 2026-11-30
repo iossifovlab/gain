@@ -1225,23 +1225,33 @@ EOF
             // operator reads the Markdown before the real release.
             // Advisory: the packages are published at this point, so
             // a failure marks the build UNSTABLE and this stage
-            // FAILURE, and the pipeline carries on to Notify.
+            // FAILURE, and the pipeline carries on to Notify. A failure
+            // sets RELEASE_NOTES_NOTE, and Notify adds it to its line.
             steps {
-                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
-                    sh '''
-                        d=.release-notes-publish
-                        rm -rf "$d" release-notes.md
-                        mkdir -p "$d/scripts" "$d/docs/source"
-                        git fetch --no-tags origin +master:refs/remotes/origin/master
-                        git show origin/master:scripts/release_notes.py > "$d/scripts/release_notes.py"
-                        git show origin/master:docs/source/changes.rst > "$d/docs/source/changes.rst"
-                        cd "$d"
-                        /usr/bin/python3 scripts/release_notes.py publish "${TAG_NAME}" --dry-run > release-notes.md
-                        cd ..
-                        mv "$d/release-notes.md" release-notes.md
-                        rm -rf "$d"
-                    '''
-                    archiveArtifacts artifacts: 'release-notes.md'
+                script {
+                    boolean rendered = false
+                    catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                        sh '''
+                            d=.release-notes-publish
+                            rm -rf "$d" release-notes.md
+                            mkdir -p "$d/scripts" "$d/docs/source"
+                            git fetch --no-tags origin +master:refs/remotes/origin/master
+                            git show origin/master:scripts/release_notes.py > "$d/scripts/release_notes.py"
+                            git show origin/master:docs/source/changes.rst > "$d/docs/source/changes.rst"
+                            cd "$d"
+                            /usr/bin/python3 scripts/release_notes.py publish "${TAG_NAME}" --dry-run > release-notes.md
+                            cd ..
+                            mv "$d/release-notes.md" release-notes.md
+                            rm -rf "$d"
+                        '''
+                        archiveArtifacts artifacts: 'release-notes.md'
+                        rendered = true
+                    }
+                    if (!rendered) {
+                        env.RELEASE_NOTES_NOTE = 'release notes: ' +
+                            'UNSTABLE — release-notes.md was not ' +
+                            "rendered, see ${env.BUILD_URL}console"
+                    }
                 }
             }
         }
@@ -1251,7 +1261,8 @@ EOF
             // release's line carries the post-publish smoke result,
             // and an operator override of the conda gate is announced
             // on the same line as the release it let through, so the
-            // audit trail is the releases topic itself.
+            // audit trail is the releases topic itself. A failed
+            // `Publish GitHub release` adds its note to either line.
             steps {
                 script {
                     String message
@@ -1281,6 +1292,9 @@ EOF
                     }
                     if (params.SKIP_CONDA_GATE) {
                         message += " — ⚠️ ${env.CONDA_GATE_NOTE}"
+                    }
+                    if (env.RELEASE_NOTES_NOTE) {
+                        message += " — ⚠️ ${env.RELEASE_NOTES_NOTE}"
                     }
                     zulipSend(topic: 'releases', message: message)
                 }

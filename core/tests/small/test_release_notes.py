@@ -315,6 +315,37 @@ def test_markdown_links_an_issue_role_to_the_issue(
     )
 
 
+def test_markdown_keeps_the_text_before_the_first_bullet(
+    release_notes: ModuleType,
+) -> None:
+    text = textwrap.dedent("""\
+        * 2026.12.0
+            This release drops
+            ``Python 3.11``.
+
+            * GRR: a new statistic.
+    """)
+
+    markdown = release_notes.to_markdown(text, "2026.12.0")
+
+    assert markdown == (
+        "This release drops `Python 3.11`.\n\n- GRR: a new statistic.\n")
+
+
+def test_markdown_refuses_an_unknown_role_before_the_first_bullet(
+    release_notes: ModuleType,
+) -> None:
+    text = textwrap.dedent("""\
+        * 2026.12.0
+            See :doc:`install`.
+
+            * GRR: a new statistic.
+    """)
+
+    with pytest.raises(ValueError, match=":doc:"):
+        release_notes.to_markdown(text, "2026.12.0")
+
+
 def test_markdown_refuses_an_unknown_role(release_notes: ModuleType) -> None:
     text = textwrap.dedent("""\
         * 2026.12.0
@@ -354,8 +385,14 @@ def test_publish_dry_run_prints_the_body_and_calls_no_network(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     calls: list[object] = []
-    monkeypatch.setattr(
-        urllib.request, "urlopen", lambda *args, **_: calls.append(args))
+
+    def record(*args: object, **_: object) -> None:
+        calls.append(args)
+
+    monkeypatch.setattr(urllib.request, "urlopen", record)
+    # The module fixture loads the script once, before this patch, so
+    # a ``from urllib.request import urlopen`` in it needs its own.
+    monkeypatch.setattr(release_notes, "urlopen", record, raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
 
     code = release_notes.main(
@@ -481,14 +518,34 @@ def test_publish_stage_runs_on_a_dry_run_too() -> None:
 def test_publish_stage_body_is_inside_catch_error_unstable() -> None:
     body = stage_body(require(JENKINSFILE), PUBLISH_STAGE)
 
-    # The first statement of `steps` opens the catchError block.
-    steps = re.search(
-        r"steps\s*\{\s*(?://[^\n]*\s*)*catchError\(([^)]*)\)\s*\{", body)
-    assert steps is not None
-    assert "buildResult: 'UNSTABLE'" in steps.group(1)
-    catch_error = steps.start(1)
-    assert catch_error < body.index("release_notes.py publish")
-    assert catch_error < body.index("archiveArtifacts")
+    catch_error = re.search(r"catchError\(([^)]*)\)\s*\{", body)
+    assert catch_error is not None
+    assert "buildResult: 'UNSTABLE'" in catch_error.group(1)
+    start, end = catch_error.end() - 1, block_end(body, catch_error.end() - 1)
+    assert start < body.index("release_notes.py publish") < end
+    assert start < body.index("archiveArtifacts") < end
+
+
+def block_end(text: str, open_brace: int) -> int:
+    """Return the index of the brace that closes ``text[open_brace]``."""
+    depth = 0
+    for index in range(open_brace, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    raise AssertionError(f"no closing brace for {text[open_brace:][:40]}")
+
+
+def test_notify_names_a_failed_publish_stage() -> None:
+    text = require(JENKINSFILE)
+    publish = stage_body(text, PUBLISH_STAGE)
+    notify = stage_body(text, "Notify")
+
+    assert "env.RELEASE_NOTES_NOTE =" in publish
+    assert notify.count("env.RELEASE_NOTES_NOTE") >= 2
 
 
 def test_publish_stage_runs_a_dry_run_publish_with_the_system_python() -> None:

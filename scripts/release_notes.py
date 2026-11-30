@@ -99,8 +99,10 @@ def to_markdown(text: str, tag: str) -> str:
     becomes a code span. A ``` `text <url>`__ ``` link becomes a
     Markdown link with no whitespace in the URL. An ``:issue:`N```
     role becomes a link to issue N of iossifovlab/gain. Any other role
-    raises ``ReleaseNotesError``, and so does a missing section.
+    raises ``ReleaseNotesError``, and so does a missing section. Text
+    before the first bullet becomes one paragraph above the bullets.
     """
+    intro: list[str] = []
     items: list[tuple[int, str]] = []
     for line in section_lines(text, tag):
         match = _BULLET.match(line)
@@ -109,7 +111,13 @@ def to_markdown(text: str, tag: str) -> str:
         elif line.strip() and items:
             indent, item = items[-1]
             items[-1] = (indent, f"{item} {line.strip()}")
+        elif line.strip():
+            intro.append(line.strip())
     out: list[str] = []
+    if intro:
+        out.append(_inline(" ".join(intro)))
+        if items:
+            out.append("")
     indents: list[int] = []
     for indent, item in items:
         while indents and indents[-1] > indent:
