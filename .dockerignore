@@ -7,6 +7,11 @@
 **/.pytest_cache/
 **/.mypy_cache/
 
+# hatch-vcs generates this version-file, and .gitignore excludes it.
+# Keep it out of every image, so a reused workspace builds the same
+# image as a fresh clone (#2551, #2552).
+core/gain/_version.py
+
 # JS / Angular build artefacts. node_modules in particular is
 # hundreds of MB and is reinstalled inside web_ui's CI image
 # from package-lock.json, so it has no business being shipped
