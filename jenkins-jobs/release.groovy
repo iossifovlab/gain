@@ -62,9 +62,12 @@ pipelineJob('gain-release') {
             false,
             'Run every pre-flight (tag checkout, release notes, ' +
             'master CI gate, conda integration gate, tag freshness, ' +
-            'credentials) and stop: nothing is built past the ' +
-            'conda-builder image and nothing is published. An ' +
-            'already-published tag is reported, not rejected.',
+            'credentials), then skip the build and publish stages: ' +
+            'nothing is built past the conda-builder image and ' +
+            'nothing is published. The dry run renders the release ' +
+            'notes as GitHub Markdown and archives them as ' +
+            'release-notes.md. An already-published tag is ' +
+            'reported, not rejected.',
         )
     }
 
