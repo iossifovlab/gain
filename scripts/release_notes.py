@@ -22,6 +22,7 @@ and the action to stderr, and calls no network. ``publish`` without
 ``--dry-run`` exits 2: #2367 adds the call to the GitHub API.
 """
 import argparse
+import itertools
 import pathlib
 import re
 import sys
@@ -62,17 +63,14 @@ ISSUES_URL = "https://github.com/iossifovlab/gain/issues"
 def section_lines(text: str, tag: str) -> list[str]:
     """Return the lines of the section of ``tag``, less its heading."""
     lines = text.splitlines()
-    starts = [
-        index for index, line in enumerate(lines)
-        if (match := _SECTION.match(line)) and match.group(1) == tag]
-    if not starts:
+    start = next(
+        (index for index, line in enumerate(lines)
+         if (match := _SECTION.match(line)) and match.group(1) == tag),
+        None)
+    if start is None:
         raise ReleaseNotesError(f"release notes: no section for tag {tag}")
-    body: list[str] = []
-    for line in lines[starts[0] + 1:]:
-        if _SECTION.match(line):
-            break
-        body.append(line)
-    return body
+    return list(itertools.takewhile(
+        lambda line: not _SECTION.match(line), lines[start + 1:]))
 
 
 def _inline(text: str) -> str:
