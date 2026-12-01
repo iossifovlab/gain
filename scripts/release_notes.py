@@ -161,7 +161,8 @@ def github_request(
     """Send one call to the GitHub API, return the status and the JSON.
 
     An answer of 400 or more returns its status, as any other answer
-    does. A network failure raises ``urllib.error.URLError``.
+    does. A network failure, or a body that is not JSON, raises
+    ``GitHubError``.
     """
     # The URL is always an https URL of API_URL.
     request = urllib.request.Request(  # ruff: ignore[suspicious-url-open-usage]
@@ -179,6 +180,13 @@ def github_request(
             return response.status, json.loads(data) if data else {}
     except urllib.error.HTTPError as error:
         return error.code, {}
+    except (urllib.error.URLError, TimeoutError) as error:
+        raise GitHubError(
+            f"release notes: {method} {url} failed: {error}") from error
+    except json.JSONDecodeError as error:
+        raise GitHubError(
+            f"release notes: {method} {url} answered a body that is "
+            f"not JSON") from error
 
 
 class GitHubError(RuntimeError):
@@ -200,6 +208,13 @@ def _expect(
     return status, data
 
 
+def _release_id(tag: str, release: dict[str, object]) -> object:
+    if "id" not in release:
+        raise GitHubError(
+            f"release notes: the GitHub release {tag} has no id")
+    return release["id"]
+
+
 def publish(tag: str, body: str, token: str) -> int:
     """Create or update the GitHub release of ``tag`` with ``body``.
 
@@ -214,8 +229,8 @@ def publish(tag: str, body: str, token: str) -> int:
         if status == 200:
             action = "updated"
             _, release = _expect(
-                "PATCH", f"{API_URL}/releases/{release['id']}", token,
-                (200,), {"name": tag, "body": body})
+                "PATCH", f"{API_URL}/releases/{_release_id(tag, release)}",
+                token, (200,), {"body": body})
         else:
             action = "created"
             _, release = _expect(

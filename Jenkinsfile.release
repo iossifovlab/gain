@@ -1254,19 +1254,22 @@ EOF
             // Advisory: the packages are published at this point, so
             // a failure marks the build UNSTABLE and this stage
             // FAILURE, and the pipeline carries on to Notify. A failure
-            // sets RELEASE_NOTES_NOTE with the repair command, and
-            // Notify adds it to its line. A successful real publish
+            // sets RELEASE_NOTES_NOTE, with the repair command in a
+            // real build, and Notify adds it to its line. A successful real publish
             // sets GITHUB_RELEASE_PUBLISHED, and Notify links the
             // release.
             steps {
                 script {
                     boolean published = false
+                    // Only a real build binds the token: `publish
+                    // --dry-run` calls no network and reads no token.
+                    List githubToken = params.DRY_RUN ? [] : [string(
+                        credentialsId: 'github-token-iossifovlab',
+                        variable: 'GH_TOKEN',
+                    )]
                     catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
                         withEnv(["DRY_RUN=${params.DRY_RUN}"]) {
-                            withCredentials([string(
-                                credentialsId: 'github-token-iossifovlab',
-                                variable: 'GH_TOKEN',
-                            )]) {
+                            withCredentials(githubToken) {
                                 sh '''
                                     d=.release-notes-publish
                                     rm -rf "$d" release-notes.md
@@ -1292,8 +1295,13 @@ EOF
                             env.GITHUB_RELEASE_PUBLISHED = 'true'
                         }
                     }
+                    // A DRY_RUN released nothing, so its note names
+                    // no repair command.
                     if (!published) {
-                        env.RELEASE_NOTES_NOTE = 'GitHub release: ' +
+                        env.RELEASE_NOTES_NOTE = params.DRY_RUN ?
+                            'GitHub release: `Publish GitHub release` ' +
+                            "failed, see ${env.BUILD_URL}console" :
+                            'GitHub release: ' +
                             'UNSTABLE — `Publish GitHub release` ' +
                             "failed, see ${env.BUILD_URL}console. " +
                             'To repair, run `GH_TOKEN=… python ' +

@@ -521,8 +521,8 @@ def test_publish_updates_the_release_that_exists(
         ("GET", f"{API}/releases/tags/2026.11.1"),
         ("PATCH", f"{API}/releases/7"),
     ]
+    # The PATCH keeps the title of the release.
     assert fake.calls[1].payload == {
-        "name": "2026.11.1",
         "body": "- Annotation: a new annotator.\n",
     }
 
@@ -584,6 +584,31 @@ def test_publish_stops_on_an_unexpected_status(
     captured = capsys.readouterr()
     assert f"{method} " in captured.err
     assert f"HTTP {statuses[-1]}" in captured.err
+    assert captured.out == ""
+
+
+@pytest.mark.parametrize("failure", [
+    urllib.error.URLError("no route to host"),
+    TimeoutError("timed out"),
+    json.JSONDecodeError("Expecting value", "<html>", 0),
+], ids=["network", "timeout", "not-json"])
+def test_publish_reports_a_failed_call_in_one_line(
+    release_notes: ModuleType, changes: pathlib.Path,
+    github: Callable[..., FakeGitHub], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], failure: Exception,
+) -> None:
+    github()
+
+    def fail(*_: object, **__: object) -> FakeResponse:
+        raise failure
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+
+    code = publish(release_notes, changes)
+
+    assert code == 1
+    captured = capsys.readouterr()
+    assert captured.err.startswith("release notes: GET ")
+    assert "Traceback" not in captured.err
     assert captured.out == ""
 
 
@@ -770,6 +795,14 @@ def test_publish_stage_binds_the_github_token_to_gh_token() -> None:
     assert binding.end() < body.index("release_notes.py publish")
 
 
+def test_publish_stage_binds_the_github_token_only_in_a_real_build() -> None:
+    body = stage_body(require(JENKINSFILE), PUBLISH_STAGE)
+
+    assert re.search(
+        r"params\.DRY_RUN \? \[\] : \[string\(\s*"
+        r"credentialsId: 'github-token-iossifovlab',", body)
+
+
 def join_literals(text: str) -> str:
     """Join the Groovy string literals that ``+`` concatenates."""
     return re.sub(r"['\"]\s*\+\s*['\"]", "", text)
@@ -791,6 +824,18 @@ def test_publish_note_names_the_repair_command() -> None:
     assert "GH_TOKEN" in note
     assert "master" in note
     assert "was not rendered" not in note
+
+
+def test_publish_note_of_a_dry_run_names_no_repair_command() -> None:
+    body = stage_body(require(JENKINSFILE), PUBLISH_STAGE)
+
+    note = release_notes_note(body)
+    # The note is `params.DRY_RUN ? <dry note> : <real note>`.
+    assert note.lstrip().startswith("params.DRY_RUN ?")
+    dry_note = re.split(r"['\"]\s*:\s*\n", note, maxsplit=1)[0]
+    assert "failed" in dry_note
+    assert "release_notes.py publish" not in dry_note
+    assert "GH_TOKEN" not in dry_note
 
 
 def test_notify_links_the_release_only_after_a_successful_publish() -> None:
