@@ -154,6 +154,10 @@ def check(tag: str, changes: pathlib.Path) -> int:
 API_URL = "https://api.github.com/repos/iossifovlab/gain"
 
 
+class GitHubError(RuntimeError):
+    """The GitHub API gave an answer that the publish cannot use."""
+
+
 def github_request(
     method: str, url: str, token: str,
     payload: dict[str, str] | None = None,
@@ -187,10 +191,6 @@ def github_request(
         raise GitHubError(
             f"release notes: {method} {url} answered a body that is "
             f"not JSON") from error
-
-
-class GitHubError(RuntimeError):
-    """The GitHub API gave an answer that the publish cannot use."""
 
 
 def _expect(
@@ -278,8 +278,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(error, file=sys.stderr)
         return 1
     if publishes:
-        code = publish(args.tag, body, token)
-        if code != 0:
+        if code := publish(args.tag, body, token):
             return code
     elif args.command == "publish":
         # stdout carries the body alone: the Jenkins stage writes it
