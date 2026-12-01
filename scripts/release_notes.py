@@ -4,7 +4,7 @@ Usage::
 
     python3 release_notes.py check <tag> [--changes PATH]
     python3 release_notes.py markdown <tag> [--changes PATH]
-    python3 release_notes.py publish <tag> --dry-run [--changes PATH]
+    python3 release_notes.py publish <tag> [--dry-run] [--changes PATH]
 
 The ``Pre-flight: release notes`` and ``Publish GitHub release`` stages
 of ``Jenkinsfile.release`` run the script on a ``builder`` agent,
@@ -18,14 +18,24 @@ the first section, and exits 1.
 
 ``markdown`` prints the section of the tag as GitHub Markdown, by
 ``to_markdown``. ``publish --dry-run`` prints the same body to stdout
-and the action to stderr, and calls no network. ``publish`` without
-``--dry-run`` exits 2: #2367 adds the call to the GitHub API.
+and the action to stderr, and calls no network.
+
+``publish`` without ``--dry-run`` creates the GitHub release of the
+tag in iossifovlab/gain, or updates it when it exists, with the body.
+It reads the token from ``GH_TOKEN``, and exits 2 with no call when
+``GH_TOKEN`` is unset or empty. It prints the body alone to stdout and
+the action and the release URL to stderr. Any answer of the GitHub API
+that the publish cannot use exits 1.
 """
 import argparse
 import itertools
+import json
+import os
 import pathlib
 import re
 import sys
+import urllib.error
+import urllib.request
 from collections.abc import Sequence
 
 DEFAULT_CHANGES = "docs/source/changes.rst"
@@ -141,6 +151,84 @@ def check(tag: str, changes: pathlib.Path) -> int:
     return 1
 
 
+API_URL = "https://api.github.com/repos/iossifovlab/gain"
+
+
+def github_request(
+    method: str, url: str, token: str,
+    payload: dict[str, str] | None = None,
+) -> tuple[int, dict[str, object]]:
+    """Send one call to the GitHub API, return the status and the JSON.
+
+    An answer of 400 or more returns its status, as any other answer
+    does. A network failure raises ``urllib.error.URLError``.
+    """
+    # The URL is always an https URL of API_URL.
+    request = urllib.request.Request(  # ruff: ignore[suspicious-url-open-usage]
+        url, method=method,
+        data=None if payload is None else json.dumps(payload).encode(),
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+        })
+    try:
+        with urllib.request.urlopen(  # ruff: ignore[suspicious-url-open-usage]
+                request, timeout=60) as response:
+            data = response.read()
+            return response.status, json.loads(data) if data else {}
+    except urllib.error.HTTPError as error:
+        return error.code, {}
+
+
+class GitHubError(RuntimeError):
+    """The GitHub API gave an answer that the publish cannot use."""
+
+
+def _expect(
+    method: str, url: str, token: str, expected: Sequence[int],
+    payload: dict[str, str] | None = None,
+) -> tuple[int, dict[str, object]]:
+    status, data = github_request(method, url, token, payload)
+    if status in (401, 403):
+        raise GitHubError(
+            f"release notes: GitHub rejects the token in GH_TOKEN: "
+            f"{method} {url} got HTTP {status}")
+    if status not in expected:
+        raise GitHubError(
+            f"release notes: {method} {url} got HTTP {status}")
+    return status, data
+
+
+def publish(tag: str, body: str, token: str) -> int:
+    """Create or update the GitHub release of ``tag`` with ``body``.
+
+    A GET of the release by tag decides: a 200 updates that release
+    with a PATCH, a 404 creates it with a POST. The action and the
+    release URL go to stderr. Return 0 on success, 1 on any other
+    answer of the GitHub API.
+    """
+    try:
+        status, release = _expect(
+            "GET", f"{API_URL}/releases/tags/{tag}", token, (200, 404))
+        if status == 200:
+            action = "updated"
+            _, release = _expect(
+                "PATCH", f"{API_URL}/releases/{release['id']}", token,
+                (200,), {"name": tag, "body": body})
+        else:
+            action = "created"
+            _, release = _expect(
+                "POST", f"{API_URL}/releases", token, (200, 201),
+                {"tag_name": tag, "name": tag, "body": body})
+    except GitHubError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(f"release notes: {action} the GitHub release {tag}: "
+          f"{release.get('html_url')}", file=sys.stderr)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the subcommand that ``argv`` names."""
     parser = argparse.ArgumentParser(prog="release_notes.py")
@@ -162,10 +250,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "check":
         return check(args.tag, args.changes)
-    if args.command == "publish" and not args.dry_run:
-        print("release notes: publish without --dry-run is not "
-              "implemented yet: #2367 adds the real publish",
-              file=sys.stderr)
+    publishes = args.command == "publish" and not args.dry_run
+    token = os.environ.get("GH_TOKEN", "")
+    if publishes and not token:
+        print("release notes: GH_TOKEN is not set: publish reads the "
+              "GitHub token from GH_TOKEN", file=sys.stderr)
         return 2
     try:
         body = to_markdown(
@@ -173,7 +262,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ReleaseNotesError as error:
         print(error, file=sys.stderr)
         return 1
-    if args.command == "publish":
+    if publishes:
+        code = publish(args.tag, body, token)
+        if code != 0:
+            return code
+    elif args.command == "publish":
         # stdout carries the body alone: the Jenkins stage writes it
         # to release-notes.md. The action goes to stderr.
         print(f"release notes: dry run: would create the GitHub "

@@ -698,6 +698,14 @@ pipeline {
             // token authenticates. The stage reads the script from
             // origin/master, as `Pre-flight: release notes` does, so
             // a tag cut before the script existed is checked too.
+            //
+            // GitHub: scripts/github_token_probe.sh sends `GET` of the
+            // iossifovlab/gain repo to api.github.com with GH_TOKEN,
+            // bound from github-token-iossifovlab. It stops the
+            // release on any answer other than 200, as the Anaconda
+            // check does. It proves that the token is valid, not that
+            // it can write the releases of the repo. The stage reads
+            // the script from origin/master too.
             steps {
                 sshagent(credentials: ['wheels-seqpipe-ssh-key']) {
                     sh '''
@@ -715,6 +723,20 @@ pipeline {
                     git show origin/master:scripts/anaconda_token_probe.sh > "$d/anaconda_token_probe.sh"
                     bash "$d/anaconda_token_probe.sh"
                 '''
+                withCredentials([string(
+                    credentialsId: 'github-token-iossifovlab',
+                    variable: 'GH_TOKEN',
+                )]) {
+                    sh '''
+                        d=.github-token-probe
+                        rm -rf "$d"
+                        mkdir -p "$d"
+                        trap 'rm -rf "$d"' EXIT
+                        git fetch --no-tags origin +master:refs/remotes/origin/master
+                        git show origin/master:scripts/github_token_probe.sh > "$d/github_token_probe.sh"
+                        bash "$d/github_token_probe.sh"
+                    '''
+                }
                 sh '''
                     # #10: validate registry creds in an isolated
                     # per-build DOCKER_CONFIG. The old bare `docker
@@ -1218,39 +1240,66 @@ EOF
             // Markdown and archives it as release-notes.md. As in
             // `Pre-flight: release notes`, the script and the notes
             // come from origin/master, and the system python3 of the
-            // agent runs the script. This slice runs `publish
-            // --dry-run` only: #2367 adds the call to the GitHub API.
+            // agent runs the script.
+            //
+            // A build without DRY_RUN runs `publish`: the script
+            // creates the GitHub release of the tag, or updates it
+            // when it exists, with GH_TOKEN bound from
+            // github-token-iossifovlab. A DRY_RUN runs `publish
+            // --dry-run`, which calls no network. Both write the notes
+            // alone to stdout, so release-notes.md holds the notes.
             //
             // No `when` guard: a DRY_RUN renders the notes too, so an
             // operator reads the Markdown before the real release.
             // Advisory: the packages are published at this point, so
             // a failure marks the build UNSTABLE and this stage
             // FAILURE, and the pipeline carries on to Notify. A failure
-            // sets RELEASE_NOTES_NOTE, and Notify adds it to its line.
+            // sets RELEASE_NOTES_NOTE with the repair command, and
+            // Notify adds it to its line. A successful real publish
+            // sets GITHUB_RELEASE_PUBLISHED, and Notify links the
+            // release.
             steps {
                 script {
-                    boolean rendered = false
+                    boolean published = false
                     catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
-                        sh '''
-                            d=.release-notes-publish
-                            rm -rf "$d" release-notes.md
-                            mkdir -p "$d/scripts" "$d/docs/source"
-                            git fetch --no-tags origin +master:refs/remotes/origin/master
-                            git show origin/master:scripts/release_notes.py > "$d/scripts/release_notes.py"
-                            git show origin/master:docs/source/changes.rst > "$d/docs/source/changes.rst"
-                            cd "$d"
-                            /usr/bin/python3 scripts/release_notes.py publish "${TAG_NAME}" --dry-run > release-notes.md
-                            cd ..
-                            mv "$d/release-notes.md" release-notes.md
-                            rm -rf "$d"
-                        '''
+                        withEnv(["DRY_RUN=${params.DRY_RUN}"]) {
+                            withCredentials([string(
+                                credentialsId: 'github-token-iossifovlab',
+                                variable: 'GH_TOKEN',
+                            )]) {
+                                sh '''
+                                    d=.release-notes-publish
+                                    rm -rf "$d" release-notes.md
+                                    mkdir -p "$d/scripts" "$d/docs/source"
+                                    git fetch --no-tags origin +master:refs/remotes/origin/master
+                                    git show origin/master:scripts/release_notes.py > "$d/scripts/release_notes.py"
+                                    git show origin/master:docs/source/changes.rst > "$d/docs/source/changes.rst"
+                                    cd "$d"
+                                    if [ "$DRY_RUN" = true ]; then
+                                        /usr/bin/python3 scripts/release_notes.py publish "${TAG_NAME}" --dry-run > release-notes.md
+                                    else
+                                        /usr/bin/python3 scripts/release_notes.py publish "${TAG_NAME}" > release-notes.md
+                                    fi
+                                    cd ..
+                                    mv "$d/release-notes.md" release-notes.md
+                                    rm -rf "$d"
+                                '''
+                            }
+                        }
                         archiveArtifacts artifacts: 'release-notes.md'
-                        rendered = true
+                        published = true
+                        if (!params.DRY_RUN) {
+                            env.GITHUB_RELEASE_PUBLISHED = 'true'
+                        }
                     }
-                    if (!rendered) {
-                        env.RELEASE_NOTES_NOTE = 'release notes: ' +
-                            'UNSTABLE — release-notes.md was not ' +
-                            "rendered, see ${env.BUILD_URL}console"
+                    if (!published) {
+                        env.RELEASE_NOTES_NOTE = 'GitHub release: ' +
+                            'UNSTABLE — `Publish GitHub release` ' +
+                            "failed, see ${env.BUILD_URL}console. " +
+                            'To repair, run `GH_TOKEN=… python ' +
+                            'scripts/release_notes.py publish ' +
+                            "${env.TAG_NAME}` from a gain checkout " +
+                            'of master'
                     }
                 }
             }
@@ -1263,6 +1312,8 @@ EOF
             // on the same line as the release it let through, so the
             // audit trail is the releases topic itself. A failed
             // `Publish GitHub release` adds its note to either line.
+            // A successful real publish adds the GitHub release URL
+            // to the line of a real release.
             steps {
                 script {
                     String message
@@ -1289,6 +1340,11 @@ EOF
                                 "${env.TAG_NAME} " +
                             "(also tagged :stable) — " +
                             "${env.INSTALL_SMOKE_NOTE}"
+                        if (env.GITHUB_RELEASE_PUBLISHED == 'true') {
+                            message += ' — GitHub release: ' +
+                                'https://github.com/iossifovlab/gain/releases/tag/' +
+                                "${env.TAG_NAME}"
+                        }
                     }
                     if (params.SKIP_CONDA_GATE) {
                         message += " — ⚠️ ${env.CONDA_GATE_NOTE}"

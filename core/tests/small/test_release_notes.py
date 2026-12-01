@@ -5,12 +5,18 @@ The ``Pre-flight: release notes`` stage of ``Jenkinsfile.release`` runs
 ``check <tag>`` on the ``changes.rst`` of ``origin/master``. The tests
 run ``main(argv)`` on a small ``changes.rst`` in ``tmp_path``.
 """
+import dataclasses
+import email.message
 import importlib.util
+import io
+import json
 import pathlib
 import re
 import sys
 import textwrap
+import urllib.error
 import urllib.request
+from collections.abc import Callable
 from types import ModuleType
 
 import pytest
@@ -407,15 +413,193 @@ def test_publish_dry_run_prints_the_body_and_calls_no_network(
     assert "dry run" in captured.err
 
 
-def test_publish_without_dry_run_fails(
+FAKE_GH_TOKEN = "fake-token-not-a-secret"  # ruff: ignore[hardcoded-password-string]
+API = "https://api.github.com/repos/iossifovlab/gain"
+TAG_URL = "https://github.com/iossifovlab/gain/releases/tag/2026.11.1"
+
+
+@dataclasses.dataclass
+class Call:
+    method: str
+    url: str
+    payload: dict[str, object] | None
+    authorization: str | None
+
+
+class FakeResponse:
+    def __init__(self, status: int, payload: dict[str, object]) -> None:
+        self.status = status
+        self._data = json.dumps(payload).encode()
+
+    def read(self) -> bytes:
+        return self._data
+
+    def __enter__(self) -> "FakeResponse":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+
+class FakeGitHub:
+    """Answer each request with the next status, as urlopen would.
+
+    A status of 400 or more raises ``HTTPError``, as the real urlopen
+    does. Each answer of 200 or 201 carries a release with the id 7.
+    """
+
+    def __init__(self, *statuses: int) -> None:
+        self.statuses = list(statuses)
+        self.calls: list[Call] = []
+
+    def __call__(
+        self, request: urllib.request.Request, **_: object,
+    ) -> FakeResponse:
+        data = request.data
+        assert data is None or isinstance(data, bytes)
+        self.calls.append(Call(
+            request.get_method(), request.full_url,
+            json.loads(data) if data else None,
+            request.get_header("Authorization")))
+        status = self.statuses.pop(0)
+        if status >= 400:
+            raise urllib.error.HTTPError(
+                request.full_url, status, "fake", email.message.Message(),
+                io.BytesIO(b"{}"))
+        return FakeResponse(status, {"id": 7, "html_url": TAG_URL})
+
+
+@pytest.fixture
+def github(monkeypatch: pytest.MonkeyPatch) -> Callable[..., FakeGitHub]:
+    monkeypatch.setenv("GH_TOKEN", FAKE_GH_TOKEN)
+
+    def install(*statuses: int) -> FakeGitHub:
+        fake = FakeGitHub(*statuses)
+        monkeypatch.setattr(urllib.request, "urlopen", fake)
+        return fake
+    return install
+
+
+def publish(release_notes: ModuleType, changes: pathlib.Path) -> int:
+    return int(release_notes.main(
+        ["publish", "2026.11.1", "--changes", str(changes)]))
+
+
+def test_publish_creates_a_release_that_does_not_exist(
     release_notes: ModuleType, changes: pathlib.Path,
-    capsys: pytest.CaptureFixture[str],
+    github: Callable[..., FakeGitHub],
 ) -> None:
-    code = release_notes.main(
-        ["publish", "2026.11.1", "--changes", str(changes)])
+    fake = github(404, 201)
+
+    code = publish(release_notes, changes)
+
+    assert code == 0
+    assert [(call.method, call.url) for call in fake.calls] == [
+        ("GET", f"{API}/releases/tags/2026.11.1"),
+        ("POST", f"{API}/releases"),
+    ]
+    assert fake.calls[1].payload == {
+        "tag_name": "2026.11.1",
+        "name": "2026.11.1",
+        "body": "- Annotation: a new annotator.\n",
+    }
+    assert all(
+        call.authorization == f"Bearer {FAKE_GH_TOKEN}"
+        for call in fake.calls)
+
+
+def test_publish_updates_the_release_that_exists(
+    release_notes: ModuleType, changes: pathlib.Path,
+    github: Callable[..., FakeGitHub],
+) -> None:
+    fake = github(200, 200)
+
+    code = publish(release_notes, changes)
+
+    assert code == 0
+    assert [(call.method, call.url) for call in fake.calls] == [
+        ("GET", f"{API}/releases/tags/2026.11.1"),
+        ("PATCH", f"{API}/releases/7"),
+    ]
+    assert fake.calls[1].payload == {
+        "name": "2026.11.1",
+        "body": "- Annotation: a new annotator.\n",
+    }
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_publish_names_gh_token_when_github_rejects_it(
+    release_notes: ModuleType, changes: pathlib.Path,
+    github: Callable[..., FakeGitHub], capsys: pytest.CaptureFixture[str],
+    status: int,
+) -> None:
+    fake = github(status)
+
+    code = publish(release_notes, changes)
 
     assert code != 0
-    assert "#2367" in capsys.readouterr().err
+    assert len(fake.calls) == 1
+    captured = capsys.readouterr()
+    assert "GH_TOKEN" in captured.err
+    assert str(status) in captured.err
+    assert captured.out == ""
+
+
+@pytest.mark.parametrize("token", [None, ""], ids=["unset", "empty"])
+def test_publish_without_gh_token_calls_no_api(
+    release_notes: ModuleType, changes: pathlib.Path,
+    github: Callable[..., FakeGitHub], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], token: str | None,
+) -> None:
+    fake = github()
+    if token is None:
+        monkeypatch.delenv("GH_TOKEN")
+    else:
+        monkeypatch.setenv("GH_TOKEN", token)
+
+    code = publish(release_notes, changes)
+
+    assert code != 0
+    assert fake.calls == []
+    captured = capsys.readouterr()
+    assert "GH_TOKEN" in captured.err
+    assert captured.out == ""
+
+
+@pytest.mark.parametrize(
+    ("statuses", "method"),
+    [((500,), "GET"), ((404, 422), "POST"), ((200, 500), "PATCH")],
+    ids=["get-500", "post-422", "patch-500"])
+def test_publish_stops_on_an_unexpected_status(
+    release_notes: ModuleType, changes: pathlib.Path,
+    github: Callable[..., FakeGitHub], capsys: pytest.CaptureFixture[str],
+    statuses: tuple[int, ...], method: str,
+) -> None:
+    fake = github(*statuses)
+
+    code = publish(release_notes, changes)
+
+    assert code != 0
+    assert len(fake.calls) == len(statuses)
+    captured = capsys.readouterr()
+    assert f"{method} " in captured.err
+    assert f"HTTP {statuses[-1]}" in captured.err
+    assert captured.out == ""
+
+
+def test_publish_prints_the_body_alone_and_the_url_to_stderr(
+    release_notes: ModuleType, changes: pathlib.Path,
+    github: Callable[..., FakeGitHub], capsys: pytest.CaptureFixture[str],
+) -> None:
+    github(404, 201)
+
+    publish(release_notes, changes)
+
+    captured = capsys.readouterr()
+    # The stage writes stdout to release-notes.md: stdout is the body.
+    assert captured.out == "- Annotation: a new annotator.\n"
+    assert TAG_URL in captured.err
+    assert "created" in captured.err
 
 
 JENKINSFILE = REPO_ROOT / "Jenkinsfile.release"
@@ -548,11 +732,88 @@ def test_notify_names_a_failed_publish_stage() -> None:
     assert notify.count("env.RELEASE_NOTES_NOTE") >= 2
 
 
+def publish_branches(body: str) -> tuple[str, str]:
+    """Return the DRY_RUN branch and the other branch of the publish."""
+    branch = re.search(
+        r'if \[ "\$DRY_RUN" = true \]; then(?P<dry>.*?)\belse\b'
+        r"(?P<real>.*?)\bfi\b", body, flags=re.DOTALL)
+    assert branch is not None
+    return branch.group("dry"), branch.group("real")
+
+
+PUBLISH_CALL = r"/usr/bin/python3 \S*release_notes\.py publish \S+"
+
+
 def test_publish_stage_runs_a_dry_run_publish_with_the_system_python() -> None:
     body = stage_body(require(JENKINSFILE), PUBLISH_STAGE)
 
-    assert re.search(
-        r"/usr/bin/python3 \S*release_notes\.py publish \S+ --dry-run", body)
+    dry, _ = publish_branches(body)
+    assert re.search(PUBLISH_CALL + " --dry-run", dry)
+
+
+def test_publish_stage_publishes_without_dry_run_in_a_real_build() -> None:
+    body = stage_body(require(JENKINSFILE), PUBLISH_STAGE)
+
+    _, real = publish_branches(body)
+    assert re.search(PUBLISH_CALL, real)
+    assert "--dry-run" not in real
+    assert "DRY_RUN=${params.DRY_RUN}" in body
+
+
+def test_publish_stage_binds_the_github_token_to_gh_token() -> None:
+    body = stage_body(require(JENKINSFILE), PUBLISH_STAGE)
+
+    binding = re.search(
+        r"string\(\s*credentialsId: 'github-token-iossifovlab',"
+        r"\s*variable: 'GH_TOKEN',?\s*\)", body)
+    assert binding is not None
+    assert binding.end() < body.index("release_notes.py publish")
+
+
+def join_literals(text: str) -> str:
+    """Join the Groovy string literals that ``+`` concatenates."""
+    return re.sub(r"['\"]\s*\+\s*['\"]", "", text)
+
+
+def release_notes_note(body: str) -> str:
+    """Return the joined literals of the assignment of the note."""
+    assignment = re.search(
+        r"env\.RELEASE_NOTES_NOTE =(.*?)\n\s*\}", body, flags=re.DOTALL)
+    assert assignment is not None
+    return join_literals(assignment.group(1))
+
+
+def test_publish_note_names_the_repair_command() -> None:
+    body = stage_body(require(JENKINSFILE), PUBLISH_STAGE)
+
+    note = release_notes_note(body)
+    assert "release_notes.py publish" in note
+    assert "GH_TOKEN" in note
+    assert "master" in note
+    assert "was not rendered" not in note
+
+
+def test_notify_links_the_release_only_after_a_successful_publish() -> None:
+    text = require(JENKINSFILE)
+    publish_body = stage_body(text, PUBLISH_STAGE)
+    notify = stage_body(text, "Notify")
+
+    # A successful real publish sets the flag, after the publish and
+    # inside the catchError block.
+    flag = "env.GITHUB_RELEASE_PUBLISHED = 'true'"
+    catch_error = re.search(r"catchError\([^)]*\)\s*\{", publish_body)
+    assert catch_error is not None
+    end = block_end(publish_body, catch_error.end() - 1)
+    assert (publish_body.index("release_notes.py publish")
+            < publish_body.index(flag) < end)
+    # Notify adds the URL in its real-release branch, under the flag.
+    real_branch = join_literals(notify[notify.index("} else {"):])
+    link = re.search(
+        r"if \(env\.GITHUB_RELEASE_PUBLISHED == 'true'\) \{[^}]*"
+        r"https://github\.com/iossifovlab/gain/releases/tag/"
+        r"\$\{env\.TAG_NAME\}", real_branch)
+    assert link is not None
+    assert notify.count("github.com/iossifovlab/gain/releases/tag/") == 1
 
 
 @pytest.mark.parametrize("path", [
