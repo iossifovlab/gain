@@ -105,6 +105,11 @@ COPY --chown=mambauser:mambauser scripts/pypi_probe.sh /testbed/scripts/
 # is absent (#2533).
 COPY --chown=mambauser:mambauser scripts/anaconda_token_probe.sh \
     /testbed/scripts/
+# tests/small/test_github_token_probe.py runs
+# scripts/github_token_probe.sh and fails, not skips, when the script
+# is absent (#2367).
+COPY --chown=mambauser:mambauser scripts/github_token_probe.sh \
+    /testbed/scripts/
 # tests/small/test_crap_report_html.py and tests/small/test_crap_churn.py
 # load scripts/crap_report_html.py and fail, not skip, when the script
 # is absent (#2061, #2250).
