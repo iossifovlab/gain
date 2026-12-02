@@ -29,5 +29,10 @@ def parse_yaml(stream: str | bytes | TextIO) -> Any:
         When the input is not valid YAML or not valid UTF-8.
     """
     if yaml.__with_libyaml__:
-        return yaml.load(stream, Loader=yaml.CSafeLoader)
+        try:
+            return yaml.load(stream, Loader=yaml.CSafeLoader)
+        except UnicodeEncodeError as error:
+            # libyaml encodes a str to UTF-8 and fails on a lone
+            # surrogate, where yaml.SafeLoader raises a ReaderError.
+            raise yaml.YAMLError(str(error)) from error
     return yaml.load(stream, Loader=yaml.SafeLoader)

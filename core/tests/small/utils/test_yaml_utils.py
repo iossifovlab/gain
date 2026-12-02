@@ -1,8 +1,10 @@
 """Pin ``parse_yaml``: the libyaml loader when PyYAML has it (#2558)."""
 import io
+import pathlib
 from collections.abc import Callable
 from typing import Any
 
+import gain
 import pytest
 import yaml
 from gain.utils.yaml_utils import parse_yaml
@@ -124,3 +126,40 @@ def test_parse_yaml_raises_a_yaml_error_on_bytes_that_are_not_utf8(
 
     with pytest.raises(yaml.YAMLError):
         parse_yaml(b"a: \xff\xfe\n")
+
+
+@pytest.mark.parametrize("with_libyaml", _LIBYAML)
+@pytest.mark.parametrize("make_stream", [
+    pytest.param(lambda: "a: \ud800\n", id="str"),
+    pytest.param(lambda: io.StringIO("a: \udcff\n"), id="text-stream"),
+])
+def test_parse_yaml_raises_a_yaml_error_on_a_lone_surrogate(
+    monkeypatch: pytest.MonkeyPatch,
+    make_stream: Callable[[], Any],
+    *,
+    with_libyaml: bool,
+) -> None:
+    monkeypatch.setattr(yaml, "__with_libyaml__", with_libyaml)
+
+    with pytest.raises(yaml.YAMLError):
+        parse_yaml(make_stream())
+
+
+_SAFE_LOAD_ALLOWED = {
+    # The pipeline-config parsers keep yaml.SafeLoader: see #2558.
+    "annotation/annotation_config.py",
+    "annotation/annotation_factory.py",
+}
+
+
+def test_gain_calls_yaml_safe_load_only_in_the_pipeline_config_parsers(
+) -> None:
+    root = pathlib.Path(gain.__file__).parent
+
+    callers = {
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*.py")
+        if "yaml.safe_load(" in path.read_text(encoding="utf-8")
+    }
+
+    assert callers == _SAFE_LOAD_ALLOWED
