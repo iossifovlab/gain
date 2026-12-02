@@ -8,16 +8,26 @@ import yaml
 from gain.utils.yaml_utils import parse_yaml
 
 
-def _record_loaders(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    """Wrap ``yaml.load`` and return the list of loaders it receives."""
-    loaders: list[Any] = []
-    real_load = yaml.load
+def _record_loaders(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Replace the loader classes of ``yaml`` with recording subclasses.
 
-    def spy(stream: Any, **kwargs: Any) -> Any:
-        loaders.append(kwargs["Loader"])
-        return real_load(stream, **kwargs)
+    Return the list of the names of the loaders that parse a document.
+    """
+    loaders: list[str] = []
 
-    monkeypatch.setattr(yaml, "load", spy)
+    def recording(name: str) -> type:
+        base = getattr(yaml, name)
+
+        class _Recording(base):  # type: ignore[valid-type,misc]
+            def __init__(self, stream: Any) -> None:
+                loaders.append(name)
+                super().__init__(stream)
+
+        return _Recording
+
+    monkeypatch.setattr(yaml, "SafeLoader", recording("SafeLoader"))
+    if yaml.__with_libyaml__:
+        monkeypatch.setattr(yaml, "CSafeLoader", recording("CSafeLoader"))
     return loaders
 
 
@@ -31,7 +41,7 @@ def test_parse_yaml_uses_the_c_loader_when_libyaml_is_present(
     result = parse_yaml("a: 1\n")
 
     assert result == {"a": 1}
-    assert loaders == [yaml.CSafeLoader]
+    assert loaders == ["CSafeLoader"]
 
 
 def test_parse_yaml_falls_back_to_the_python_loader_without_libyaml(
@@ -43,7 +53,7 @@ def test_parse_yaml_falls_back_to_the_python_loader_without_libyaml(
     result = parse_yaml("a: 1\n")
 
     assert result == {"a": 1}
-    assert loaders == [yaml.SafeLoader]
+    assert loaders == ["SafeLoader"]
 
 
 _DOCUMENT = """\
