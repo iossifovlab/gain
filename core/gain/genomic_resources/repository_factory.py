@@ -12,7 +12,6 @@ from collections.abc import Callable, Iterator
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlparse
 
-import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -25,6 +24,7 @@ from pydantic import (
 )
 
 from gain import logging
+from gain.utils.yaml_utils import parse_yaml
 
 from .cached_repository import GenomicResourceCachedRepo
 from .fsspec_protocol import build_fsspec_protocol, build_inmemory_protocol
@@ -594,7 +594,7 @@ def redact_definition(definition: Any) -> Any:
 def load_definition_file(filename: str) -> Any:
     """Load GRR definition from a YAML file."""
     with open(filename, "rt", encoding="utf8") as infile:
-        return yaml.safe_load(infile)
+        return parse_yaml(infile)
 
 
 GRR_DEFINITION_FILE_ENV = "GRR_DEFINITION_FILE"

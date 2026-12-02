@@ -12,7 +12,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-import yaml
+from gain.utils.yaml_utils import parse_yaml
 
 
 @dataclass(order=True)
@@ -123,7 +123,7 @@ class Manifest:
         yaml.YAMLError
             If the text is not valid YAML.
         """
-        manifest_entries = yaml.safe_load(file_content)
+        manifest_entries = parse_yaml(file_content)
         if manifest_entries is None:
             manifest_entries = []
         return Manifest.from_manifest_entries(manifest_entries)

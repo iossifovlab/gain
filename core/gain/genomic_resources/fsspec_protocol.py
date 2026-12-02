@@ -120,6 +120,7 @@ from gain.utils.url_redaction import (
     strip_url_credentials,
     strip_url_userinfo,
 )
+from gain.utils.yaml_utils import parse_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -1669,7 +1670,7 @@ class FsspecReadWriteProtocol(
            manifest builder cannot classify the same sidecar differently.
 
         Parsing NEVER raises: a binary/non-UTF-8 ``.dvc`` (read in binary and
-        handed to ``yaml.safe_load`` as bytes, so no UnicodeDecodeError), a
+        handed to ``parse_yaml`` as bytes, so no UnicodeDecodeError), a
         directory opened as a file, or any malformed YAML/shape is treated as
         "not a pointer" -- the scan must never abort on stray content.
         """
@@ -1839,7 +1840,7 @@ class FsspecReadWriteProtocol(
             with self.filesystem.open(
                     os.path.join(
                         res_fullpath, GR_CONF_FILE_NAME), "rt") as infile:
-                config = yaml.safe_load(infile)
+                config = parse_yaml(infile)
 
             manifest: Manifest | None = None
             manifest_filename = os.path.join(
@@ -2258,7 +2259,7 @@ class FsspecReadWriteProtocol(
                 text = infile.read()
         except FileNotFoundError:
             return None
-        content = yaml.safe_load(text)
+        content = parse_yaml(text)
         if not content:
             return None
         return ResourceFileState(

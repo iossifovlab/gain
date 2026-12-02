@@ -1,0 +1,114 @@
+"""Pin ``parse_yaml``: the libyaml loader when PyYAML has it (#2558)."""
+import io
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+import yaml
+from gain.utils.yaml_utils import parse_yaml
+
+
+def _record_loaders(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Wrap ``yaml.load`` and return the list of loaders it receives."""
+    loaders: list[Any] = []
+    real_load = yaml.load
+
+    def spy(stream: Any, **kwargs: Any) -> Any:
+        loaders.append(kwargs["Loader"])
+        return real_load(stream, **kwargs)
+
+    monkeypatch.setattr(yaml, "load", spy)
+    return loaders
+
+
+@pytest.mark.skipif(
+    not yaml.__with_libyaml__, reason="PyYAML is built without libyaml")
+def test_parse_yaml_uses_the_c_loader_when_libyaml_is_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaders = _record_loaders(monkeypatch)
+
+    result = parse_yaml("a: 1\n")
+
+    assert result == {"a": 1}
+    assert loaders == [yaml.CSafeLoader]
+
+
+def test_parse_yaml_falls_back_to_the_python_loader_without_libyaml(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaders = _record_loaders(monkeypatch)
+    monkeypatch.setattr(yaml, "__with_libyaml__", False)
+
+    result = parse_yaml("a: 1\n")
+
+    assert result == {"a": 1}
+    assert loaders == [yaml.SafeLoader]
+
+
+_DOCUMENT = """\
+id: hg38/scores/phylop
+type: position_score
+size: 12345
+ratio: 0.25
+missing: null
+flags: [true, false]
+nested:
+  - name: café
+    when: 2024-01-02
+"""
+
+_STREAMS: dict[str, Callable[[], Any]] = {
+    "str": lambda: _DOCUMENT,
+    "utf8-bytes": lambda: _DOCUMENT.encode("utf-8"),
+    "text-stream": lambda: io.StringIO(_DOCUMENT),
+}
+
+_LIBYAML = [
+    pytest.param(
+        True,
+        marks=pytest.mark.skipif(
+            not yaml.__with_libyaml__,
+            reason="PyYAML is built without libyaml"),
+        id="libyaml"),
+    pytest.param(False, id="python"),
+]
+
+
+@pytest.mark.parametrize("with_libyaml", _LIBYAML)
+@pytest.mark.parametrize("make_stream", _STREAMS.values(), ids=_STREAMS)
+def test_parse_yaml_returns_what_safe_load_returns(
+    monkeypatch: pytest.MonkeyPatch,
+    make_stream: Callable[[], Any],
+    *,
+    with_libyaml: bool,
+) -> None:
+    expected = yaml.safe_load(make_stream())
+    monkeypatch.setattr(yaml, "__with_libyaml__", with_libyaml)
+
+    result = parse_yaml(make_stream())
+
+    assert result == expected
+    assert result["nested"][0]["name"] == "café"
+
+
+@pytest.mark.parametrize("with_libyaml", _LIBYAML)
+def test_parse_yaml_raises_a_marked_error_on_malformed_yaml(
+    monkeypatch: pytest.MonkeyPatch, *, with_libyaml: bool,
+) -> None:
+    monkeypatch.setattr(yaml, "__with_libyaml__", with_libyaml)
+
+    with pytest.raises(yaml.MarkedYAMLError) as excinfo:
+        parse_yaml("a: [1, 2\nb: 3\n")
+
+    assert excinfo.value.problem_mark is not None
+
+
+@pytest.mark.parametrize("with_libyaml", _LIBYAML)
+def test_parse_yaml_raises_a_yaml_error_on_bytes_that_are_not_utf8(
+    monkeypatch: pytest.MonkeyPatch, *, with_libyaml: bool,
+) -> None:
+    monkeypatch.setattr(yaml, "__with_libyaml__", with_libyaml)
+
+    with pytest.raises(yaml.YAMLError):
+        parse_yaml(b"a: \xff\xfe\n")

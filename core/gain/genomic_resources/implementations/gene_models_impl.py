@@ -24,6 +24,7 @@ from gain.genomic_resources.resource_implementation import (
     ResourceStatistics,
 )
 from gain.task_graph.graph import TaskDesc, TaskGraph
+from gain.utils.yaml_utils import parse_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ class GeneModelsStatistics(ResourceStatistics):
     @staticmethod
     def deserialize(data: str) -> GeneModelsStatistics:
         """Deserialize gene models statistics."""
-        result = yaml.safe_load(data)
+        result = parse_yaml(data)
         return GeneModelsStatistics(
             result["resource_id"],
             result["chromosome_count"],

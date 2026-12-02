@@ -114,6 +114,7 @@ from gain.genomic_resources.repository_search import (
 from gain.genomic_resources.resource_query import LabelClause, ResourceQuery
 from gain.genomic_resources.resource_types import equivalent_resource_types
 from gain.utils.log_safety import escape_unsafe_characters
+from gain.utils.yaml_utils import parse_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -1255,7 +1256,7 @@ class ReadOnlyRepositoryProtocol(abc.ABC):
         """Return parsed YAML file."""
         content = self.get_file_content(
             resource, filename, uncompress=True)
-        result = yaml.safe_load(content)
+        result = parse_yaml(content)
         if result is None:
             return {}
         return result
