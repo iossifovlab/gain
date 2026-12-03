@@ -19,7 +19,7 @@ from gain.genomic_resources.resource_config_comparison import (
     compare_resource_config,
 )
 from gain.genomic_resources.resource_config_model import ResourceConfigModel
-from gain.genomic_resources.testing.builders import a_grr
+from gain.genomic_resources.testing.builders import a_basic_resource, a_grr
 from gain.genomic_resources.testing.liftover_chain_builder import (
     a_liftover_chain,
 )
@@ -49,13 +49,21 @@ def compare_script() -> ModuleType:
 
 @pytest.fixture
 def a_grr_dir(tmp_path: pathlib.Path) -> pathlib.Path:
-    """Return a GRR with one valid chain and one invalid chain."""
+    """Return a GRR with one valid chain and one invalid chain.
+
+    The GRR also holds a resource of a kind that is not ported and a
+    resource with an empty config. The script skips both.
+    """
     grr_dir = tmp_path / "grr"
     a_grr() \
         .with_resource("valid_chain", a_liftover_chain()) \
         .with_resource(
             "invalid_chain", a_liftover_chain().with_raw_labels("x")) \
+        .with_resource("not_ported", a_basic_resource()) \
         .build_repo(grr_dir)
+    empty = grr_dir / "empty_config"
+    empty.mkdir()
+    (empty / "genomic_resource.yaml").write_text("", encoding="utf-8")
     return grr_dir
 
 
@@ -76,6 +84,21 @@ def test_the_script_counts_no_difference_when_the_paths_agree(
     assert _count(out.getvalue()) == 0
     assert "compared 2 resource configs" in out.getvalue()
     assert exit_code == 0
+
+
+def test_the_script_refuses_a_path_that_is_not_a_directory(
+    compare_script: ModuleType,
+    a_grr_dir: pathlib.Path,
+    tmp_path: pathlib.Path,
+) -> None:
+    missing = tmp_path / "no_such_grr"
+    out = io.StringIO()
+
+    with pytest.raises(SystemExit) as error:
+        compare_script.main([str(a_grr_dir), str(missing)], out=out)
+
+    assert error.value.code != 0
+    assert out.getvalue() == ""
 
 
 class _LaxChainConfig(ResourceConfigModel):

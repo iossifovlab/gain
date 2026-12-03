@@ -69,6 +69,12 @@ REFUSED = [
     pytest.param(_a_chain(unknown=1), id="unknown-top-level-key"),
     pytest.param(_without("filename"), id="no-filename"),
     pytest.param(_a_chain(filename=5), id="filename-int"),
+    # YAML ``!!binary`` gives bytes. A lax model accepts bytes for a
+    # string, so these rows pin the strict models.
+    pytest.param(_a_chain(filename=b"chain.gz"), id="filename-bytes"),
+    pytest.param(
+        _a_chain(meta={"description": b"a chain"}),
+        id="meta-description-bytes"),
     pytest.param(_a_chain(filename=None), id="filename-null"),
     pytest.param(_a_chain(type=None), id="type-null"),
     pytest.param(_a_chain(chrom_prefix="chr"), id="chrom-prefix-string"),

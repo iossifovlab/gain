@@ -155,6 +155,10 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
     parser.add_argument(
         "directories", nargs="+", type=pathlib.Path, metavar="GRR_DIR")
     args = parser.parse_args(argv)
+    for directory in args.directories:
+        if not directory.is_dir():
+            # A missing GRR would compare nothing and report a clean sweep.
+            parser.error(f"not a directory: {directory}")
     differences = compare_grr_directories(
         args.directories, sys.stdout if out is None else out)
     return 0 if differences == 0 else 1
