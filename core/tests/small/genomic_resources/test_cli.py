@@ -8,7 +8,7 @@ import textwrap
 import pytest
 import pytest_mock
 from gain.genomic_resources.cli import _create_grr_repo, cli_manage
-from gain.genomic_resources.cli_common import _find_resources
+from gain.genomic_resources.cli_common import _create_proto, _find_resources
 from gain.genomic_resources.cli_manifest import _create_contents_db
 from gain.genomic_resources.group_repository import GenomicResourceGroupRepo
 from gain.genomic_resources.repository import GenomicResourceProtocolRepo
@@ -597,6 +597,28 @@ def test_user_definition_named_local_still_builds(
     child_ids = [child.repo_id for child in repo.children]
     assert child_ids[1] == "local"
     assert len(set(child_ids)) == len(repo.children) == 2
+
+
+@pytest.mark.parametrize("user_id, expected_ids", [
+    ("local", ["cli_local", "local"]),
+    ("remote", ["local", "remote"]),
+])
+def test_the_children_keep_their_ids_with_a_command_protocol(
+    tmp_path: pathlib.Path,
+    user_id: str,
+    expected_ids: list[str],
+) -> None:
+    definition_path = tmp_path / "grr.yaml"
+    definition_path.write_text(
+        f'id: "{user_id}"\ntype: http\nurl: https://grr.example.com\n')
+    repo_url = str(tmp_path / "local")
+
+    repo = _create_grr_repo(
+        argparse.Namespace(grr=str(definition_path)), repo_url,
+        proto=_create_proto(repo_url))
+
+    assert isinstance(repo, GenomicResourceGroupRepo)
+    assert [child.repo_id for child in repo.children] == expected_ids
 
 
 @pytest.mark.parametrize("content", ["", "- a\n- b\n", "just a string\n"])

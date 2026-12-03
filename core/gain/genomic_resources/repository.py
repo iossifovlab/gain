@@ -2518,8 +2518,9 @@ class GenomicResourceProtocolRepo(GenomicResourceRepo):
 
     def __init__(
             self,
-            proto: ReadOnlyRepositoryProtocol | ReadWriteRepositoryProtocol):
-        super().__init__(proto.get_id())
+            proto: ReadOnlyRepositoryProtocol | ReadWriteRepositoryProtocol,
+            repo_id: str | None = None):
+        super().__init__(repo_id or proto.get_id())
         self.proto = proto
 
     def close(self) -> None:
