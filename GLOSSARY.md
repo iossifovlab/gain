@@ -52,6 +52,28 @@ _Avoid_: builder (unqualified), factory, plugin
 
 ### Describing a resource
 
+**Resource config**:
+The content of the `genomic_resource.yaml` of one resource, as its author wrote
+it. Its `type` names the resource kind, and the kind decides which keys it can
+have.
+_Avoid_: resource schema, resource yaml, resource definition (which names a
+GRR definition)
+
+**Normalized resource config**:
+A **resource config** after validation: defaults are filled in and values are
+coerced to their declared types. The implementation of the resource keeps it,
+and the statistics hash of a score is built from it. Two resource configs that
+differ only in what validation fills in give the same normalized resource
+config.
+_Avoid_: validated document, schema document
+
+**Resource config model**:
+The pydantic model that validates the **resource config** of one resource kind
+and produces its **normalized resource config**. It is a validation engine
+only: the implementation keeps the normalized resource config as a plain dict,
+not the model.
+_Avoid_: schema, validator, config schema
+
 **Label**:
 One free-form key/value pair under a resource's `meta.labels`, authored by
 whoever curates the resource. Values are whatever YAML made of them, so a label
