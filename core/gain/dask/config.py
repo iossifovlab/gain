@@ -3,7 +3,8 @@ from collections.abc import Mapping
 from typing import Any
 
 import dask
-import yaml
+
+from gain.utils.yaml_utils import parse_yaml
 
 #: The config key that holds the named clusters.
 NAMED_CLUSTER_KEY = "gain_named_cluster"
@@ -109,7 +110,7 @@ def reconfigure() -> None:
     dask.config.ensure_file(source=filename)  # pyright: ignore
 
     with open(filename) as file:
-        defaults = yaml.safe_load(file)
+        defaults = parse_yaml(file)
 
     _deferred_error = _check_user_clusters_shape(
         dask.config.config)  # pyright: ignore

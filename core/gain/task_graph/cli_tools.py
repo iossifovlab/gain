@@ -6,8 +6,6 @@ import traceback
 from collections.abc import Generator
 from typing import Any
 
-import yaml
-
 from gain import logging
 from gain.task_graph.cache import CacheRecordType, NoTaskCache, TaskCache
 from gain.task_graph.executor import (
@@ -16,6 +14,7 @@ from gain.task_graph.executor import (
 from gain.task_graph.graph import TaskGraph
 from gain.task_graph.process_pool_executor import ProcessPoolTaskExecutor
 from gain.task_graph.sequential_executor import SequentialExecutor
+from gain.utils.yaml_utils import parse_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +171,7 @@ class TaskGraphCli:
             dask_cluster_config_file = kwargs.get("dask_cluster_config_file")
             assert dask_cluster_config_file is not None
             with open(dask_cluster_config_file) as conf_file:
-                dask_cluster_config = yaml.safe_load(conf_file)
+                dask_cluster_config = parse_yaml(conf_file)
             logger.info(
                 "THE CLUSTER CONFIG IS: %s; loaded from: %s",
                 dask_cluster_config,

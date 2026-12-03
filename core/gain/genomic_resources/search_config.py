@@ -18,6 +18,7 @@ from dataclasses import dataclass
 import yaml
 
 from gain import logging
+from gain.utils.yaml_utils import parse_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ def parse_search_config(text: str, source: str) -> list[Facet]:
 def _load_yaml(text: str, source: str) -> object:
     """Return the content of the YAML text, or raise ``ValueError``."""
     try:
-        return yaml.safe_load(text)
+        return parse_yaml(text)
     except yaml.YAMLError as err:
         raise ValueError(f"{source} is not valid YAML: {err}") from err
 

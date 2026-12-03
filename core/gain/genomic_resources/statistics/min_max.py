@@ -10,6 +10,7 @@ from gain.genomic_resources.statistics.base_statistic import (
     as_python_number,
     non_numeric_error,
 )
+from gain.utils.yaml_utils import parse_yaml
 
 
 class MinMaxValue(Statistic):
@@ -95,7 +96,7 @@ class MinMaxValue(Statistic):
     def deserialize(content: str) -> MinMaxValue:
         # Unknown keys are ignored rather than rejected, so a file carrying
         # extra fields still reads.
-        data = yaml.safe_load(content)
+        data = parse_yaml(content)
         return MinMaxValue(
             data["score_id"],
             data["min"],

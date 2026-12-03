@@ -488,7 +488,7 @@ def _create_grr_repo(
     else:
         extra_definition = get_default_grr_definition()
     local_id = "local"
-    # ``load_definition_file`` is a bare ``yaml.safe_load``, so a malformed
+    # ``load_definition_file`` is a bare ``parse_yaml``, so a malformed
     # definition file is whatever YAML made of it -- ``None`` for an empty
     # file, a list, a bare string. Only a mapping has an ``id`` to read or
     # rewrite; anything else is nested verbatim so that the factory's own

@@ -23,7 +23,6 @@ from typing import Any
 import h5py
 import numpy as np
 import numpy.typing as npt
-import yaml
 
 from gain import __version__
 from gain.binning.fragment_def import FragmentScoreDef
@@ -70,6 +69,7 @@ from gain.task_graph.work_dir import (
 )
 from gain.utils.regions import BedRegion, bundle_regions, calc_bin_index
 from gain.utils.verbosity_configuration import VerbosityConfiguration
+from gain.utils.yaml_utils import parse_yaml
 
 COORDINATES = "1-based-inclusive"
 # Rows per HDF5 chunk of ``/values``: "every track for one chromosome" is
@@ -144,7 +144,7 @@ def cli(argv: list[str] | None = None) -> None:
         extra_keys=GENOMIC_CONTEXT_PATH_KEYS)
 
     with open(args["run_definition"]) as infile:
-        config = yaml.safe_load(infile)
+        config = parse_yaml(infile)
 
     context = build_cli_genomic_context(args)
     grr = get_grr_from_context(context)

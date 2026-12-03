@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from typing import IO, Any
 
 import numpy as np
-import yaml
 from matplotlib import ticker
 
 from gain import logging
@@ -40,6 +39,7 @@ from gain.genomic_resources.statistics.chart_style import (
 from gain.genomic_resources.statistics.min_max import MinMaxValue
 from gain.genomic_resources.statistics.moments import Moments, MomentsSummary
 from gain.genomic_resources.statistics.png_bytes import rendered_png
+from gain.utils.yaml_utils import parse_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -1998,7 +1998,7 @@ def load_histogram(
             "Histogram file not found.",
         ))
     if filename.endswith(".yaml"):
-        hist_data = yaml.safe_load(content)
+        hist_data = parse_yaml(content)
     elif gzipped or filename.endswith(".json"):
         hist_data = json.loads(content)
     else:

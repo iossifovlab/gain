@@ -29,6 +29,7 @@ from gain.genomic_resources.statistics.base_statistic import (
 from gain.genomic_resources.statistics.percentages import percentages_over
 from gain.task_graph.graph import Task, TaskDesc, TaskGraph
 from gain.utils.regions import check_region_size
+from gain.utils.yaml_utils import parse_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -213,7 +214,7 @@ class ChromosomeStatistic(Statistic):
 
     @staticmethod
     def deserialize(content: str) -> ChromosomeStatistic:
-        res = yaml.safe_load(content)
+        res = parse_yaml(content)
         stat = ChromosomeStatistic(
             res["chrom"],
             length=res.get("length"),

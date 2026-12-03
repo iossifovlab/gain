@@ -17,6 +17,7 @@ from typing import Any, cast
 import yaml
 
 from gain import logging
+from gain.utils.yaml_utils import parse_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ def parse_dvc_pointer_out(
         callers that need an md5 sum and a size must check for them.
     """
     try:
-        dvc = yaml.safe_load(content)
+        dvc = parse_yaml(content)
         for out in dvc["outs"]:
             if out["path"] == basename:
                 return cast(dict[str, Any], out)
