@@ -56,6 +56,13 @@ VALID = [
     pytest.param(
         _a_chain(meta={"summary": "A chain.", "extra": {"x": [1]}}),
         id="meta-unknown-key"),
+    pytest.param(_a_chain(meta={2024: "release"}), id="meta-int-key"),
+    pytest.param(_a_chain(meta={None: "x"}), id="meta-null-key"),
+    pytest.param(_a_chain(meta={1.5: "x"}), id="meta-float-key"),
+    pytest.param(_a_chain(meta={True: "x"}), id="meta-bool-key"),
+    pytest.param(
+        _a_chain(meta={"description": "A chain.", 2024: "release"}),
+        id="meta-description-and-int-key"),
 ]
 
 REFUSED = [

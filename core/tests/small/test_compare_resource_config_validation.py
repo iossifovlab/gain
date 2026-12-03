@@ -11,15 +11,23 @@ import pathlib
 import re
 import sys
 from types import ModuleType
+from typing import Any
 
 import pytest
 from gain.genomic_resources.liftover_chain import LiftoverChain
+from gain.genomic_resources.resource_config_comparison import (
+    compare_resource_config,
+)
 from gain.genomic_resources.resource_config_model import ResourceConfigModel
 from gain.genomic_resources.testing.builders import a_grr
 from gain.genomic_resources.testing.liftover_chain_builder import (
     a_liftover_chain,
 )
-from pydantic import ConfigDict
+from pydantic import (
+    ConfigDict,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+)
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "scripts" / "compare_resource_config_validation.py"
@@ -90,3 +98,54 @@ def test_the_script_counts_a_difference_and_fails(
     assert _count(out.getvalue()) >= 1
     assert "invalid_chain" in out.getvalue()
     assert exit_code != 0
+
+
+class _StrictChainConfig(ResourceConfigModel):
+    """A model that refuses each config, as a too strict port would."""
+
+    never: str
+
+
+class _ChainConfigWithoutMeta(ResourceConfigModel):
+    """A model that accepts a config and drops its ``meta``."""
+
+    model_config = ConfigDict(strict=True, extra="allow")
+
+    @model_serializer(mode="wrap")
+    def _drop_meta(
+        self, handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        dumped: dict[str, Any] = handler(self)
+        dumped.pop("meta", None)
+        return dumped
+
+
+_A_CHAIN_CONFIG = {
+    "type": "liftover_chain",
+    "filename": "chain.gz",
+    "meta": {"labels": {"source_genome": "hg19"}},
+}
+
+
+def test_a_model_that_refuses_a_valid_config_is_a_difference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        LiftoverChain, "resource_config_model", _StrictChainConfig)
+
+    difference = compare_resource_config(LiftoverChain, _A_CHAIN_CONFIG)
+
+    assert difference == (
+        "the schema accepts the config and the model refuses it")
+
+
+def test_a_model_that_changes_the_normalized_config_is_a_difference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        LiftoverChain, "resource_config_model", _ChainConfigWithoutMeta)
+
+    difference = compare_resource_config(LiftoverChain, _A_CHAIN_CONFIG)
+
+    assert difference is not None
+    assert difference.startswith("the normalized configs differ")

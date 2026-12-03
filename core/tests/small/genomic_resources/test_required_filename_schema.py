@@ -98,6 +98,24 @@ def test_a_resource_without_its_filename_is_refused(
     assert message.endswith(f". {expected_errors}")
 
 
+def test_a_refusal_by_a_model_logs_the_prefix_of_the_schema_path(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The model path logs the line of the schema path, then its errors."""
+    resource = build_inmemory_test_repository({
+        A_RESOURCE_GROUP: {A_RESOURCE_NAME: {
+            GR_CONF_FILE_NAME: "type: liftover_chain\n"}},
+    }).get_resource(A_RESOURCE_ID)
+
+    with pytest.raises(MalformedResourceError):
+        build_liftover_chain_from_resource(resource)
+
+    [message] = captured_warnings(caplog)
+    assert message == (
+        f"Resource {A_RESOURCE_ID} of type liftover_chain has an invalid "
+        f"configuration. {NO_FILENAME_BY_MODEL}")
+
+
 def test_each_call_builds_its_own_fragment() -> None:
     """Every call returns a new fragment, down to the rule dict: cerberus
     rewrites nested rule dicts in place, so no two schemas may share one."""

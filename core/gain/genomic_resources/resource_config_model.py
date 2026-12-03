@@ -19,7 +19,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    SerializerFunctionWrapHandler,
+    ValidationError,
+    model_serializer,
+    model_validator,
+)
 
 
 def omittable() -> Any:
@@ -52,6 +62,38 @@ class ResourceMeta(BaseModel):
     # The keys of `labels` are constrained where they become columns of the
     # search index, in `collect_index_info()`, not here (gain#464).
     labels: dict[Any, Any] | None = Field(default=None)
+
+    _keys_that_are_not_strings: dict[Any, Any] = PrivateAttr(
+        default_factory=dict)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _keep_keys_that_are_not_strings(
+        cls, data: Any, handler: ModelWrapValidatorHandler[ResourceMeta],
+    ) -> ResourceMeta:
+        """Keep the unknown keys that are not strings, as cerberus does.
+
+        Pydantic refuses an extra key that is not a string, and YAML gives
+        an int, float, bool or null key.  The keys that are not strings
+        bypass the validation, and the dump of the model gives them back.
+        """
+        if not isinstance(data, dict):
+            return handler(data)
+        meta = handler({
+            key: value for key, value in data.items()
+            if isinstance(key, str)})
+        meta._keys_that_are_not_strings = {  # ruff: ignore[private-member-access]
+            key: value for key, value in data.items()
+            if not isinstance(key, str)}
+        return meta
+
+    @model_serializer(mode="wrap")
+    def _dump_keys_that_are_not_strings(
+        self, handler: SerializerFunctionWrapHandler,
+    ) -> dict[Any, Any]:
+        dumped: dict[Any, Any] = handler(self)
+        dumped.update(self._keys_that_are_not_strings)
+        return dumped
 
 
 class BaseResourceConfig(ResourceConfigModel):
