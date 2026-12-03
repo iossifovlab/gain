@@ -1040,55 +1040,53 @@ class ResourceConfigValidationMixin:
         model = cls.resource_config_model
         if model is not None:
             document = cls._normalize_with_model(model, config, resource)
-            CONFIG_VALIDATOR_CACHE.remember_document(
-                cls, resource, config, document)
-            return copy.deepcopy(document)
+        else:
+            validator = CONFIG_VALIDATOR_CACHE.validator_for(cls)
+            if not validator.validate(config):
+                raise cls._refusal(resource, validator.errors)
+            document = cast("dict", validator.document)
 
-        validator = CONFIG_VALIDATOR_CACHE.validator_for(cls)
-        if not validator.validate(config):
-            logger.error(
-                "Resource %s of type %s has an invalid configuration. %s",
-                resource.resource_id,
-                resource.get_type(),
-                validator.errors)
-            # A config refusal is the resource's own fault (ADR 0008,
-            # decision 6): the type puts it in `RESOURCE_ERRORS`, and the
-            # prefix is the one `resource_errors` builds for a score's
-            # definition, so a reader sees one wording for both.
-            raise MalformedResourceError(
-                f"Invalid configuration: {resource.resource_id}")
-
-        document = cast("dict", validator.document)
         CONFIG_VALIDATOR_CACHE.remember_document(
             cls, resource, config, document)
-        # Copied even here, where the document is cerberus's own and freshly
-        # made.  Cerberus copies the config shallowly and rebuilds only the
-        # mappings its schema describes, so a field with no sub-schema --
-        # `meta.labels`, `default_annotation` -- comes back as the very
-        # object in the resource's config.  Handing that to the caller who
-        # missed, and a detached copy to everyone who hits, would make
-        # "whose dict is this" depend on cache state.
+        # Copied even where the document is freshly made.  Cerberus copies
+        # the config shallowly and rebuilds only the mappings its schema
+        # describes, so a field with no sub-schema -- `meta.labels`,
+        # `default_annotation` -- comes back as the very object in the
+        # resource's config.  Handing that to the caller who missed, and a
+        # detached copy to everyone who hits, would make "whose dict is
+        # this" depend on cache state.
         return copy.deepcopy(document)
 
-    @staticmethod
+    @classmethod
     def _normalize_with_model(
-        model: type[BaseModel], config: dict, resource: GenomicResource,
+        cls, model: type[BaseModel], config: dict, resource: GenomicResource,
     ) -> dict:
-        """Run ``model`` on ``config``, and refuse as the schema path does.
-
-        The log line keeps the prefix of the schema path, then the location
-        and the message of each pydantic error.
-        """
+        """Run ``model`` on ``config``, and refuse as the schema path does."""
         try:
             return normalize_with_model(model, config)
         except ValidationError as error:
             errors = describe_validation_errors(error)
-        # Logged outside the handler, with no traceback, as the schema path
-        # logs its refusal.
+        # Refused outside the handler, so the refusal does not chain the
+        # pydantic error.
+        raise cls._refusal(resource, errors)
+
+    @staticmethod
+    def _refusal(
+        resource: GenomicResource, errors: object,
+    ) -> MalformedResourceError:
+        """Log the errors of a refused config and return the refusal.
+
+        Both the model path and the schema path refuse here, so an operator
+        reads one log line and one message for both.
+        """
         logger.error(
             "Resource %s of type %s has an invalid configuration. %s",
             resource.resource_id,
             resource.get_type(),
             errors)
-        raise MalformedResourceError(
+        # A config refusal is the resource's own fault (ADR 0008,
+        # decision 6): the type puts it in `RESOURCE_ERRORS`, and the
+        # prefix is the one `resource_errors` builds for a score's
+        # definition, so a reader sees one wording for both.
+        return MalformedResourceError(
             f"Invalid configuration: {resource.resource_id}")

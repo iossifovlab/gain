@@ -13,16 +13,8 @@ The logic lives in ``gain.genomic_resources.resource_config_comparison``.
 ADR 0046 says when the operator runs the script.
 """
 import sys
-from collections.abc import Sequence
-from typing import TextIO
 
-from gain.genomic_resources import resource_config_comparison
-
-
-def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
-    """Run the comparison; see the module docstring."""
-    return resource_config_comparison.main(argv, out)
-
+from gain.genomic_resources.resource_config_comparison import main
 
 if __name__ == "__main__":
     sys.exit(main())

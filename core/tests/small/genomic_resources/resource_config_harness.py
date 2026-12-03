@@ -35,7 +35,7 @@ def assert_both_paths_agree(
     both refuse raises ``MalformedResourceError`` on the model path, with the
     message prefix of ADR 0031, decision 4.
     """
-    expected = normalize_by_schema(implementation, copy.deepcopy(config))
+    expected = normalize_by_schema(implementation, config)
 
     if expected is None:
         with pytest.raises(MalformedResourceError) as refusal:
