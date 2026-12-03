@@ -95,7 +95,11 @@ def _do_resource_manifest_command(
     # verifies the bytes against. Gating this on `use_dvc` also deleted every
     # entry a sidecar is the only possible source for - a file that is not
     # materialised - from every manifest under `-D` (#251).
-    prebuild_entries = collect_dvc_entries(proto, res)
+    #
+    # The sidecars and the manifest check read one walk of the files: no
+    # write comes between them (gain#2564).
+    scan = proto.scan_resource_entries(res)
+    prebuild_entries = collect_dvc_entries(proto, res, scan=scan)
     verify_content = not use_dvc
 
     # A dry run reports; it does not record. Recording the states it derived
@@ -103,7 +107,7 @@ def _do_resource_manifest_command(
     # caller asked us only to inspect (#257).
     manifest_update = proto.check_update_manifest(
         res, prebuild_entries, verify_content=verify_content,
-        save_state=not dry_run)
+        save_state=not dry_run, scan=scan)
     if not bool(manifest_update):
         logger.debug(
             "manifest of <%s> is up to date",

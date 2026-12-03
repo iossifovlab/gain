@@ -1757,10 +1757,13 @@ class ReadWriteRepositoryProtocol(ReadOnlyRepositoryProtocol):
         *,
         verify_content: bool = False,
         save_state: bool = True,
+        scan: ResourceScan | None = None,
     ) -> ManifestUpdate:
         """Check if the resource manifest needs update.
 
         With ``save_state=False`` nothing it derives is recorded (#257).
+        A ``scan`` given by the caller stands in for a new walk of the
+        files of the resource. Pass only a scan that no write followed.
         """
         if prebuild_entries is None:
             prebuild_entries = {}
@@ -1769,7 +1772,8 @@ class ReadWriteRepositoryProtocol(ReadOnlyRepositoryProtocol):
         except FileNotFoundError:
             current_manifest = Manifest()
 
-        scan = self.scan_resource_entries(resource)
+        if scan is None:
+            scan = self.scan_resource_entries(resource)
         manifest = Manifest()
         entries_to_update = set()
         drifts: list[DvcContentDrift] = []
@@ -2182,8 +2186,14 @@ def dvc_directory_output_message(
 
 def collect_dvc_entries(
         proto: ReadWriteRepositoryProtocol,
-        res: GenomicResource) -> dict[str, ManifestEntry]:
+        res: GenomicResource,
+        *,
+        scan: ResourceScan | None = None) -> dict[str, ManifestEntry]:
     """Collect manifest entries defined by .dvc files.
+
+    The sidecars are found by a walk of the files of the resource. A
+    ``scan`` given by the caller stands in for that walk. Pass only a scan
+    that no write followed.
 
     A ``.dvc`` file that cannot be read, does not parse as a pointer for the
     data file it sits next to, or declares no usable md5 sum and size is
@@ -2228,7 +2238,9 @@ def collect_dvc_entries(
             ``dvc add <dir>`` output.
     """
     result = {}
-    manifest = proto.collect_resource_entries(res)
+    manifest = (
+        proto.collect_resource_entries(res) if scan is None
+        else scan.manifest)
     for entry in manifest:
         if not is_dvc_sidecar(entry.name):
             continue
