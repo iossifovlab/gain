@@ -51,7 +51,7 @@ _A_SCORES_BLOCK = (
     pytest.param(
         "type: genome\n",
         build_reference_genome_from_resource,
-        NO_FILENAME,
+        NO_FILENAME_BY_MODEL,
         id="genome"),
     pytest.param(
         "type: liftover_chain\n",

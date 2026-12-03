@@ -3,7 +3,9 @@ from __future__ import annotations
 import os
 from collections.abc import Generator
 from types import TracebackType
-from typing import IO, Any, cast
+from typing import IO, Any, ClassVar, cast
+
+from pydantic import BaseModel, Field
 
 from gain import logging
 from gain.genomic_resources import GenomicResource
@@ -11,6 +13,12 @@ from gain.genomic_resources.fsspec_protocol import build_local_resource
 from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.repository_factory import (
     build_genomic_resource_repository,
+)
+from gain.genomic_resources.resource_config_model import (
+    BaseResourceConfig,
+    RequiredFilename,
+    ResourceConfigModel,
+    omittable,
 )
 from gain.genomic_resources.resource_implementation import (
     ResourceConfigValidationMixin,
@@ -164,6 +172,26 @@ class _PysamFastaSequence(_SequenceBackend):
             pos = win_end + 1
 
 
+class PseudoautosomalRegions(ResourceConfigModel):
+    """The ``PARS`` block of a reference genome."""
+
+    # `_parse_pars` subscripts both keys, and branches on Y being None for
+    # an assembly whose Y carries no PARS.
+    X: list[str]
+    Y: list[str] | None
+
+
+class ReferenceGenomeConfig(BaseResourceConfig, RequiredFilename):
+    """The resource config model of a reference genome."""
+
+    # Not nullable: only a missing key defaults to `<filename>.fai`, so
+    # `index_file: ~` would reach `get_file_content` as None.
+    index_file: str = omittable()
+    # The retired key is still accepted, and the constructor announces it.
+    chrom_prefix: str | None = Field(default=None)
+    PARS: PseudoautosomalRegions = omittable()
+
+
 class ReferenceGenome(
     ResourceConfigValidationMixin,
 ):
@@ -184,7 +212,13 @@ class ReferenceGenome(
             the configuration, as a mapping from the chromosome name to a
             list of ``Region``. The mapping is empty when the
             configuration has no ``PARS`` key.
+
+        resource_config_model (type): ``ReferenceGenomeConfig``, the
+            pydantic model that validates the resource configuration.
     """
+
+    resource_config_model: ClassVar[type[BaseModel] | None] = \
+        ReferenceGenomeConfig
 
     def __init__(self, resource: GenomicResource):
         self.resource = resource
@@ -550,7 +584,10 @@ class ReferenceGenome(
 
     @staticmethod
     def get_schema() -> dict[str, Any]:
-        """Return the schema that the config of a genome is checked against.
+        """Return the cerberus schema of the config of a genome.
+
+        Production validates with ``ReferenceGenomeConfig``.  The schema is
+        the oracle that the tests compare the model with.
 
         Returns
         -------
