@@ -987,6 +987,14 @@ class ReadOnlyRepositoryProtocol(abc.ABC):
 
     CHUNK_SIZE = 1024 * 1024
 
+    #: The dict that ``get_all_resources_dict`` returned last, paired with
+    #: its resources grouped by id. ``find_resource`` reads the grouping
+    #: only while the protocol still returns that same dict.
+    _resources_by_id_memo: tuple[
+        dict[str, GenomicResource],
+        dict[str, list[GenomicResource]],
+    ] | None = None
+
     def __init__(self, proto_id: str, url: str):
         self.proto_id = proto_id
         self.url = url
@@ -1045,13 +1053,11 @@ class ReadOnlyRepositoryProtocol(abc.ABC):
             if version is not None:
                 version_constraint = f"={version_tuple_to_string(version)}"
 
-        matching_resources: list[GenomicResource] = []
-        for res in self.get_all_resources():
-            if res.resource_id != resource_id:
-                continue
+        matching_resources = [
+            res for res in self._resources_by_id().get(resource_id, ())
             if is_version_constraint_satisfied(
-                    version_constraint, res.version):
-                matching_resources.append(res)
+                version_constraint, res.version)
+        ]
         if not matching_resources:
             return None
 
@@ -1061,6 +1067,39 @@ class ReadOnlyRepositoryProtocol(abc.ABC):
         return max(
             matching_resources,
             key=get_resource_version)
+
+    def _resources_by_id(self) -> dict[str, list[GenomicResource]]:
+        """Return the resources of ``get_all_resources_dict``, by id.
+
+        The grouping is derived from the memoized dict of the protocol and
+        is kept only while ``get_all_resources_dict`` returns that same
+        dict object. After ``invalidate()`` or a rebuild, the protocol
+        returns a new dict, and the grouping is computed again from it.
+        """
+        all_resources = self.get_all_resources_dict()
+        derived = self._resources_by_id_memo
+        if derived is not None and derived[0] is all_resources:
+            return derived[1]
+        by_id: dict[str, list[GenomicResource]] = {}
+        for res in all_resources.values():
+            by_id.setdefault(res.resource_id, []).append(res)
+        self._store_resources_by_id(all_resources, by_id)
+        return by_id
+
+    def _store_resources_by_id(
+        self,
+        all_resources: dict[str, GenomicResource],
+        by_id: dict[str, list[GenomicResource]],
+    ) -> None:
+        """Keep ``by_id`` as the grouping of ``all_resources``.
+
+        A protocol with a memo lock overrides this to keep the grouping only
+        while ``all_resources`` is still its memo.
+        """
+        # One tuple, bound in one assignment: a concurrent reader sees the
+        # old pair or the new pair, never a dict of one with the index of
+        # the other.
+        self._resources_by_id_memo = (all_resources, by_id)
 
     def search_resources(
             self,
@@ -1757,10 +1796,13 @@ class ReadWriteRepositoryProtocol(ReadOnlyRepositoryProtocol):
         *,
         verify_content: bool = False,
         save_state: bool = True,
+        scan: ResourceScan | None = None,
     ) -> ManifestUpdate:
         """Check if the resource manifest needs update.
 
         With ``save_state=False`` nothing it derives is recorded (#257).
+        A ``scan`` given by the caller stands in for a new walk of the
+        files of the resource. Pass only a scan that no write followed.
         """
         if prebuild_entries is None:
             prebuild_entries = {}
@@ -1769,7 +1811,8 @@ class ReadWriteRepositoryProtocol(ReadOnlyRepositoryProtocol):
         except FileNotFoundError:
             current_manifest = Manifest()
 
-        scan = self.scan_resource_entries(resource)
+        if scan is None:
+            scan = self.scan_resource_entries(resource)
         manifest = Manifest()
         entries_to_update = set()
         drifts: list[DvcContentDrift] = []
@@ -2182,8 +2225,14 @@ def dvc_directory_output_message(
 
 def collect_dvc_entries(
         proto: ReadWriteRepositoryProtocol,
-        res: GenomicResource) -> dict[str, ManifestEntry]:
+        res: GenomicResource,
+        *,
+        scan: ResourceScan | None = None) -> dict[str, ManifestEntry]:
     """Collect manifest entries defined by .dvc files.
+
+    The sidecars are found by a walk of the files of the resource. A
+    ``scan`` given by the caller stands in for that walk. Pass only a scan
+    that no write followed.
 
     A ``.dvc`` file that cannot be read, does not parse as a pointer for the
     data file it sits next to, or declares no usable md5 sum and size is
@@ -2228,7 +2277,9 @@ def collect_dvc_entries(
             ``dvc add <dir>`` output.
     """
     result = {}
-    manifest = proto.collect_resource_entries(res)
+    manifest = (
+        proto.collect_resource_entries(res) if scan is None
+        else scan.manifest)
     for entry in manifest:
         if not is_dvc_sidecar(entry.name):
             continue
@@ -2518,8 +2569,9 @@ class GenomicResourceProtocolRepo(GenomicResourceRepo):
 
     def __init__(
             self,
-            proto: ReadOnlyRepositoryProtocol | ReadWriteRepositoryProtocol):
-        super().__init__(proto.get_id())
+            proto: ReadOnlyRepositoryProtocol | ReadWriteRepositoryProtocol,
+            repo_id: str | None = None):
+        super().__init__(repo_id or proto.get_id())
         self.proto = proto
 
     def close(self) -> None:

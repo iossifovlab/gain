@@ -816,6 +816,8 @@ class FsspecReadOnlyProtocol(
         del state["filesystem"]
         del state["_all_resources"]
         del state["_all_resources_lock"]
+        # Derived from ``_all_resources``, so it goes with it.
+        state.pop("_resources_by_id_memo", None)
         # Defensive: an in-flight construction is this process's bookkeeping
         # (and holds an ``Event``, which does not pickle). A configured
         # protocol has none, so this only ever fires for a protocol pickled
@@ -885,6 +887,20 @@ class FsspecReadOnlyProtocol(
         # middle of a populating read (#458).
         with self._all_resources_lock:
             self._all_resources = None
+            # Derived from the memo: it holds the same resources.
+            self._resources_by_id_memo = None
+
+    def _store_resources_by_id(
+        self,
+        all_resources: dict[str, GenomicResource],
+        by_id: dict[str, list[GenomicResource]],
+    ) -> None:
+        # Under the memo lock, and only while ``all_resources`` is still the
+        # memo: an ``invalidate`` that ran after the caller read the dict
+        # must not see the dropped resources installed again.
+        with self._all_resources_lock:
+            if self._all_resources is all_resources:
+                self._resources_by_id_memo = (all_resources, by_id)
 
     def close(self) -> None:
         """Close the genomic resource."""

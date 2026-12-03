@@ -51,8 +51,10 @@ from gain.genomic_resources.dvc import (
 from gain.genomic_resources.fsspec_protocol import (
     FsspecReadWriteProtocol,
 )
+from gain.genomic_resources.group_repository import GenomicResourceGroupRepo
 from gain.genomic_resources.repository import (
     GenomicResource,
+    GenomicResourceProtocolRepo,
     GenomicResourceRepo,
     ReadWriteRepositoryProtocol,
 )
@@ -321,8 +323,8 @@ def cli_manage(cli_args: list[str] | None = None) -> None:
         return
 
     repo_url = _get_repo_url(args)
-    repo = _create_grr_repo(args, repo_url)
     proto = _create_proto(repo_url, args.extra_args)
+    repo = _create_grr_repo(args, repo_url, proto=proto)
     if command == "list":
         run_list_command(proto, args)
         return
@@ -477,7 +479,15 @@ def _exit_with(result: CommandResult, repo_url: str) -> None:
 def _create_grr_repo(
     args: argparse.Namespace,
     repo_url: str,
+    proto: ReadWriteRepositoryProtocol | None = None,
 ) -> GenomicResourceRepo:
+    """Build the group repository of the CLI.
+
+    The first child reads ``repo_url``, and the second child is the GRR of
+    ``--grr`` or the default GRR. When ``proto`` is given, the first child
+    reads through ``proto``. The command and the group then share one list
+    of the resources at ``repo_url``.
+    """
     extra_definition_path = args.grr
     if extra_definition_path:
         if not os.path.exists(extra_definition_path):
@@ -526,7 +536,15 @@ def _create_grr_repo(
         ],
     }
 
-    return build_genomic_resource_repository(definition=grr_definition)
+    repo = build_genomic_resource_repository(definition=grr_definition)
+    if proto is not None:
+        # The factory builds the whole definition, so the second child keeps
+        # the synthesised ids that its place in the definition gives it.
+        # Only the first child is replaced: a protocol of its own would list
+        # the resources of ``repo_url`` a second time (gain#2563).
+        assert isinstance(repo, GenomicResourceGroupRepo)
+        repo.children[0] = GenomicResourceProtocolRepo(proto, local_id)
+    return repo
 
 
 def _get_repo_url(args: argparse.Namespace) -> str:

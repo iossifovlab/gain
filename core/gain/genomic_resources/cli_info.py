@@ -56,13 +56,21 @@ from gain.genomic_resources.repository_ids import (
 logger = logging.getLogger("grr_manage")
 
 
-def _invalidate_children_at(repo: GenomicResourceRepo, url: str) -> None:
-    """Drop the memo of each repository in ``repo`` that reads ``url``."""
+def _invalidate_children_at(
+        repo: GenomicResourceRepo,
+        proto: ReadWriteRepositoryProtocol) -> None:
+    """Drop the memo of each repository in ``repo`` that reads ``proto``.
+
+    A repository that reads through ``proto`` itself keeps its memo. It
+    holds the resources that the command wrote through, and
+    ``save_manifest`` already dropped the manifest of each of them.
+    """
     if isinstance(repo, GenomicResourceGroupRepo):
         for child in repo.children:
-            _invalidate_children_at(child, url)
+            _invalidate_children_at(child, proto)
     elif isinstance(repo, GenomicResourceProtocolRepo) \
-            and repo.proto.get_url() == url:
+            and repo.proto is not proto \
+            and repo.proto.get_url() == proto.get_url():
         repo.invalidate()
 
 
@@ -80,12 +88,12 @@ def _regenerate_resource_pages(
     failed = set(result.failed)
     wrote = result.wrote
     rendered = skipped = 0
-    # The statistics step rewrote manifests through ``proto``. ``repo``
-    # still holds the manifests that it loaded before, and the page
+    # The statistics step rewrote manifests through ``proto``, and the page
     # fingerprint reads the manifest of each page dependency from ``repo``.
-    # Only the children at the url of ``proto`` hold rewritten manifests,
-    # so a remote child keeps its memo.
-    _invalidate_children_at(repo, proto.get_url())
+    # A child of ``repo`` with a protocol of its own at the url of ``proto``
+    # still holds the manifests that it loaded before. A remote child holds
+    # no rewritten manifest, so it keeps its memo.
+    _invalidate_children_at(repo, proto)
     for res in resources:
         if res.resource_id in failed:
             # Something GAIn was asked to do to it already failed -- most
