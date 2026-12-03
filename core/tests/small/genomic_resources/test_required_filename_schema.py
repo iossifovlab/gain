@@ -36,6 +36,10 @@ A_RESOURCE_ID = f"{A_RESOURCE_GROUP}/{A_RESOURCE_NAME}"
 #: What cerberus reports for a top-level ``filename`` that is missing.
 NO_FILENAME = "{'filename': ['required field']}"
 
+#: What a resource config model reports for a top-level ``filename`` that is
+#: missing (gain#2569).
+NO_FILENAME_BY_MODEL = "filename: Field required"
+
 _A_SCORES_BLOCK = (
     "scores:\n"
     "    - id: score\n"
@@ -52,7 +56,7 @@ _A_SCORES_BLOCK = (
     pytest.param(
         "type: liftover_chain\n",
         build_liftover_chain_from_resource,
-        NO_FILENAME,
+        NO_FILENAME_BY_MODEL,
         id="liftover_chain"),
     pytest.param(
         "type: gene_models\n",

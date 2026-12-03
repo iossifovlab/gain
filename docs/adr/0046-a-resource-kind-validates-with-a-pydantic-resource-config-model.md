@@ -1,0 +1,116 @@
+# 46. A resource kind validates with a pydantic resource config model
+
+- **Status:** accepted
+- **Date:** 2026-12-03
+- **Issues:** [gain#893](https://github.com/iossifovlab/gain/issues/893) (the
+  epic: the port from cerberus to pydantic);
+  [gain#2569](https://github.com/iossifovlab/gain/issues/2569) (this record,
+  the liftover chain and the shared parts); the later slices
+  [gain#2570](https://github.com/iossifovlab/gain/issues/2570) to
+  [gain#2574](https://github.com/iossifovlab/gain/issues/2574), and
+  [gain#2575](https://github.com/iossifovlab/gain/issues/2575) (the removal of
+  cerberus)
+- **Amends:** [ADR 0031](0031-declaring-a-config-schema-obliges-a-type-to-run-it.md),
+  decisions 1, 2 and 6, for the time of the port
+
+## Context
+
+Each validating resource kind runs its resource config through cerberus.
+`ResourceConfigValidationMixin.validate_and_normalize_schema` runs the schema
+of `get_schema()` and returns the normalized resource config. Epic gain#893
+moves each kind to a pydantic resource config model, one kind in each slice.
+The liftover chain is the first kind, because its schema is small. Every leaf
+is a string or a mapping, and no field has a default.
+
+Three terms apply here. A **resource config** is the content of the
+`genomic_resource.yaml` of one resource. The **normalized resource config** is
+the resource config after validation, with defaults filled in. A **resource
+config model** is the pydantic model that validates the resource config of one
+kind.
+
+ADR 0031 says that a type that inherits the mixin runs its declared schema
+(decision 1). It says that a type that validates through another vocabulary
+does not inherit the mixin (decision 2). It also says that a content sweep of
+the published resources comes before a type switches validation on
+(decision 6). A port by slices conflicts with each of the three decisions.
+
+## Decision
+
+**1. A class declares a resource config model or a cerberus schema.** The
+mixin has a class attribute `resource_config_model`. When a class sets it,
+`validate_and_normalize_schema` runs the model. Otherwise it runs the schema of
+`get_schema()`. Reason: `ScoreResource.__init__` validates for both gene
+scores and genomic scores, and gain#2572 ports gene scores before the genomic
+scores. A dispatch in the shared code lets one family run two paths.
+
+**2. The implementation keeps the normalized resource config as a plain
+dict**, from `model_dump(exclude_unset=True)`, not the model. Reason: the code
+reads `self.config` as a dict, and the statistics hash of a score is built
+from it. A key that the author left out stays out, and an explicit `null`
+stays `null`, as with cerberus.
+
+**3. The base model holds `type` and `meta` only.** `BaseResourceConfig` in
+`gain.genomic_resources.resource_config_model` states the rules of
+`get_base_resource_schema()`. The required `filename` is a separate part,
+`RequiredFilename`, that a kind adds at the top level or to the model of a
+nested block. Reason: not every kind has a file, and a position score needs
+`filename` inside `table`.
+
+**4. The models are strict.** Each model forbids unknown keys, except the
+`meta` block, which keeps them. Reason: cerberus does no coercion, and a lax
+model accepts configs that are refused today. An example is a YAML integer
+where the schema wants a string.
+
+**5. A refusal on the model path is `MalformedResourceError`**, with the
+message prefix `Invalid configuration: <resource id>`. No
+`pydantic.ValidationError` reaches the caller, and `cli_errors.py` does not
+change. Reason: ADR 0031 decision 4 fixes one wording for every config
+refusal.
+
+**6. The log line of a refusal keeps the prefix of the schema path**,
+`Resource <id> of type <type> has an invalid configuration.`, then the
+location and the message of each pydantic error, for example
+`filename: Field required`. Reason: an operator reads the same line for both
+paths, and a test can pin it.
+
+**7. The memo of gain#1059 answers both paths.** `CONFIG_VALIDATOR_CACHE`
+keeps the normalized resource config of a class on the model path, with
+`document_for` and `remember_document`. `validator_for` stays for the classes
+on cerberus.
+
+### Amendments to ADR 0031
+
+**Decisions 1 and 2.** The cerberus schema of a ported class stays in the
+code until gain#2575, and production does not run it. The schema is the oracle
+of the tests: a test runs each config of a table through both paths and
+compares the results. A ported class inherits the mixin, although it
+validates with pydantic. Reason: the equivalence test needs the old path, and
+the dispatch of decision 1 lives in the mixin. gain#2575 removes the schemas
+and cerberus.
+
+**Decision 6.** The content sweep of a port runs after the merge, as the
+operator's live run, and not before the change lands. The sweep is
+`scripts/compare_resource_config_validation.py`. It reads each
+`genomic_resource.yaml` under the given GRR directories and validates each
+config of a ported kind both ways. It prints each difference and the count,
+and it exits 0 only when the count is 0. Reason: the CI fixtures do not hold the config
+shapes of the published GRRs. The sweep also needs the merged script on
+piglet. The operator records the output on gain#893.
+
+## Consequences
+
+- Each later slice adds its kind to `PORTED_KINDS` in
+  `gain.genomic_resources.resource_config_comparison`, sets
+  `resource_config_model`, and adds a table to the equivalence test. The
+  harness `assert_both_paths_agree` in `core/tests/small/genomic_resources/`
+  runs one config through both paths.
+- A kind has two statements of its rules until gain#2575. A change to the
+  rules of a ported kind changes both, or the equivalence test fails.
+- The rules that the liftover chain does not have are not ported yet:
+  defaults, integers, booleans and `excludes`. The slice of the first kind
+  that has one of them decides how the model states it.
+- The log line of a refusal on the model path names pydantic locations and
+  messages, not the error dict of cerberus. A reader that parses the old
+  dict sees a different text for a ported kind.
+- A difference that the published GRRs hold and the CI fixtures do not is
+  found only by the live run after the merge.

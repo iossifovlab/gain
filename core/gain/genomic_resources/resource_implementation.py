@@ -13,6 +13,7 @@ from typing import Any, ClassVar, NamedTuple, cast
 
 import apsw
 from cerberus import Validator
+from pydantic import BaseModel, ValidationError
 
 from gain import logging
 from gain.task_graph.graph import TaskDesc
@@ -35,6 +36,10 @@ from .repository_ids import (
     GR_STATISTICS_INDEX_FILE_NAME,
     INDEX_COLUMN_PATTERN,
     INDEX_COLUMN_RE,
+)
+from .resource_config_model import (
+    describe_validation_errors,
+    normalize_with_model,
 )
 from .resource_errors import MalformedResourceError
 from .resource_query import label_alternatives
@@ -992,7 +997,16 @@ CONFIG_VALIDATOR_CACHE = _ConfigValidatorCache()
 
 
 class ResourceConfigValidationMixin:
-    """Mixin that provides validation of resource configuration."""
+    """Mixin that provides validation of resource configuration.
+
+    A class declares a resource config model in ``resource_config_model``,
+    or a cerberus schema in ``get_schema()``.  ``validate_and_normalize_schema``
+    runs the model when the class declares one, and the schema otherwise.
+    """
+
+    #: The pydantic model that validates the resource config of the class,
+    #: or ``None`` for a class that validates with its cerberus schema.
+    resource_config_model: ClassVar[type[BaseModel] | None] = None
 
     @staticmethod
     @abstractmethod
@@ -1023,6 +1037,13 @@ class ResourceConfigValidationMixin:
         if memoized is not None:
             return memoized
 
+        model = cls.resource_config_model
+        if model is not None:
+            document = cls._normalize_with_model(model, config, resource)
+            CONFIG_VALIDATOR_CACHE.remember_document(
+                cls, resource, config, document)
+            return copy.deepcopy(document)
+
         validator = CONFIG_VALIDATOR_CACHE.validator_for(cls)
         if not validator.validate(config):
             logger.error(
@@ -1048,3 +1069,26 @@ class ResourceConfigValidationMixin:
         # missed, and a detached copy to everyone who hits, would make
         # "whose dict is this" depend on cache state.
         return copy.deepcopy(document)
+
+    @staticmethod
+    def _normalize_with_model(
+        model: type[BaseModel], config: dict, resource: GenomicResource,
+    ) -> dict:
+        """Run ``model`` on ``config``, and refuse as the schema path does.
+
+        The log line keeps the prefix of the schema path, then the location
+        and the message of each pydantic error.
+        """
+        try:
+            return normalize_with_model(model, config)
+        except ValidationError as error:
+            errors = describe_validation_errors(error)
+        # Logged outside the handler, with no traceback, as the schema path
+        # logs its refusal.
+        logger.error(
+            "Resource %s of type %s has an invalid configuration. %s",
+            resource.resource_id,
+            resource.get_type(),
+            errors)
+        raise MalformedResourceError(
+            f"Invalid configuration: {resource.resource_id}")

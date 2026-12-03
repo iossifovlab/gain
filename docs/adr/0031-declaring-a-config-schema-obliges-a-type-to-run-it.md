@@ -1,6 +1,8 @@
 # 31. Declaring a config schema obliges a type to run it
 
-- **Status:** accepted
+- **Status:** accepted; decisions 1, 2 and 6 amended by
+  [ADR 0046](0046-a-resource-kind-validates-with-a-pydantic-resource-config-model.md)
+  for the port from cerberus to pydantic
 - **Date:** 2026-09-17
 - **Issues:** [gain#1075](https://github.com/iossifovlab/gain/issues/1075)
   (this record); [gain#1067](https://github.com/iossifovlab/gain/issues/1067)
