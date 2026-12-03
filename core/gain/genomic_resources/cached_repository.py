@@ -116,6 +116,20 @@ class CachingProtocol(ReadOnlyRepositoryProtocol):
             self.remote_protocol.invalidate()
             self.local_protocol.invalidate()
             self._all_resources = None
+            # Derived from the memo: it holds the same resources.
+            self._resources_by_id_memo = None
+
+    def _store_resources_by_id(
+        self,
+        all_resources: dict[str, GenomicResource],
+        by_id: dict[str, list[GenomicResource]],
+    ) -> None:
+        # Under the memo lock, and only while ``all_resources`` is still the
+        # memo: an ``invalidate`` that ran after the caller read the dict
+        # must not see the dropped resources installed again.
+        with self._all_resources_lock:
+            if self._all_resources is all_resources:
+                self._resources_by_id_memo = (all_resources, by_id)
 
     def get_all_resources(self) -> Generator[GenomicResource, None, None]:
         yield from self.get_all_resources_dict().values()

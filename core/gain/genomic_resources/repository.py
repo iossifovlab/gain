@@ -987,6 +987,14 @@ class ReadOnlyRepositoryProtocol(abc.ABC):
 
     CHUNK_SIZE = 1024 * 1024
 
+    #: The dict that ``get_all_resources_dict`` returned last, paired with
+    #: its resources grouped by id. ``find_resource`` reads the grouping
+    #: only while the protocol still returns that same dict.
+    _resources_by_id_memo: tuple[
+        dict[str, GenomicResource],
+        dict[str, list[GenomicResource]],
+    ] | None = None
+
     def __init__(self, proto_id: str, url: str):
         self.proto_id = proto_id
         self.url = url
@@ -1045,13 +1053,11 @@ class ReadOnlyRepositoryProtocol(abc.ABC):
             if version is not None:
                 version_constraint = f"={version_tuple_to_string(version)}"
 
-        matching_resources: list[GenomicResource] = []
-        for res in self.get_all_resources():
-            if res.resource_id != resource_id:
-                continue
+        matching_resources = [
+            res for res in self._resources_by_id().get(resource_id, ())
             if is_version_constraint_satisfied(
-                    version_constraint, res.version):
-                matching_resources.append(res)
+                version_constraint, res.version)
+        ]
         if not matching_resources:
             return None
 
@@ -1061,6 +1067,39 @@ class ReadOnlyRepositoryProtocol(abc.ABC):
         return max(
             matching_resources,
             key=get_resource_version)
+
+    def _resources_by_id(self) -> dict[str, list[GenomicResource]]:
+        """Return the resources of ``get_all_resources_dict``, by id.
+
+        The grouping is derived from the memoized dict of the protocol and
+        is kept only while ``get_all_resources_dict`` returns that same
+        dict object. After ``invalidate()`` or a rebuild, the protocol
+        returns a new dict, and the grouping is computed again from it.
+        """
+        all_resources = self.get_all_resources_dict()
+        derived = self._resources_by_id_memo
+        if derived is not None and derived[0] is all_resources:
+            return derived[1]
+        by_id: dict[str, list[GenomicResource]] = {}
+        for res in all_resources.values():
+            by_id.setdefault(res.resource_id, []).append(res)
+        self._store_resources_by_id(all_resources, by_id)
+        return by_id
+
+    def _store_resources_by_id(
+        self,
+        all_resources: dict[str, GenomicResource],
+        by_id: dict[str, list[GenomicResource]],
+    ) -> None:
+        """Keep ``by_id`` as the grouping of ``all_resources``.
+
+        A protocol with a memo lock overrides this to keep the grouping only
+        while ``all_resources`` is still its memo.
+        """
+        # One tuple, bound in one assignment: a concurrent reader sees the
+        # old pair or the new pair, never a dict of one with the index of
+        # the other.
+        self._resources_by_id_memo = (all_resources, by_id)
 
     def search_resources(
             self,
