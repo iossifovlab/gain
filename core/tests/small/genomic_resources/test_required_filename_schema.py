@@ -36,6 +36,10 @@ A_RESOURCE_ID = f"{A_RESOURCE_GROUP}/{A_RESOURCE_NAME}"
 #: What cerberus reports for a top-level ``filename`` that is missing.
 NO_FILENAME = "{'filename': ['required field']}"
 
+#: What a resource config model reports for a top-level ``filename`` that is
+#: missing (gain#2569).
+NO_FILENAME_BY_MODEL = "filename: Field required"
+
 _A_SCORES_BLOCK = (
     "scores:\n"
     "    - id: score\n"
@@ -52,7 +56,7 @@ _A_SCORES_BLOCK = (
     pytest.param(
         "type: liftover_chain\n",
         build_liftover_chain_from_resource,
-        NO_FILENAME,
+        NO_FILENAME_BY_MODEL,
         id="liftover_chain"),
     pytest.param(
         "type: gene_models\n",
@@ -92,6 +96,24 @@ def test_a_resource_without_its_filename_is_refused(
     # the ONLY thing wrong with the config, so the refusal is its doing.
     [message] = captured_warnings(caplog)
     assert message.endswith(f". {expected_errors}")
+
+
+def test_a_refusal_by_a_model_logs_the_prefix_of_the_schema_path(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The model path logs the line of the schema path, then its errors."""
+    resource = build_inmemory_test_repository({
+        A_RESOURCE_GROUP: {A_RESOURCE_NAME: {
+            GR_CONF_FILE_NAME: "type: liftover_chain\n"}},
+    }).get_resource(A_RESOURCE_ID)
+
+    with pytest.raises(MalformedResourceError):
+        build_liftover_chain_from_resource(resource)
+
+    [message] = captured_warnings(caplog)
+    assert message == (
+        f"Resource {A_RESOURCE_ID} of type liftover_chain has an invalid "
+        f"configuration. {NO_FILENAME_BY_MODEL}")
 
 
 def test_each_call_builds_its_own_fragment() -> None:

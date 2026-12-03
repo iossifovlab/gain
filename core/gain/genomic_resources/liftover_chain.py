@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from threading import RLock
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
+from pydantic import BaseModel, Field
 from pyliftover import LiftOver
 
 from gain import logging
@@ -14,6 +15,12 @@ from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.repository_factory import (
     build_genomic_resource_repository,
 )
+from gain.genomic_resources.resource_config_model import (
+    BaseResourceConfig,
+    RequiredFilename,
+    ResourceConfigModel,
+    omittable,
+)
 from gain.genomic_resources.resource_implementation import (
     ResourceConfigValidationMixin,
     get_base_resource_schema,
@@ -22,6 +29,28 @@ from gain.genomic_resources.resource_implementation import (
 from gain.genomic_resources.utils import read_resource_id_label
 
 logger = logging.getLogger(__name__)
+
+
+class ChromPrefixRename(ResourceConfigModel):
+    """One side of the ``chrom_prefix`` block of a liftover chain."""
+
+    del_prefix: str = omittable()
+    add_prefix: str = omittable()
+
+
+class ChromPrefix(ResourceConfigModel):
+    """The ``chrom_prefix`` block of a liftover chain."""
+
+    variant_coordinates: ChromPrefixRename = omittable()
+    target_coordinates: ChromPrefixRename = omittable()
+
+
+class LiftoverChainConfig(BaseResourceConfig, RequiredFilename):
+    """The resource config model of a liftover chain."""
+
+    # Nullable for the bare `chrom_prefix:` line a curator leaves when
+    # commenting its subsections out; it reads as absent.
+    chrom_prefix: ChromPrefix | None = Field(default=None)
 
 
 class LiftoverChain(ResourceConfigValidationMixin):
@@ -48,12 +77,18 @@ class LiftoverChain(ResourceConfigValidationMixin):
     target_genome_id : str or None
         The id from the ``target_genome`` label, or ``None`` when the
         label is absent or unusable.
+    resource_config_model : type
+        ``LiftoverChainConfig``, the pydantic model that validates the
+        resource configuration.
 
     Raises
     ------
     ValueError
         If the type of the resource is not ``liftover_chain``.
     """
+
+    resource_config_model: ClassVar[type[BaseModel] | None] = \
+        LiftoverChainConfig
 
     def __init__(self, resource: GenomicResource):
 
@@ -68,7 +103,8 @@ class LiftoverChain(ResourceConfigValidationMixin):
                 resource.resource_id, resource.get_type(), config)
             raise ValueError(f"wrong resource type: {config}")
 
-        # The chain declares a schema, so it runs it (ADR 0031).
+        # The chain declares a resource config model, so it runs it
+        # (ADR 0031, ADR 0046).
         self.config = self.validate_and_normalize_schema(config, resource)
 
         chrom_prefix = self.config.get("chrom_prefix")
@@ -85,7 +121,7 @@ class LiftoverChain(ResourceConfigValidationMixin):
 
         # Asked of the resource rather than read off the config, and
         # through the label narrowing rather than straight off the
-        # mapping: the schema just run holds `meta.labels` to a mapping,
+        # mapping: the model just run holds `meta.labels` to a mapping,
         # but says nothing about the values in it. An int or a list used to
         # satisfy these annotations and reach `get_resource` as itself,
         # where it raised `TypeError` naming neither the chain nor the
@@ -204,6 +240,9 @@ class LiftoverChain(ResourceConfigValidationMixin):
     @staticmethod
     def get_schema() -> dict[str, Any]:
         """Return the cerberus schema of the resource configuration.
+
+        Production validates with ``LiftoverChainConfig``.  The schema is
+        the oracle that the tests compare the model with.
 
         Returns
         -------

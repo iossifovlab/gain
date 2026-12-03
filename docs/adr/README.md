@@ -92,7 +92,7 @@ of one decision will drift.
 | [0028](0028-a-test-may-not-grow-the-heap-past-its-own-budget.md) | A test may not grow the heap past its own budget | accepted |
 | [0029](0029-wildcard-expandability-is-parser-policy.md) | Wildcard expandability is parser policy, pinned against the annotators | accepted |
 | [0030](0030-the-description-renders-behind-a-shadow-root-on-purpose.md) | The resource page's description renders behind a shadow root, on purpose | accepted |
-| [0031](0031-declaring-a-config-schema-obliges-a-type-to-run-it.md) | Declaring a config schema obliges a type to run it | accepted |
+| [0031](0031-declaring-a-config-schema-obliges-a-type-to-run-it.md) | Declaring a config schema obliges a type to run it | accepted; D1, D2 and D6 amended by 0046 |
 | [0032](0032-full-categorical-histograms-past-the-limit-are-gzipped.md) | Full categorical histograms past the limit are gzipped | accepted |
 | [0033](0033-gain-grr-is-the-public-import-path-for-external-users.md) | `gain.grr` is the public import path for external users | accepted |
 | [0034](0034-the-allele-plane-reads-a-declared-multiplicity.md) | The allele plane reads a declared multiplicity | accepted |
@@ -107,6 +107,7 @@ of one decision will drift.
 | [0043](0043-the-search-index-carries-each-resources-labels-in-their-rendered-form.md) | The search index carries each resource's labels in their rendered form | accepted |
 | [0044](0044-a-track-kind-replaces-the-binner.md) | A track kind replaces the binner | accepted |
 | [0045](0045-a-grr-opts-into-the-extended-search-with-a-search-yaml-at-its-root.md) | A GRR opts into the extended search with a `search.yaml` at its root | accepted |
+| [0046](0046-a-resource-kind-validates-with-a-pydantic-resource-config-model.md) | A resource kind validates with a pydantic resource config model | accepted |
 
 > **Note:** `0003` was allocated twice, by two changes that landed the same day.
 > "Numbers are never reused" is a rule about not re-issuing a *retired* number;
