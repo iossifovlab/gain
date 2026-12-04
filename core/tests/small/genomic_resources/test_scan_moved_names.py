@@ -14,6 +14,8 @@ import gain
 import pytest
 from gain.genomic_resources.implementations.genomic_scores_impl import scan
 
+from tests.small.genomic_resources.moved_names import from_import
+
 PKG = "gain.genomic_resources.implementations.genomic_scores_impl"
 MIN_MAX = f"{PKG}.scan_min_max"
 HISTOGRAMS = f"{PKG}.scan_histograms"
@@ -73,14 +75,6 @@ def test_each_new_module_publishes_its_public_moved_names(
 
     assert name in published
     assert name not in scan.__all__
-
-
-def from_import(module: str, name: str) -> None:
-    """Run ``from <module> import <name>``, the statement a caller writes."""
-    # exec runs the real statement: getattr raises AttributeError, not the
-    # ImportError of ``from``. The module and the name are test constants.
-    # pylint: disable-next=exec-used
-    exec(f"from {module} import {name}", {})  # ruff: ignore[exec-builtin]
 
 
 @pytest.mark.parametrize("name", sorted(dict(MOVED_PUBLIC)))

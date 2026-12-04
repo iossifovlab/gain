@@ -16,6 +16,8 @@ import gain
 import pytest
 from gain.genomic_resources import repository
 
+from tests.small.genomic_resources.moved_names import from_import
+
 IDS = "gain.genomic_resources.repository_ids"
 MANIFEST = "gain.genomic_resources.repository_manifest"
 SEARCH = "gain.genomic_resources.repository_search"
@@ -92,14 +94,6 @@ KEPT = {
     "version_tuple_to_string",
     "version_tuple_to_suffix",
 }
-
-
-def from_import(module: str, name: str) -> None:
-    """Run ``from <module> import <name>``, the statement a caller writes."""
-    # exec runs the real statement: getattr raises AttributeError, not the
-    # ImportError of ``from``. The module and the name are test constants.
-    # pylint: disable-next=exec-used
-    exec(f"from {module} import {name}", {})  # ruff: ignore[exec-builtin]
 
 
 @pytest.mark.parametrize("name", sorted(set(MOVED) - KEPT))

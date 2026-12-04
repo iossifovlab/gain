@@ -15,6 +15,8 @@ import gain
 import pytest
 from gain.genomic_resources.testing import builders
 
+from tests.small.genomic_resources.moved_names import from_import
+
 PKG = "gain.genomic_resources.testing"
 TABLE = f"{PKG}.table_score_builder"
 BIGWIG = f"{PKG}.bigwig_score_builder"
@@ -113,14 +115,6 @@ def test_each_moved_name_is_defined_in_its_new_module(
                 if isinstance(target, ast.Name))
 
     assert name in defined
-
-
-def from_import(module: str, name: str) -> None:
-    """Run ``from <module> import <name>``, the statement a caller writes."""
-    # exec runs the real statement: getattr raises AttributeError, not the
-    # ImportError of ``from``. The module and the name are test constants.
-    # pylint: disable-next=exec-used
-    exec(f"from {module} import {name}", {})  # ruff: ignore[exec-builtin]
 
 
 @pytest.mark.parametrize("name", sorted(dict(MOVED_PUBLIC)))
