@@ -28,6 +28,12 @@ from gain.genomic_resources.testing.liftover_chain_builder import (
 from gain.genomic_resources.testing.reference_genome_builder import (
     a_reference_genome,
 )
+from gain.genomic_resources.testing.table_score_builder import (
+    FragmentScoreBuilder,
+    PositionScoreBuilder,
+    a_fragment_score,
+    a_position_score,
+)
 from pydantic import (
     ConfigDict,
     SerializerFunctionWrapHandler,
@@ -56,11 +62,38 @@ def compare_script() -> ModuleType:
     return module
 
 
+def _a_position_score() -> PositionScoreBuilder:
+    return (
+        a_position_score()
+        .with_score("phastCons", "float")
+        .with_data(
+            """
+            chrom  pos_begin  phastCons
+            1      10         0.1
+            """,
+        )
+    )
+
+
+def _a_fragment_score() -> FragmentScoreBuilder:
+    return (
+        a_fragment_score()
+        .with_score("copies", "int")
+        .with_data(
+            """
+            chrom  pos_begin  pos_end  copies
+            1      10         20       3
+            """,
+        )
+    )
+
+
 @pytest.fixture
 def a_grr_dir(tmp_path: pathlib.Path) -> pathlib.Path:
     """Return a GRR with a valid and an invalid resource of each kind.
 
-    The GRR also holds a resource of a kind that is not ported and a
+    It also holds a valid ``cnv_collection``, the legacy type of a fragment
+    score.  The GRR also holds a resource of a kind that is not ported and a
     resource with an empty config. The script skips both.
     """
     grr_dir = tmp_path / "grr"
@@ -77,6 +110,17 @@ def a_grr_dir(tmp_path: pathlib.Path) -> pathlib.Path:
         .with_resource("valid_gene_score", a_gene_score()) \
         .with_resource(
             "invalid_gene_score", a_gene_score().with_raw_labels("x")) \
+        .with_resource("valid_position_score", _a_position_score()) \
+        .with_resource(
+            "invalid_position_score",
+            _a_position_score().with_raw_labels("x")) \
+        .with_resource("valid_fragment_score", _a_fragment_score()) \
+        .with_resource(
+            "invalid_fragment_score",
+            _a_fragment_score().with_raw_labels("x")) \
+        .with_resource(
+            "valid_cnv_collection",
+            _a_fragment_score().with_resource_type("cnv_collection")) \
         .with_resource("not_ported", a_basic_resource()) \
         .build_repo(grr_dir)
     empty = grr_dir / "empty_config"
@@ -100,7 +144,7 @@ def test_the_script_counts_no_difference_when_the_paths_agree(
     exit_code = compare_script.main([str(a_grr_dir)], out=out)
 
     assert _count(out.getvalue()) == 0
-    assert "compared 8 resource configs" in out.getvalue()
+    assert "compared 13 resource configs" in out.getvalue()
     assert exit_code == 0
 
 

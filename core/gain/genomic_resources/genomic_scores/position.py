@@ -14,6 +14,11 @@ from typing import (
     ClassVar,
 )
 
+from pydantic import BaseModel
+
+from gain.genomic_resources.genomic_score_config_model import (
+    GenomicScoreConfig,
+)
 from gain.genomic_resources.repository import (
     GenomicResource,
 )
@@ -88,6 +93,8 @@ class PositionScore(GenomicScore):
             that a region read uses for each value type, when the
             configuration of the score names none. A value of ``None``
             means that the type takes no default.
+        resource_config_model (type): ``GenomicScoreConfig``, the pydantic
+            model that validates the resource configuration.
     """
 
     # Aggregating the values of a region is the resource's job since
@@ -98,6 +105,9 @@ class PositionScore(GenomicScore):
     # bases a record covers, and so how many times its value counts.
 
     HISTOGRAM_COUNT_UNIT: ClassVar[str] = "base pairs"
+
+    resource_config_model: ClassVar[type[BaseModel] | None] = \
+        GenomicScoreConfig
 
     # A region of positions reduces by ``mean``: each position's value counts
     # once per base pair it covers (see :meth:`record_weight`).
@@ -147,10 +157,12 @@ class PositionScore(GenomicScore):
 
     @staticmethod
     def get_schema() -> dict[str, Any]:
-        """Return the configuration schema of a position score.
+        """Return the cerberus schema of the config of a position score.
 
         The schema is the one of :class:`GenomicScore`, with an
         ``aggregator`` key added to the definition of each score.
+        Production validates with ``GenomicScoreConfig``.  The schema is
+        the oracle that the tests compare the model with.
 
         Returns
         -------

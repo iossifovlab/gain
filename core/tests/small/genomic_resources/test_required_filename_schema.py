@@ -72,7 +72,7 @@ _A_SCORES_BLOCK = (
         "type: position_score\ntable:\n    format: tsv\n"
         + _A_SCORES_BLOCK + "      name: score\n",
         build_score_from_resource,
-        "{'table': [{'filename': ['required field']}]}",
+        "table.filename: Field required",
         id="position_score"),
 ])
 def test_a_resource_without_its_filename_is_refused(
