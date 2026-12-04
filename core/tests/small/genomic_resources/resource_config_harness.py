@@ -9,16 +9,23 @@ proves its model against it on a table of configs with
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.resource_config_comparison import (
     normalize_by_schema,
+    same_document,
 )
+from gain.genomic_resources.resource_config_model import ResourceConfigModel
 from gain.genomic_resources.resource_errors import MalformedResourceError
 from gain.genomic_resources.resource_implementation import (
     ResourceConfigValidationMixin,
+)
+from pydantic import (
+    ConfigDict,
+    SerializerFunctionWrapHandler,
+    model_serializer,
 )
 
 
@@ -31,8 +38,9 @@ def assert_both_paths_agree(
 
     The cerberus path is the schema of ``implementation``, run directly.  The
     model path is ``validate_and_normalize_schema``, the production seam.  A
-    config that both accept normalizes to equal documents.  A config that
-    both refuse raises ``MalformedResourceError`` on the model path, with the
+    config that both accept normalizes to equal documents, with the same
+    type for each value.  A config that both refuse raises
+    ``MalformedResourceError`` on the model path, with the
     message prefix of ADR 0031, decision 4.
     """
     expected = normalize_by_schema(implementation, config)
@@ -49,3 +57,26 @@ def assert_both_paths_agree(
         copy.deepcopy(config), resource)
     assert type(normalized) is dict
     assert normalized == expected
+    # `==` hides an int that became a float, so compare the types too.
+    assert same_document(normalized, expected), (normalized, expected)
+
+
+def _floats(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _floats(item) for key, item in value.items()}
+    if isinstance(value, int) and not isinstance(value, bool):
+        return float(value)
+    return value
+
+
+class ChainConfigWithFloats(ResourceConfigModel):
+    """A model that accepts a config and turns each int into a float."""
+
+    model_config = ConfigDict(strict=True, extra="allow")
+
+    @model_serializer(mode="wrap")
+    def _ints_to_floats(
+        self, handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        dumped: dict[str, Any] = handler(self)
+        return cast("dict[str, Any]", _floats(dumped))

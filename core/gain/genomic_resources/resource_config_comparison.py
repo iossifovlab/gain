@@ -14,7 +14,8 @@ import argparse
 import copy
 import pathlib
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from itertools import starmap
 from typing import Any, TextIO, cast
 
 from cerberus import Validator
@@ -32,12 +33,22 @@ from gain.genomic_resources.resource_implementation import (
 )
 from gain.utils.yaml_utils import parse_yaml
 
+
+def _gene_score() -> type[ResourceConfigValidationMixin]:
+    # Imported here, not at the top: `genomic_resources` imports no score
+    # package at import time (see the docstring of `score_resource`).
+    # pylint: disable=import-outside-toplevel
+    from gain.gene_scores.gene_scores import GeneScore
+    return GeneScore
+
+
 #: The resource kinds that validate with a resource config model, by the
-#: ``type`` of their resource config.
-PORTED_KINDS: dict[str, type[ResourceConfigValidationMixin]] = {
-    "liftover_chain": LiftoverChain,
-    "genome": ReferenceGenome,
-    "gene_models": GeneModels,
+#: ``type`` of their resource config.  Each value returns the class.
+PORTED_KINDS: dict[str, Callable[[], type[ResourceConfigValidationMixin]]] = {
+    "liftover_chain": lambda: LiftoverChain,
+    "genome": lambda: ReferenceGenome,
+    "gene_models": lambda: GeneModels,
+    "gene_score": _gene_score,
 }
 
 
@@ -82,6 +93,25 @@ def normalize_by_model(
         return None
 
 
+def same_document(first: Any, second: Any) -> bool:
+    """Return whether two documents are equal, with the same types.
+
+    ``==`` says that ``100`` equals ``100.0`` and ``True`` equals ``1``.  A
+    normalized resource config that turns an int into a float is not the
+    same document, so the comparison also checks the type of each value.
+    """
+    if type(first) is not type(second):
+        return False
+    if isinstance(first, dict):
+        return first.keys() == second.keys() and all(
+            same_document(value, second[key])
+            for key, value in first.items())
+    if isinstance(first, list | tuple):
+        return len(first) == len(second) and all(
+            starmap(same_document, zip(first, second, strict=True)))
+    return bool(first == second)
+
+
 def compare_resource_config(
     implementation: type[ResourceConfigValidationMixin],
     config: dict[str, Any],
@@ -95,7 +125,7 @@ def compare_resource_config(
         return "the schema refuses the config and the model accepts it"
     if by_model is None:
         return "the schema accepts the config and the model refuses it"
-    if by_schema != by_model:
+    if not same_document(by_schema, by_model):
         return (
             f"the normalized configs differ: schema {by_schema!r}, "
             f"model {by_model!r}")
@@ -129,10 +159,10 @@ def compare_grr_directories(
             if not isinstance(config, dict):
                 continue
             kind = config.get("type")
-            implementation = (
-                PORTED_KINDS.get(kind) if isinstance(kind, str) else None)
-            if implementation is None:
+            load = PORTED_KINDS.get(kind) if isinstance(kind, str) else None
+            if load is None:
                 continue
+            implementation = load()
             compared += 1
             difference = compare_resource_config(implementation, config)
             if difference is not None:
