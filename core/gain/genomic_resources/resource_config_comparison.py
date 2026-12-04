@@ -21,6 +21,7 @@ from cerberus import Validator
 from pydantic import ValidationError
 
 from gain.genomic_resources.liftover_chain import LiftoverChain
+from gain.genomic_resources.reference_genome import ReferenceGenome
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
 from gain.genomic_resources.resource_config_model import (
     normalize_with_model,
@@ -34,6 +35,7 @@ from gain.utils.yaml_utils import parse_yaml
 #: ``type`` of their resource config.
 PORTED_KINDS: dict[str, type[ResourceConfigValidationMixin]] = {
     "liftover_chain": LiftoverChain,
+    "genome": ReferenceGenome,
 }
 
 
