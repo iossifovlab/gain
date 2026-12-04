@@ -33,6 +33,7 @@ from gain.genomic_resources.testing.table_score_builder import (
     PositionScoreBuilder,
     a_fragment_score,
     a_position_score,
+    an_allele_score,
 )
 from pydantic import (
     ConfigDict,
@@ -121,6 +122,10 @@ def a_grr_dir(tmp_path: pathlib.Path) -> pathlib.Path:
         .with_resource(
             "valid_cnv_collection",
             _a_fragment_score().with_resource_type("cnv_collection")) \
+        .with_resource("valid_allele_score", an_allele_score()) \
+        .with_resource(
+            "invalid_allele_score",
+            an_allele_score().with_allele_multiplicity("several")) \
         .with_resource("not_ported", a_basic_resource()) \
         .build_repo(grr_dir)
     empty = grr_dir / "empty_config"
@@ -144,7 +149,7 @@ def test_the_script_counts_no_difference_when_the_paths_agree(
     exit_code = compare_script.main([str(a_grr_dir)], out=out)
 
     assert _count(out.getvalue()) == 0
-    assert "compared 13 resource configs" in out.getvalue()
+    assert "compared 15 resource configs" in out.getvalue()
     assert exit_code == 0
 
 

@@ -1,11 +1,13 @@
-"""The resource config model of a position and a fragment score.
+"""The resource config model of a position, a fragment and an allele score.
 
-``PositionScore`` and ``FragmentScore`` validate their resource config with a
-pydantic resource config model (gain#2573).  Their cerberus schemas stay as
-the oracle, and each row of the table below runs through both paths for both
-kinds.  Two deviations are known, and the model refuses in both: a bool in an
-integer field (ADR 0046, decision 9) and an aggregator name with a trailing
-newline (ADR 0046, decision 12).
+``PositionScore`` and ``FragmentScore`` (gain#2573) and ``AlleleScore``
+(gain#2574) validate their resource config with a pydantic resource config
+model.  Their cerberus schemas stay as the oracle, and each row of the table
+below runs through both paths for each kind.  The keys that only an allele
+score has are in ``test_allele_score_resource_config_model.py``.  Two
+deviations are known, and the model refuses in both: a bool in an integer
+field (ADR 0046, decision 9) and an aggregator name with a trailing newline
+(ADR 0046, decision 12).
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ from typing import Any
 import pytest
 from gain.genomic_resources.aggregators import AGGREGATOR_CLASS_DICT
 from gain.genomic_resources.genomic_scores import (
+    AlleleScore,
     FragmentScore,
     PositionScore,
 )
@@ -37,6 +40,7 @@ A_RESOURCE_ID = "scores/phastcons"
 KINDS = [
     pytest.param(PositionScore, id="position_score"),
     pytest.param(FragmentScore, id="fragment_score"),
+    pytest.param(AlleleScore, id="allele_score"),
 ]
 
 #: The four keys that address a column.  At most one may be present.
@@ -395,8 +399,21 @@ def test_the_model_keeps_the_key_order_of_the_config(
     kind: type[ResourceConfigValidationMixin],
     a_resource: GenomicResource,
 ) -> None:
-    """The statistics hash serializes the ``table`` block in its order."""
-    config = _reversed(_every_key())
+    """The statistics hash serializes the ``table`` block in its order.
+
+    The ``table`` block of an allele score also holds ``reference`` and
+    ``alternative``, which the model declares after the other fields.
+    """
+    config = _every_key()
+    if kind is AlleleScore:
+        # Stated, so that the model fills no key at the end.
+        config["merge_vcf_scores"] = True
+        config["table"] = {
+            "reference": {"column_name": "ref"},
+            "alternative": {"column_name": "alt"},
+            **config["table"],
+        }
+    config = _reversed(config)
     config["table"] = _reversed(config["table"])
     config["scores"] = [_reversed(score) for score in config["scores"]]
 

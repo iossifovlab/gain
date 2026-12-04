@@ -3,7 +3,8 @@
 A position score and a fragment score share one resource config model,
 :class:`GenomicScoreConfig`.  It states the rules of
 ``build_genomic_score_schema()`` and of ``AGGREGATOR_SCHEMA`` (ADR 0046).
-An allele score adds its own keys to the same parts.
+An allele score adds its own keys to the same parts, in
+:class:`AlleleScoreConfig`.
 
 The parts are these:
 
@@ -16,11 +17,16 @@ The parts are these:
   the name of each aggregator of ``AGGREGATOR_CLASS_DICT``, and
   ``name(...)`` for a parametrized one.  The name must match exactly, so a
   trailing newline is refused.
+- :class:`AlleleScoreTableConfig` is the ``table`` block of an allele score.
+  It adds the column blocks ``reference``, ``alternative`` and ``variant``.
+- :class:`AlleleScoreConfig` adds ``allele_score_mode``,
+  ``allele_multiplicity`` and ``merge_vcf_scores``.  ``merge_vcf_scores`` is
+  ``False`` when the config leaves it out or gives ``null``.
 """
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -39,6 +45,7 @@ from gain.genomic_resources.resource_config_model import (
     BaseResourceConfig,
     RequiredFilename,
     ResourceConfigModel,
+    filled_default,
     omittable,
 )
 from gain.genomic_resources.score_config_model import ScoreHistogramConfig
@@ -173,3 +180,26 @@ class GenomicScoreConfig(KeyOrderedConfig, BaseResourceConfig):
     scores: list[GenomicScoreDefConfig] = omittable()
     # A mapping accepts any key, as the annotation pipeline reads it.
     default_annotation: dict[Any, Any] | list[Any] = omittable()
+
+
+class AlleleScoreTableConfig(GenomicScoreTableConfig):
+    """The ``table`` block of an allele score config.
+
+    It adds the column blocks ``reference``, ``alternative`` and
+    ``variant`` to the ``table`` block of a genomic score.
+    """
+
+    reference: ColumnAddress = omittable()
+    alternative: ColumnAddress = omittable()
+    variant: ColumnAddress = omittable()
+
+
+class AlleleScoreConfig(GenomicScoreConfig):
+    """The resource config model of an allele score."""
+
+    table: AlleleScoreTableConfig
+    allele_score_mode: Literal["substitutions", "alleles"] = omittable()
+    # The refusal names each valid value.  The values are the values of
+    # `AlleleScore.Multiplicity`, which imports this module.
+    allele_multiplicity: Literal["one", "many"] = omittable()
+    merge_vcf_scores: bool = filled_default(default=False)

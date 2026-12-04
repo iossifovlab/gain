@@ -97,7 +97,7 @@ def test_non_string_multiplicity_is_refused(
         record.getMessage() for record in caplog.records
         if "allele_multiplicity" in record.getMessage()
     ]
-    assert "must be of string type" in refusal
+    assert "allele_multiplicity: Input should be 'one' or 'many'" in refusal
 
 
 def _reads(score: AlleleScore) -> tuple[object, ...]:

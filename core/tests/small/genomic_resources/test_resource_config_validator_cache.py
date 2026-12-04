@@ -4,8 +4,9 @@
 fresh cerberus ``Validator`` for each call on the cerberus path, and runs the
 resource config model of a kind that declares one.  The first tests pin that
 the document it returns is what a fresh ``Validator`` alone returns, on both
-paths.  The allele score still runs the cerberus path, and the tests of the
-aggregator schema validate with it.
+paths.  The tests of the aggregator schema run the cerberus path with the
+schema of ``AlleleScore.get_schema()``, on an implementation that declares no
+resource config model.
 
 The normalized document is memoized (gain#1059), which is the last section
 here.  Its hazards -- a document is per config, and its caller mutates it --
@@ -218,9 +219,10 @@ def test_a_score_config_still_normalizes_its_generated_aggregator(
 
     The aggregator fragment is derived from the aggregator registry, and that
     generation is the fix for #261 -- a schema frozen in a way that lost it
-    would take the fix with it.  ``AlleleScore`` still validates with its
-    cerberus schema, so the mixin runs the fragment.
+    would take the fix with it.  The implementation declares no resource
+    config model, so the mixin runs the fragment.
     """
+    implementation = _a_one_off_implementation(AlleleScore.get_schema())
     config = {
         **_an_allele_score_config(),
         "scores": [{
@@ -229,12 +231,12 @@ def test_a_score_config_still_normalizes_its_generated_aggregator(
         }],
     }
 
-    normalized = AlleleScore.validate_and_normalize_schema(
+    normalized = implementation.validate_and_normalize_schema(
         copy.deepcopy(config), any_resource)
 
     assert normalized["scores"][0]["aggregator"] == "max"
     assert normalized == _normalized_by_a_fresh_validator(
-        AlleleScore, copy.deepcopy(config))
+        implementation, copy.deepcopy(config))
 
 
 def test_validation_does_not_change_the_aggregator_schema(
@@ -248,10 +250,13 @@ def test_validation_does_not_change_the_aggregator_schema(
     Cerberus expands a schema in place, both when a ``Validator`` is built
     and on every ``validate()``.  The expansion must preserve the value of
     the fragment, or a validation of one type would change the schema of the
-    next.  That is also why the assertion is ``==`` and not ``is``.
+    next.  That is also why the assertion is ``==`` and not ``is``.  The
+    implementation declares no resource config model, so the mixin runs
+    cerberus.
     """
+    implementation = _a_one_off_implementation(AlleleScore.get_schema())
     for score_id in ("first", "second", "third"):
-        AlleleScore.validate_and_normalize_schema(
+        implementation.validate_and_normalize_schema(
             {
                 **_an_allele_score_config(),
                 "scores": [{
