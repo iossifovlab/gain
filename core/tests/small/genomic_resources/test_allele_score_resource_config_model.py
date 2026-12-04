@@ -20,43 +20,20 @@ import pytest
 from gain.genomic_resources.genomic_scores import AlleleScore
 from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
-from gain.genomic_resources.resource_config_comparison import (
-    normalize_by_schema,
-)
-from gain.genomic_resources.resource_errors import MalformedResourceError
 from gain.genomic_resources.testing import build_inmemory_test_repository
 
 from .resource_config_harness import assert_both_paths_agree
-
-A_RESOURCE_ID = "scores/cadd"
-
-#: The four keys that address a column.  At most one may be present.
-COLUMN_KEYS: dict[str, Any] = {
-    "index": 2,
-    "name": "ref",
-    "column_index": 3,
-    "column_name": "ref",
-}
+from .test_genomic_score_resource_config_model import (
+    A_RESOURCE_ID,
+    COLUMN_KEYS,
+    _a_score_config,
+    _assert_only_the_schema_accepts,
+    _with_score,
+    _with_table,
+)
 
 #: The column blocks of ``table`` that only an allele score has.
 ALLELE_COLUMN_BLOCKS = ("reference", "alternative", "variant")
-
-
-def _an_allele_score_config(**fields: Any) -> dict[str, Any]:
-    """Return a minimal allele score config with ``fields`` over it."""
-    return {
-        "table": {"filename": "data.tsv.gz"},
-        **fields,
-    }
-
-
-def _with_table(**table: Any) -> dict[str, Any]:
-    return _an_allele_score_config(
-        table={"filename": "data.tsv.gz", **table})
-
-
-def _with_score(**score: Any) -> dict[str, Any]:
-    return _an_allele_score_config(scores=[score])
 
 
 def _every_key() -> dict[str, Any]:
@@ -119,11 +96,11 @@ def _allele_column_key_pairs() -> list[Any]:
 
 
 CONFIGS = [
-    pytest.param(_an_allele_score_config(), id="minimal"),
+    pytest.param(_a_score_config(), id="minimal"),
     pytest.param(_every_key(), id="every-key"),
     *[
         pytest.param(
-            _an_allele_score_config(merge_vcf_scores=value),
+            _a_score_config(merge_vcf_scores=value),
             id=f"merge-vcf-scores-{label}")
         for label, value in (
             ("null", None), ("true", True), ("false", False),
@@ -131,7 +108,7 @@ CONFIGS = [
     ],
     *[
         pytest.param(
-            _an_allele_score_config(allele_score_mode=value),
+            _a_score_config(allele_score_mode=value),
             id=f"allele-score-mode-{label}")
         for label, value in (
             ("substitutions", "substitutions"), ("alleles", "alleles"),
@@ -140,7 +117,7 @@ CONFIGS = [
     ],
     *[
         pytest.param(
-            _an_allele_score_config(allele_multiplicity=value),
+            _a_score_config(allele_multiplicity=value),
             id=f"allele-multiplicity-{label}")
         for label, value in (
             ("one", "one"), ("many", "many"), ("upper-case", "ONE"),
@@ -161,7 +138,7 @@ CONFIGS = [
         _with_table(chrom={"name": "chrom", "column_index": 0}),
         id="chrom-name-and-column-index"),
     pytest.param(
-        _an_allele_score_config(unknown=1), id="unknown-top-level-key"),
+        _a_score_config(unknown=1), id="unknown-top-level-key"),
     pytest.param(_with_table(unknown=1), id="unknown-table-key"),
     pytest.param(
         _with_table(reference={"column_name": "ref", "unknown": 1}),
@@ -202,9 +179,9 @@ def test_the_allele_score_declares_a_resource_config_model() -> None:
 
 
 @pytest.mark.parametrize("config", [
-    pytest.param(_an_allele_score_config(), id="absent"),
+    pytest.param(_a_score_config(), id="absent"),
     pytest.param(
-        _an_allele_score_config(merge_vcf_scores=None), id="null"),
+        _a_score_config(merge_vcf_scores=None), id="null"),
 ])
 def test_the_model_fills_merge_vcf_scores_with_false(
     config: dict[str, Any],
@@ -217,7 +194,7 @@ def test_the_model_fills_merge_vcf_scores_with_false(
 
 
 @pytest.mark.parametrize("config", CONFIGS)
-def test_both_paths_agree_on_an_allele_score_config(
+def test_both_paths_agree_on_a_score_config(
     config: dict[str, Any],
     a_resource: GenomicResource,
 ) -> None:
@@ -229,10 +206,4 @@ def test_the_model_refuses_a_bool_in_a_reference_integer(
     config: dict[str, Any],
     a_resource: GenomicResource,
 ) -> None:
-    assert normalize_by_schema(AlleleScore, config) is not None
-
-    with pytest.raises(
-            MalformedResourceError,
-            match=f"Invalid configuration: {A_RESOURCE_ID}"):
-        AlleleScore.validate_and_normalize_schema(
-            copy.deepcopy(config), a_resource)
+    _assert_only_the_schema_accepts(AlleleScore, config, a_resource)
