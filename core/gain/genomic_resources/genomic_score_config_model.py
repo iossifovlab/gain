@@ -58,10 +58,14 @@ def _aggregator_patterns() -> list[re.Pattern[str]]:
     ]
 
 
+#: Built once at import, as ``AGGREGATOR_SCHEMA`` is.
+_AGGREGATOR_PATTERNS = _aggregator_patterns()
+
+
 def _check_aggregator_name(value: str) -> str:
     """Refuse a name that matches no registered aggregator exactly."""
     if not any(
-            pattern.fullmatch(value) for pattern in _aggregator_patterns()):
+            pattern.fullmatch(value) for pattern in _AGGREGATOR_PATTERNS):
         raise ValueError(f"{value!r} names no registered aggregator")
     return value
 
