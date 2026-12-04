@@ -14,10 +14,15 @@ Each model is strict and forbids unknown keys, as the cerberus schemas do.
 :func:`normalize_with_model` gives the normalized resource config as a plain
 dict.  A key that the config leaves out stays out, and an explicit ``null``
 stays ``null``.
+
+A field with a default is the exception.  A model states a cerberus default
+with :func:`filled_default`.  When the config leaves the key out or gives
+``null``, the model fills the default, and the normalized resource config
+holds the default value, as cerberus gives it.
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import (
     BaseModel,
@@ -44,10 +49,50 @@ def omittable() -> Any:
     return Field(default=None)
 
 
+#: The key of ``json_schema_extra`` that marks a field of
+#: :func:`filled_default`.
+_FILLED_DEFAULT = "filled_default"
+
+
+def filled_default(*, default: Any) -> Any:
+    """Return the default of a field that the model fills, as cerberus does.
+
+    Give it to a field of a :class:`ResourceConfigModel`.  When the config
+    leaves the key out or gives ``null``, the model validates ``default`` in
+    place of it.  The normalized resource config holds the key with
+    ``default``, because the model sets the key.
+    """
+    return Field(default=default, json_schema_extra={_FILLED_DEFAULT: True})
+
+
 class ResourceConfigModel(BaseModel):
     """The base of each resource config model and of each nested block."""
 
     model_config = ConfigDict(strict=True, extra="forbid")
+
+    #: The default of each field of :func:`filled_default`, by field name.
+    _filled_defaults: ClassVar[dict[str, Any]] = {}
+
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+        super().__pydantic_init_subclass__(**kwargs)
+        cls._filled_defaults = {
+            name: field.default
+            for name, field in cls.model_fields.items()
+            if isinstance(field.json_schema_extra, dict)
+            and field.json_schema_extra.get(_FILLED_DEFAULT)
+        }
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_the_defaults(cls, data: Any) -> Any:
+        """Fill each default that the config leaves out or gives ``null``."""
+        if not cls._filled_defaults or not isinstance(data, dict):
+            return data
+        filled = {
+            name: value for name, value in cls._filled_defaults.items()
+            if data.get(name) is None}
+        return {**data, **filled} if filled else data
 
 
 class ResourceMeta(BaseModel):

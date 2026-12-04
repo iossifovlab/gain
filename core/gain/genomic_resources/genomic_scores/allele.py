@@ -24,6 +24,8 @@ from typing import (
     NamedTuple,
 )
 
+from pydantic import BaseModel
+
 from gain import logging
 from gain.genomic_resources import resource_types
 from gain.genomic_resources.genomic_position_table.record import (
@@ -33,6 +35,9 @@ from gain.genomic_resources.genomic_position_table.record import (
     POS_END,
     REF,
     Record,
+)
+from gain.genomic_resources.genomic_score_config_model import (
+    AlleleScoreConfig,
 )
 from gain.genomic_resources.repository import (
     GenomicResource,
@@ -370,6 +375,11 @@ class AlleleScore(GenomicScore):
     #: The unit that the histograms of this kind count: ``"alleles"``.
     HISTOGRAM_COUNT_UNIT: ClassVar[str] = "alleles"
 
+    #: ``AlleleScoreConfig``, the pydantic model that validates the
+    #: resource configuration.
+    resource_config_model: ClassVar[type[BaseModel] | None] = \
+        AlleleScoreConfig
+
     # The alleles at a position reduce by ``max``, not ``mean``: a variant's
     # score is the worst of the alleles it could be, not their average.
     #: The aggregator that a query uses when it names none, by the value
@@ -518,7 +528,9 @@ class AlleleScore(GenomicScore):
         The schema is the :class:`GenomicScore` schema plus the keys
         ``allele_score_mode``, ``allele_multiplicity`` and
         ``merge_vcf_scores``, and the ``reference``, ``alternative`` and
-        ``variant`` column definitions of the table.
+        ``variant`` column definitions of the table.  Production validates
+        with ``AlleleScoreConfig``.  The schema is the oracle that the tests
+        compare the model with.
 
         Returns
         -------

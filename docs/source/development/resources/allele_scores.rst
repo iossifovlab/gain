@@ -294,6 +294,7 @@ and ``grr.build_allele_score_from_resource``.
    AlleleScore.get_allele_scores_in_region_rows
    AlleleScore.get_schema
    AlleleScore.multiplicity
+   AlleleScore.resource_config_model
    AlleleScore.substitutions_mode
    AlleleScore.supports_region_allele_arrays
    AlleleAggregate

@@ -1842,10 +1842,6 @@ def test_fragment_score_inherits_histogram_type_constraint() -> None:
 A_SCORE_GROUP, A_SCORE_NAME = "scores", "score1567"
 A_SCORE_ID = f"{A_SCORE_GROUP}/{A_SCORE_NAME}"
 
-#: The score kinds that share ``build_genomic_score_schema``.
-SCORE_KINDS = ["position_score", "allele_score", "fragment_score"]
-
-
 #: A config block that satisfies the schema, for the rows that break the
 #: other one.
 A_VALID_TABLE_BLOCK = "table:\n    filename: data.tsv\n"
@@ -1857,21 +1853,20 @@ A_VALID_SCORES_BLOCK = (
 )
 
 
-#: The kinds that validate with a resource config model (gain#2573).  The
-#: allele score still validates with its cerberus schema (gain#2574).
-KINDS_WITH_A_MODEL = ("position_score", "fragment_score")
+#: The score kinds that share ``build_genomic_score_schema``.  Each
+#: validates with a resource config model (gain#2573, gain#2574).
+KINDS_WITH_A_MODEL = ("position_score", "allele_score", "fragment_score")
 
 
-@pytest.mark.parametrize("score_type", SCORE_KINDS)
+@pytest.mark.parametrize("score_type", KINDS_WITH_A_MODEL)
 @pytest.mark.parametrize(
-    ("table_block", "scores_block", "error_by_model", "error_by_schema"), [
+    ("table_block", "scores_block", "expected_error"), [
     # A `table` block with no `filename`: the one key in it the table
     # builder cannot do without.
     pytest.param(
         "table:\n    format: tsv\n",
         A_VALID_SCORES_BLOCK,
         "table.filename: Field required",
-        "{'table': [{'filename': ['required field']}]}",
         id="no-filename-under-table"),
     # No `table` block at all -- a case of its own, since a config with
     # no block cannot prove the rule for the key inside it.
@@ -1879,7 +1874,6 @@ KINDS_WITH_A_MODEL = ("position_score", "fragment_score")
         "",
         A_VALID_SCORES_BLOCK,
         "table: Field required",
-        "{'table': ['required field']}",
         id="no-table-block"),
     # A `scores` entry with no `id`, which the score definitions are keyed
     # by.
@@ -1889,20 +1883,16 @@ KINDS_WITH_A_MODEL = ("position_score", "fragment_score")
         "    - type: float\n"
         "      column_name: score\n",
         "scores.0.id: Field required",
-        "{'scores': [{0: [{'id': ['required field']}]}]}",
         id="no-score-id"),
 ])
 def test_a_score_config_outside_its_schema_is_refused(
     score_type: str, table_block: str, scores_block: str,
-    error_by_model: str, error_by_schema: str,
+    expected_error: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A score without the keys the runtime reads unconditionally is refused
     at construction, naming the resource, rather than failing on first use
     with a bare KeyError naming nothing."""
-    expected_error = (
-        error_by_model if score_type in KINDS_WITH_A_MODEL
-        else error_by_schema)
     resource = build_inmemory_test_repository({
         A_SCORE_GROUP: {A_SCORE_NAME: {GR_CONF_FILE_NAME: (
             f"type: {score_type}\n"

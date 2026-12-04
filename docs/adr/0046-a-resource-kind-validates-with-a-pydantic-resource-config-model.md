@@ -9,9 +9,11 @@
   [gain#2572](https://github.com/iossifovlab/gain/issues/2572) (gene scores,
   decisions 9 to 11);
   [gain#2573](https://github.com/iossifovlab/gain/issues/2573) (position and
-  fragment scores, decision 12); the later slices
-  [gain#2570](https://github.com/iossifovlab/gain/issues/2570) to
-  [gain#2574](https://github.com/iossifovlab/gain/issues/2574), and
+  fragment scores, decision 12);
+  [gain#2574](https://github.com/iossifovlab/gain/issues/2574) (allele
+  scores, decision 13); the other slices
+  [gain#2570](https://github.com/iossifovlab/gain/issues/2570) and
+  [gain#2571](https://github.com/iossifovlab/gain/issues/2571), and
   [gain#2575](https://github.com/iossifovlab/gain/issues/2575) (the removal of
   cerberus)
 - **Amends:** [ADR 0031](0031-declaring-a-config-schema-obliges-a-type-to-run-it.md),
@@ -51,7 +53,8 @@ scores. A dispatch in the shared code lets one family run two paths.
 dict**, from `model_dump(exclude_unset=True)`, not the model. Reason: the code
 reads `self.config` as a dict, and the statistics hash of a score is built
 from it. A key that the author left out stays out, and an explicit `null`
-stays `null`, as with cerberus.
+stays `null`, as with cerberus. A field with a default is the exception:
+decision 13.
 
 **3. The base model holds `type` and `meta` only.** `BaseResourceConfig` in
 `gain.genomic_resources.resource_config_model` states the rules of
@@ -84,11 +87,10 @@ keeps the normalized resource config of each resource and class, with
 for each call that the memo does not answer. Nothing keeps a schema or a
 validator between calls
 ([gain#2586](https://github.com/iossifovlab/gain/issues/2586)). Reason: after
-gain#2572 and gain#2573, only two kinds stay on cerberus. They are the allele
-scores (39 published, until gain#2574) and the enrichment backgrounds of gpf
-(until iossifovlab/gpf#1500). A `Validator` for the position score schema
-takes 0.57 ms to build, and one validation with a kept validator takes
-1.21 ms. The validator cache then saves 0.57 ms for each of fewer than 100
+gain#2572, gain#2573 and gain#2574, only one kind stays on cerberus: the
+enrichment backgrounds of gpf (until iossifovlab/gpf#1500). A `Validator` for
+the position score schema takes 0.57 ms to build, and one validation with a
+kept validator takes 1.21 ms. The validator cache then saves 0.57 ms for each of fewer than 100
 resources, and its thread rules and tests are not worth that. The cost until
 those slices merge is accepted: a walk of the 7,922 position scores of
 grr_encode takes about 4.5 s more.
@@ -149,6 +151,22 @@ found no such name in the 10,777 published position and fragment score
 configs. The same sweep found no bool in an integer field of these configs,
 so decision 9 refuses none of them either.
 
+**13. A model states a cerberus default in the model, and the normalized
+resource config holds the default value.** A field with a cerberus `default`
+uses `filled_default(default=...)` of
+`gain.genomic_resources.resource_config_model`.
+When the config leaves the key out or gives `null`, the model fills the
+default before it validates the fields. The normalized resource config then
+holds the key with the default value, as the cerberus path gives it. For
+`merge_vcf_scores` of an allele score, an absent key and `null` both give
+`False`. Reason: the code and the statistics hash read the normalized
+resource config, and a plain pydantic default does not reach it, because
+`normalize_with_model` dumps with `exclude_unset`. The maintainer chose no
+deviation from cerberus here. A sweep at triage of gain#2574 found 37 of the
+39 published allele score configs without `merge_vcf_scores`, 2 with `true`
+and none with `null`. The model and cerberus can put a filled key at
+different places in the top level. No hash reads the order of the top level.
+
 ### Amendments to ADR 0031
 
 **Decisions 1 and 2.** The cerberus schema of a ported class stays in the
@@ -177,9 +195,8 @@ piglet. The operator records the output on gain#893.
   runs one config through both paths.
 - A kind has two statements of its rules until gain#2575. A change to the
   rules of a ported kind changes both, or the equivalence test fails.
-- The rule that the ported kinds do not have is not ported yet:
-  defaults. The slice of the first kind that has a default decides how
-  the model states it. Decision 8 states `excludes`.
+- Decision 13 states defaults, and decision 8 states `excludes`. The
+  allele score is the first kind with a default, `merge_vcf_scores`.
 - The log line of a refusal on the model path names pydantic locations and
   messages, not the error dict of cerberus. A reader that parses the old
   dict sees a different text for a ported kind.
