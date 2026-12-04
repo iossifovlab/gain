@@ -12,8 +12,11 @@ a ``docker logout`` in the script of an ``sh`` step has no
 The CI images hold no root ``Jenkinsfile``: only a checkout runs the
 guard on the tree.
 """
+import functools
 import pathlib
 import re
+import shutil
+import subprocess
 from dataclasses import dataclass
 
 import pytest
@@ -21,12 +24,12 @@ import pytest
 CORE = pathlib.Path(__file__).resolve().parents[1]
 REPO_ROOT = CORE.parent
 JENKINSFILE = REPO_ROOT / "Jenkinsfile"
+GIT = shutil.which("git")
 
-# The directories that hold no Jenkinsfile of the repo.
-SKIPPED_DIRS = {
-    ".git", ".venv", "node_modules", "__pycache__", "target", "dist"}
-
-DOCKER_AUTH_COMMAND = re.compile(r"\bdocker(?:\s|\\\n)+log(?:in|out)\b")
+# A line continuation is ``\`` and a newline in the raw text, or ``\\``
+# and a newline in a string literal that escapes the backslash.
+LINE_CONTINUATION = re.compile(r"\\+\n")
+DOCKER_AUTH_COMMAND = re.compile(r"\bdocker(?:\s|\\+\n)+log(?:in|out)\b")
 EXPORT_DOCKER_CONFIG = re.compile(
     r"(?:^|;|&&)[ \t]*export[ \t]+DOCKER_CONFIG=", re.MULTILINE)
 # A quoted shell word on one line: an export in it is text, not a command.
@@ -114,7 +117,7 @@ def _step_arguments(tokens: list[Token], start: int) -> list[Token]:
             if args and args[-1].is_punct(CONTINUATION):
                 continue
             break
-        if token.is_punct("}"):
+        if token.is_punct("};"):
             break
         args.append(token)
     return args
@@ -227,7 +230,8 @@ def docker_auth_commands(
             found.append(DockerAuthCommand(
                 path,
                 jenkinsfile.count("\n", 0, offset) + 1,
-                " ".join(match.group(0).replace("\\\n", " ").split()),
+                " ".join(
+                    LINE_CONTINUATION.sub(" ", match.group(0)).split()),
                 export is not None and export.start() < match.start()))
     return found
 
@@ -263,6 +267,21 @@ def test_login_without_an_export_fails() -> None:
     assert [failure.line for failure in failures] == [3]
 
 
+def jenkinsfile_paths(root: pathlib.Path) -> list[str]:
+    """Return the path of each ``Jenkinsfile*`` that git tracks at ``root``.
+
+    The paths are relative to ``root``. An untracked copy, for example
+    in a worktree under ``.claude/worktrees/``, is not a file of the
+    repo.
+    """
+    listing = subprocess.run(
+        [GIT or "git", "-C", str(root), "ls-files", "-z", "--",
+         "Jenkinsfile*", "**/Jenkinsfile*"],
+        check=True, capture_output=True, text=True).stdout
+    return sorted(path for path in listing.split("\0") if path)
+
+
+@functools.cache
 def read_jenkinsfiles() -> dict[str, str]:
     """Map each ``Jenkinsfile*`` of the repo to its text.
 
@@ -273,10 +292,26 @@ def read_jenkinsfiles() -> dict[str, str]:
     if not JENKINSFILE.exists():
         pytest.skip(f"{JENKINSFILE} is not in this checkout")
     return {
-        path.relative_to(REPO_ROOT).as_posix(): path.read_text()
-        for path in sorted(REPO_ROOT.rglob("Jenkinsfile*"))
-        if path.is_file()
-        and not set(path.relative_to(REPO_ROOT).parts) & SKIPPED_DIRS}
+        path: (REPO_ROOT / path).read_text()
+        for path in jenkinsfile_paths(REPO_ROOT)}
+
+
+@pytest.mark.skipif(GIT is None, reason="git is not on PATH")
+def test_untracked_jenkinsfiles_are_not_read(tmp_path: pathlib.Path) -> None:
+    """A Jenkinsfile that git does not track is not a file of the repo."""
+    for path in ("Jenkinsfile", ".claude/worktrees/old/Jenkinsfile",
+                 "Jenkinsfile.orig", "web_e2e/Jenkinsfile.e2e"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("sh 'echo'\n")
+    subprocess.run([GIT or "git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(
+        [GIT or "git", "-C", str(tmp_path), "add",
+         "Jenkinsfile", "web_e2e/Jenkinsfile.e2e"],
+        check=True)
+
+    paths = jenkinsfile_paths(tmp_path)
+
+    assert paths == ["Jenkinsfile", "web_e2e/Jenkinsfile.e2e"]
 
 
 def test_jenkinsfiles_use_a_docker_config_of_the_script() -> None:
@@ -536,6 +571,21 @@ def test_one_line_script_continued_with_a_backslash_is_read() -> None:
         "    docker login -u x registry.example.org'\n")
 
     assert login_lines(jenkinsfile) == [(2, False)]
+
+
+def test_login_split_by_an_escaped_continuation_is_read() -> None:
+    """A docker login split over lines with an escaped \\ is read."""
+    jenkinsfile = "sh '''\n docker \\\\\n login -u x r\n'''\n"
+
+    assert login_lines(jenkinsfile) == [(2, False)]
+
+
+def test_semicolon_ends_an_sh_step_without_parentheses() -> None:
+    """A ; ends an sh step, so the next step is its own script."""
+    jenkinsfile = (
+        "sh 'x'; sh 'export DOCKER_CONFIG=/a && docker login r'\n")
+
+    assert login_lines(jenkinsfile) == [(1, True)]
 
 
 def test_script_joined_with_plus_is_read() -> None:
