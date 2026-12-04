@@ -11,7 +11,7 @@ import pathlib
 import re
 import sys
 from types import ModuleType
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from gain.genomic_resources.liftover_chain import LiftoverChain
@@ -32,6 +32,10 @@ from pydantic import (
     ConfigDict,
     SerializerFunctionWrapHandler,
     model_serializer,
+)
+
+from tests.small.genomic_resources.resource_config_harness import (
+    ChainConfigWithFloats,
 )
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -188,32 +192,11 @@ def test_a_model_that_changes_the_normalized_config_is_a_difference(
     assert difference.startswith("the normalized configs differ")
 
 
-class _ChainConfigWithFloats(ResourceConfigModel):
-    """A model that accepts a config and turns each int into a float."""
-
-    model_config = ConfigDict(strict=True, extra="allow")
-
-    @model_serializer(mode="wrap")
-    def _ints_to_floats(
-        self, handler: SerializerFunctionWrapHandler,
-    ) -> dict[str, Any]:
-        dumped: dict[str, Any] = handler(self)
-        return cast("dict[str, Any]", _floats(dumped))
-
-
-def _floats(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {key: _floats(item) for key, item in value.items()}
-    if isinstance(value, int) and not isinstance(value, bool):
-        return float(value)
-    return value
-
-
 def test_a_model_that_changes_the_type_of_a_value_is_a_difference(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        LiftoverChain, "resource_config_model", _ChainConfigWithFloats)
+        LiftoverChain, "resource_config_model", ChainConfigWithFloats)
     config = {**_A_CHAIN_CONFIG, "meta": {"labels": {"bins": 100}}}
 
     difference = compare_resource_config(LiftoverChain, config)
