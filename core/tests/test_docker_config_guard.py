@@ -28,7 +28,7 @@ SKIPPED_DIRS = {
 
 DOCKER_AUTH_COMMAND = re.compile(r"\bdocker(?:\s|\\\n)+log(?:in|out)\b")
 EXPORT_DOCKER_CONFIG = re.compile(
-    r"^[ \t]*export[ \t]+DOCKER_CONFIG=", re.MULTILINE)
+    r"(?:^|;|&&)[ \t]*export[ \t]+DOCKER_CONFIG=", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,7 @@ STRING_LITERAL = "|".join([
     r'"(?:\\.|[^"\\])*"',
 ])
 GROOVY_TOKEN = re.compile(
-    r"(?P<comment>//[^\n]*)"
+    r"(?P<comment>//[^\n]*|/\*.*?\*/)"
     rf"|(?P<str>{STRING_LITERAL})"
     r"|(?P<id>\w+)"
     r"|(?P<nl>\n)"
@@ -69,7 +69,8 @@ GROOVY_TOKEN = re.compile(
 def groovy_tokens(text: str) -> list[Token]:
     """Split the Groovy text of a Jenkinsfile into tokens.
 
-    The tokens leave out the ``//`` comments. A backslash in a string
+    The tokens leave out the ``//`` and the ``/* */`` comments. The
+    tokenizer does not read slashy strings. A backslash in a string
     literal escapes the next character, a newline too.
     """
     tokens: list[Token] = []
@@ -410,6 +411,61 @@ def test_script_argument_in_parentheses_is_read() -> None:
         ")\n")
 
     assert login_lines(jenkinsfile) == [(4, False)]
+
+
+@pytest.mark.parametrize("jenkinsfile", [
+    "def x = sh(script: 'docker login r', returnStdout: true)\n",
+    "X = sh(script: 'docker login r', returnStdout: true)\n",
+    ("String out = sh(script: '''\n"
+     "docker login r\n"
+     "''')\n"),
+    "if (sh(script: 'docker login r', returnStatus: true) != 0) {}\n",
+])
+def test_sh_step_in_an_expression_is_read(jenkinsfile: str) -> None:
+    """An sh(...) step whose result a statement uses is read."""
+    assert [line for line, _ in login_lines(jenkinsfile)] != []
+
+
+def test_export_after_a_separator_covers_a_later_login() -> None:
+    """An export of DOCKER_CONFIG after ; or && on a line counts."""
+    jenkinsfile = (
+        "sh '''\n"
+        "    set -e; export DOCKER_CONFIG=/a\n"
+        "    true && export DOCKER_CONFIG=/b\n"
+        "    docker login -u x registry.example.org\n"
+        "'''\n")
+
+    assert login_lines(jenkinsfile) == [(4, True)]
+
+
+def test_login_before_an_export_on_the_same_line_fails() -> None:
+    """A docker login before an export on the same line is not covered."""
+    jenkinsfile = (
+        "sh 'docker login -u x r && export DOCKER_CONFIG=/a'\n")
+
+    assert login_lines(jenkinsfile) == [(1, False)]
+
+
+def test_export_in_an_echo_does_not_cover_a_login() -> None:
+    """Text that only mentions an export of DOCKER_CONFIG does not count."""
+    jenkinsfile = (
+        "sh '''\n"
+        '    echo "run: export DOCKER_CONFIG=/tmp/x"\n'
+        "    docker login -u x registry.example.org\n"
+        "'''\n")
+
+    assert login_lines(jenkinsfile) == [(3, False)]
+
+
+def test_quote_in_a_block_comment_does_not_hide_a_login() -> None:
+    """An unbalanced quote in a /* */ comment does not hide a login."""
+    jenkinsfile = (
+        "/* it's */\n"
+        "sh '''\n"
+        "    docker login -u x registry.example.org\n"
+        "'''\n")
+
+    assert login_lines(jenkinsfile) == [(3, False)]
 
 
 def test_script_argument_after_a_label_is_read() -> None:
