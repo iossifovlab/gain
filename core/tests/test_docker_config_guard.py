@@ -17,6 +17,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 
 import pytest
@@ -268,14 +269,17 @@ def test_login_without_an_export_fails() -> None:
 
 
 def jenkinsfile_paths(root: pathlib.Path) -> list[str]:
-    """Return the path of each ``Jenkinsfile*`` that git tracks at ``root``.
+    """Return the path of each ``Jenkinsfile*`` of the git repo at ``root``.
 
-    The paths are relative to ``root``. An untracked copy, for example
+    The paths are relative to ``root``. The list holds the tracked files
+    and the untracked files that git does not ignore, so a new
+    Jenkinsfile counts before ``git add``. An ignored copy, for example
     in a worktree under ``.claude/worktrees/``, is not a file of the
     repo.
     """
     listing = subprocess.run(
-        [GIT or "git", "-C", str(root), "ls-files", "-z", "--",
+        [GIT or "git", "-C", str(root), "ls-files", "-z", "--cached",
+         "--others", "--exclude-standard", "--",
          "Jenkinsfile*", "**/Jenkinsfile*"],
         check=True, capture_output=True, text=True).stdout
     return sorted(path for path in listing.split("\0") if path)
@@ -297,12 +301,13 @@ def read_jenkinsfiles() -> dict[str, str]:
 
 
 @pytest.mark.skipif(GIT is None, reason="git is not on PATH")
-def test_untracked_jenkinsfiles_are_not_read(tmp_path: pathlib.Path) -> None:
-    """A Jenkinsfile that git does not track is not a file of the repo."""
+def test_ignored_jenkinsfiles_are_not_read(tmp_path: pathlib.Path) -> None:
+    """A Jenkinsfile that git ignores is not a file of the repo."""
     for path in ("Jenkinsfile", ".claude/worktrees/old/Jenkinsfile",
-                 "Jenkinsfile.orig", "web_e2e/Jenkinsfile.e2e"):
+                 "web_e2e/Jenkinsfile.e2e"):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text("sh 'echo'\n")
+    (tmp_path / ".gitignore").write_text("/.claude/*\n")
     subprocess.run([GIT or "git", "init", "-q", str(tmp_path)], check=True)
     subprocess.run(
         [GIT or "git", "-C", str(tmp_path), "add",
@@ -312,6 +317,44 @@ def test_untracked_jenkinsfiles_are_not_read(tmp_path: pathlib.Path) -> None:
     paths = jenkinsfile_paths(tmp_path)
 
     assert paths == ["Jenkinsfile", "web_e2e/Jenkinsfile.e2e"]
+
+
+@pytest.mark.skipif(GIT is None, reason="git is not on PATH")
+def test_new_jenkinsfiles_are_read_before_git_add(
+        tmp_path: pathlib.Path) -> None:
+    """A Jenkinsfile that git does not track yet is a file of the repo."""
+    for path in ("Jenkinsfile", "Jenkinsfile.foo"):
+        (tmp_path / path).write_text("sh 'echo'\n")
+    subprocess.run([GIT or "git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(
+        [GIT or "git", "-C", str(tmp_path), "add", "Jenkinsfile"],
+        check=True)
+
+    paths = jenkinsfile_paths(tmp_path)
+
+    assert paths == ["Jenkinsfile", "Jenkinsfile.foo"]
+
+
+@pytest.mark.skipif(GIT is None, reason="git is not on PATH")
+def test_tree_guard_skips_the_ignored_jenkinsfiles(
+        tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tree guard reads only the Jenkinsfiles that git lists."""
+    for path in ("Jenkinsfile", ".claude/worktrees/old/Jenkinsfile"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("sh 'echo'\n")
+    (tmp_path / ".gitignore").write_text("/.claude/*\n")
+    subprocess.run([GIT or "git", "init", "-q", str(tmp_path)], check=True)
+    monkeypatch.setattr(sys.modules[__name__], "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(
+        sys.modules[__name__], "JENKINSFILE", tmp_path / "Jenkinsfile")
+    read_jenkinsfiles.cache_clear()
+
+    try:
+        paths = sorted(read_jenkinsfiles())
+    finally:
+        read_jenkinsfiles.cache_clear()
+
+    assert paths == ["Jenkinsfile"]
 
 
 def test_jenkinsfiles_use_a_docker_config_of_the_script() -> None:
