@@ -7,7 +7,9 @@
   [gain#2569](https://github.com/iossifovlab/gain/issues/2569) (this record,
   the liftover chain and the shared parts);
   [gain#2572](https://github.com/iossifovlab/gain/issues/2572) (gene scores,
-  decisions 9 to 11); the later slices
+  decisions 9 to 11);
+  [gain#2573](https://github.com/iossifovlab/gain/issues/2573) (position and
+  fragment scores, decision 12); the later slices
   [gain#2570](https://github.com/iossifovlab/gain/issues/2570) to
   [gain#2574](https://github.com/iossifovlab/gain/issues/2574), and
   [gain#2575](https://github.com/iossifovlab/gain/issues/2575) (the removal of
@@ -133,6 +135,20 @@ maintainer chose the union in item 4 of the
 not in decision 4 of this record. The union states the `dependencies` rules as
 types, and a reader sees the keys of each type in one class.
 
+**12. An aggregator name matches a registered aggregator exactly.** The
+`aggregator` of a score entry accepts the name of each aggregator of
+`AGGREGATOR_CLASS_DICT`, or `name(...)` for a parametrized aggregator. The
+model refuses a name with a trailing newline, for example `"count\n"` or
+`"join(x)\n"`. Cerberus accepts these names. The type `AggregatorName` of
+`gain.genomic_resources.genomic_score_config_model` states the rule, and it
+reads the registry, so a new aggregator needs no edit of the model. Reason:
+the regexes of `AGGREGATOR_SCHEMA` end in `$`, and in a Python regex `$` also
+matches before a trailing newline. Nobody chose to allow the newline, and
+gain#261 states the rule as an exact name. A sweep at triage of gain#2573
+found no such name in the 10,777 published position and fragment score
+configs. The same sweep found no bool in an integer field of these configs,
+so decision 9 refuses none of them either.
+
 ### Amendments to ADR 0031
 
 **Decisions 1 and 2.** The cerberus schema of a ported class stays in the
@@ -169,3 +185,7 @@ piglet. The operator records the output on gain#893.
   dict sees a different text for a ported kind.
 - A difference that the published GRRs hold and the CI fixtures do not is
   found only by the live run after the merge.
+- The statistics hash of a genomic score serializes the normalized `table`
+  block with `json.dumps`, so the order of its keys is part of the hash. The
+  genomic score models dump their keys in the order of the config, as
+  cerberus does. The comparison script does not compare the order.

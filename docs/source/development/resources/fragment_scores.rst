@@ -137,6 +137,7 @@ and ``grr.build_fragment_score_from_resource``.
    FragmentScore.get_fragment_scores_starting_in_region
    FragmentScore.get_schema
    FragmentScore.get_scores_in_bins
+   FragmentScore.resource_config_model
    FragmentAggregate
 
 Inherited from ``GenomicScore``. The entries link to the page :doc:`scores`.

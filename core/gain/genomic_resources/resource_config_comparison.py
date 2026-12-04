@@ -42,6 +42,21 @@ def _gene_score() -> type[ResourceConfigValidationMixin]:
     return GeneScore
 
 
+def _position_score() -> type[ResourceConfigValidationMixin]:
+    # Imported here, as `_gene_score` imports its class.
+    # pylint: disable=import-outside-toplevel
+    from gain.genomic_resources.genomic_scores import PositionScore
+    return PositionScore
+
+
+def _fragment_score() -> type[ResourceConfigValidationMixin]:
+    # `cnv_collection` is the legacy type of a fragment score, and both
+    # types load this class.
+    # pylint: disable=import-outside-toplevel
+    from gain.genomic_resources.genomic_scores import FragmentScore
+    return FragmentScore
+
+
 #: The resource kinds that validate with a resource config model, by the
 #: ``type`` of their resource config.  Each value returns the class.
 PORTED_KINDS: dict[str, Callable[[], type[ResourceConfigValidationMixin]]] = {
@@ -49,6 +64,9 @@ PORTED_KINDS: dict[str, Callable[[], type[ResourceConfigValidationMixin]]] = {
     "genome": lambda: ReferenceGenome,
     "gene_models": lambda: GeneModels,
     "gene_score": _gene_score,
+    "position_score": _position_score,
+    "fragment_score": _fragment_score,
+    "cnv_collection": _fragment_score,
 }
 
 

@@ -1,10 +1,11 @@
 """A resource config normalizes the same through the mixin, and is memoized.
 
 ``ResourceConfigValidationMixin.validate_and_normalize_schema`` builds a
-fresh cerberus ``Validator`` for each call on the cerberus path.  The first
-tests pin that the document it returns is what a fresh ``Validator`` alone
-returns, and that a validation leaves the shared aggregator schema as it was
-built.
+fresh cerberus ``Validator`` for each call on the cerberus path, and runs the
+resource config model of a kind that declares one.  The first tests pin that
+the document it returns is what a fresh ``Validator`` alone returns, on both
+paths.  The allele score still runs the cerberus path, and the tests of the
+aggregator schema validate with it.
 
 The normalized document is memoized (gain#1059), which is the last section
 here.  Its hazards -- a document is per config, and its caller mutates it --
@@ -217,23 +218,23 @@ def test_a_score_config_still_normalizes_its_generated_aggregator(
 
     The aggregator fragment is derived from the aggregator registry, and that
     generation is the fix for #261 -- a schema frozen in a way that lost it
-    would take the fix with it.
+    would take the fix with it.  ``AlleleScore`` still validates with its
+    cerberus schema, so the mixin runs the fragment.
     """
     config = {
-        "type": "position_score",
-        "table": {"filename": "data.txt"},
+        **_an_allele_score_config(),
         "scores": [{
             "id": "s", "type": "float", "name": "s",
             "aggregator": "max",
         }],
     }
 
-    normalized = PositionScore.validate_and_normalize_schema(
+    normalized = AlleleScore.validate_and_normalize_schema(
         copy.deepcopy(config), any_resource)
 
     assert normalized["scores"][0]["aggregator"] == "max"
     assert normalized == _normalized_by_a_fresh_validator(
-        PositionScore, copy.deepcopy(config))
+        AlleleScore, copy.deepcopy(config))
 
 
 def test_validation_does_not_change_the_aggregator_schema(
@@ -241,7 +242,7 @@ def test_validation_does_not_change_the_aggregator_schema(
 ) -> None:
     """Validation leaves ``AGGREGATOR_SCHEMA`` as the registry built it.
 
-    ``PositionScore.get_schema()`` splices in the *module-level*
+    ``AlleleScore.get_schema()`` splices in the *module-level*
     ``AGGREGATOR_SCHEMA`` object rather than a copy of it, so every schema
     that carries it, and the registry's own fragment, are one object.
     Cerberus expands a schema in place, both when a ``Validator`` is built
@@ -250,10 +251,9 @@ def test_validation_does_not_change_the_aggregator_schema(
     next.  That is also why the assertion is ``==`` and not ``is``.
     """
     for score_id in ("first", "second", "third"):
-        PositionScore.validate_and_normalize_schema(
+        AlleleScore.validate_and_normalize_schema(
             {
-                "type": "position_score",
-                "table": {"filename": "data.txt"},
+                **_an_allele_score_config(),
                 "scores": [{
                     "id": score_id, "type": "float", "name": score_id,
                     "aggregator": "max",

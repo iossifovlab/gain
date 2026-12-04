@@ -18,8 +18,12 @@ from typing import (
 )
 
 import numpy as np
+from pydantic import BaseModel
 
 from gain import logging
+from gain.genomic_resources.genomic_score_config_model import (
+    GenomicScoreConfig,
+)
 from gain.genomic_resources.repository import (
     GenomicResource,
 )
@@ -240,6 +244,11 @@ class FragmentScore(GenomicScore):
     #: The unit that the histograms of this kind count: ``"fragments"``.
     HISTOGRAM_COUNT_UNIT: ClassVar[str] = "fragments"
 
+    #: ``GenomicScoreConfig``, the pydantic model that validates the
+    #: resource configuration.
+    resource_config_model: ClassVar[type[BaseModel] | None] = \
+        GenomicScoreConfig
+
     # As AlleleScore: a fragment score's strings list, one value for each
     # fragment.  Owned by the score class, so no score-definition subclass
     # is needed to carry them.
@@ -321,7 +330,10 @@ class FragmentScore(GenomicScore):
     # The GenomicScore schema plus a per-score ``aggregator``.
     @staticmethod
     def get_schema() -> dict[str, Any]:
-        """Return the configuration schema of a fragment score resource.
+        """Return the cerberus schema of the config of a fragment score.
+
+        Production validates with ``GenomicScoreConfig``.  The schema is
+        the oracle that the tests compare the model with.
 
         Returns
         -------
