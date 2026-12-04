@@ -3,16 +3,23 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Generator
 from threading import Lock
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 from intervaltree import (
     Interval,
     IntervalTree,
 )
+from pydantic import BaseModel
 
 from gain import logging
+from gain.genomic_resources.chrom_mapping_config import ChromMapping
 from gain.genomic_resources.repository import (
     GenomicResource,
+)
+from gain.genomic_resources.resource_config_model import (
+    BaseResourceConfig,
+    RequiredFilename,
+    omittable,
 )
 from gain.genomic_resources.resource_implementation import (
     ResourceConfigValidationMixin,
@@ -32,6 +39,14 @@ from .parsers import load_transcript_models
 from .transcript_models import TranscriptModel
 
 logger = logging.getLogger(__name__)
+
+
+class GeneModelsConfig(BaseResourceConfig, RequiredFilename):
+    """The resource config model of gene models."""
+
+    format: str = omittable()
+    gene_mapping: str = omittable()
+    chrom_mapping: ChromMapping = omittable()
 
 
 class GeneModels(
@@ -61,6 +76,9 @@ class GeneModels(
         transcript_models (dict[str, TranscriptModel]): Transcript ID to
             transcript model mapping.
 
+        resource_config_model (type): ``GeneModelsConfig``, the pydantic
+            model that validates the resource configuration.
+
     Example:
         >>> from gain.genomic_resources.gene_models \
         ...     .gene_models_factory import build_gene_models_from_file
@@ -76,6 +94,9 @@ class GeneModels(
         queries can be performed. The class is thread-safe for concurrent
         access.
     """
+
+    resource_config_model: ClassVar[type[BaseModel] | None] = \
+        GeneModelsConfig
 
     def __init__(self, resource: GenomicResource):
         self._is_loaded = False
@@ -258,7 +279,10 @@ class GeneModels(
 
     @staticmethod
     def get_schema() -> dict[str, Any]:
-        """The schema a ``gene_models`` resource's config is checked against.
+        """Return the cerberus schema of the config of gene models.
+
+        Production validates with ``GeneModelsConfig``.  The schema is the
+        oracle that the tests compare the model with.
 
         The base resource schema plus ``filename``, ``format``,
         ``gene_mapping`` and ``chrom_mapping``.  ``filename`` is required:

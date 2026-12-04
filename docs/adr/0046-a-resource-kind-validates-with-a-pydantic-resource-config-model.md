@@ -78,6 +78,17 @@ keeps the normalized resource config of a class on the model path, with
 `document_for` and `remember_document`. `validator_for` stays for the classes
 on cerberus.
 
+**8. A model states an `excludes` rule as one model validator.** The
+validator runs before the fields and counts the keys of the input that the
+rule names. It refuses the input when two or more of the keys are present, and
+its message names the keys. The validator does not read the values. Reason:
+cerberus checks the presence of a key, so today `filename` next to
+`add_prefix: ""` is refused. The `chrom_mapping` block of gene models
+([gain#2571](https://github.com/iossifovlab/gain/issues/2571)) is the first
+rule of this kind. Its model, `ChromMapping` in
+`gain.genomic_resources.chrom_mapping_config`, is shared with the `table`
+block of genomic scores, because the two cerberus blocks are identical.
+
 ### Amendments to ADR 0031
 
 **Decisions 1 and 2.** The cerberus schema of a ported class stays in the
@@ -106,9 +117,9 @@ piglet. The operator records the output on gain#893.
   runs one config through both paths.
 - A kind has two statements of its rules until gain#2575. A change to the
   rules of a ported kind changes both, or the equivalence test fails.
-- The rules that the liftover chain does not have are not ported yet:
-  defaults, integers, booleans and `excludes`. The slice of the first kind
-  that has one of them decides how the model states it.
+- The rules that the ported kinds do not have are not ported yet:
+  defaults, integers and booleans. The slice of the first kind that has one
+  of them decides how the model states it. Decision 8 states `excludes`.
 - The log line of a refusal on the model path names pydantic locations and
   messages, not the error dict of cerberus. A reader that parses the old
   dict sees a different text for a ported kind.

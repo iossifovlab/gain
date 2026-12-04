@@ -20,6 +20,7 @@ from gain.genomic_resources.resource_config_comparison import (
 )
 from gain.genomic_resources.resource_config_model import ResourceConfigModel
 from gain.genomic_resources.testing.builders import a_basic_resource, a_grr
+from gain.genomic_resources.testing.gene_models_builder import a_gene_models
 from gain.genomic_resources.testing.liftover_chain_builder import (
     a_liftover_chain,
 )
@@ -52,7 +53,7 @@ def compare_script() -> ModuleType:
 
 @pytest.fixture
 def a_grr_dir(tmp_path: pathlib.Path) -> pathlib.Path:
-    """Return a GRR with a valid and an invalid chain and genome.
+    """Return a GRR with a valid and an invalid resource of each kind.
 
     The GRR also holds a resource of a kind that is not ported and a
     resource with an empty config. The script skips both.
@@ -65,6 +66,9 @@ def a_grr_dir(tmp_path: pathlib.Path) -> pathlib.Path:
         .with_resource("valid_genome", a_reference_genome()) \
         .with_resource(
             "invalid_genome", a_reference_genome().with_raw_labels("x")) \
+        .with_resource("valid_gene_models", a_gene_models()) \
+        .with_resource(
+            "invalid_gene_models", a_gene_models().with_raw_labels("x")) \
         .with_resource("not_ported", a_basic_resource()) \
         .build_repo(grr_dir)
     empty = grr_dir / "empty_config"
@@ -88,7 +92,7 @@ def test_the_script_counts_no_difference_when_the_paths_agree(
     exit_code = compare_script.main([str(a_grr_dir)], out=out)
 
     assert _count(out.getvalue()) == 0
-    assert "compared 4 resource configs" in out.getvalue()
+    assert "compared 6 resource configs" in out.getvalue()
     assert exit_code == 0
 
 

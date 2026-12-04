@@ -20,6 +20,7 @@ from typing import Any, TextIO, cast
 from cerberus import Validator
 from pydantic import ValidationError
 
+from gain.genomic_resources.gene_models.gene_models import GeneModels
 from gain.genomic_resources.liftover_chain import LiftoverChain
 from gain.genomic_resources.reference_genome import ReferenceGenome
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
@@ -36,6 +37,7 @@ from gain.utils.yaml_utils import parse_yaml
 PORTED_KINDS: dict[str, type[ResourceConfigValidationMixin]] = {
     "liftover_chain": LiftoverChain,
     "genome": ReferenceGenome,
+    "gene_models": GeneModels,
 }
 
 

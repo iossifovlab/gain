@@ -61,7 +61,7 @@ _A_SCORES_BLOCK = (
     pytest.param(
         "type: gene_models\n",
         build_gene_models_from_resource,
-        NO_FILENAME,
+        NO_FILENAME_BY_MODEL,
         id="gene_models"),
     pytest.param(
         "type: gene_score\n" + _A_SCORES_BLOCK,
