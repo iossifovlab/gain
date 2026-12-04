@@ -1,35 +1,25 @@
-"""The resource-config cerberus ``Validator`` is cached per type, per thread.
+"""A resource config normalizes the same through the mixin, and is memoized.
 
-``ResourceConfigValidationMixin.validate_and_normalize_schema`` used to
-rebuild both the schema and its cerberus ``Validator`` on every call, and
-neither depends on the config being validated -- together about a third of
-the call (gain#905).
+``ResourceConfigValidationMixin.validate_and_normalize_schema`` builds a
+fresh cerberus ``Validator`` for each call on the cerberus path.  The first
+tests pin that the document it returns is what a fresh ``Validator`` alone
+returns, and that a validation leaves the shared aggregator schema as it was
+built.
 
-Caching them is not free of hazard: a cerberus ``Validator`` keeps per-call
-state on the instance (``validate()`` writes ``self.document``, and the
-normalized document is read off the instance right afterwards), so one
-instance shared between threads can hand a caller another caller's config.
-The pipeline-load path is genuinely concurrent.  These tests pin both halves:
-the validator is reused, and it is never reused *across threads*.
-
-The normalized document is memoized as well (gain#1059), which is the last
-section here.  Its hazards are different ones -- a document is per config,
-not per type, and its caller mutates it -- so those tests say so where they
-start rather than being mixed in above.
+The normalized document is memoized (gain#1059), which is the last section
+here.  Its hazards -- a document is per config, and its caller mutates it --
+are stated where that section starts.
 """
 from __future__ import annotations
 
 import copy
 import gc
-import logging
 import pathlib
-import threading
 import weakref
 from collections.abc import Callable, Generator
 from typing import Any, cast
 
 import pytest
-import pytest_mock
 import yaml
 from cerberus import Validator
 from gain.genomic_resources import resource_implementation
@@ -57,25 +47,17 @@ from gain.genomic_resources.testing.table_score_builder import (
 
 from .conftest import RunInThreads
 
-#: Two threads is the whole hazard: one validator, two callers.
+#: Two threads is the whole hazard: one memo entry, two callers.
 WORKERS = 2
 
 
 @pytest.fixture(autouse=True)
-def _forget_cached_validators() -> Generator[None, None, None]:
-    """Leave no validator of this module's behind for the next test.
+def _forget_memoized_documents() -> Generator[None, None, None]:
+    """Leave no memoized document of this module's behind for the next test.
 
-    The cache is process-wide and never invalidated, so without this a
-    validator built by one of the tests that patch the module-level
-    ``Validator`` would outlive the patch and answer for a later test, with
-    whatever barrier or spy it closed over still armed.  Verified to poison
-    a later validation.
-
-    It clears in teardown only, which leaves the reverse exposure open: a
-    test that patches ``Validator`` and then counts is not told about a
-    validator cached before it started.  That is why the counting tests use
-    ``_a_one_off_implementation()`` rather than a real one -- a type nothing
-    has seen cannot have a validator already.
+    The memo is process-wide, so without this a document normalized while
+    one of the tests below had patched the module-level ``Validator`` would
+    answer for a later test.
     """
     yield
     CONFIG_VALIDATOR_CACHE.clear()
@@ -84,11 +66,11 @@ def _forget_cached_validators() -> Generator[None, None, None]:
 def _a_one_off_implementation(
     schema: dict[str, Any] | None = None,
 ) -> type[ResourceConfigValidationMixin]:
-    """Return an implementation type nothing has cached yet.
+    """Return an implementation type nothing has normalized a config for.
 
-    A class made here is new every call, so a test using one starts from a
-    cold cache whatever ran before it -- which is what makes counting
-    ``Validator`` constructions, and now ``validate()`` calls, meaningful.
+    A class made here is new every call, so a test using one starts from an
+    empty memo whatever ran before it -- which is what makes counting
+    ``validate()`` calls meaningful.
 
     ``schema`` is for the tests that need two types to disagree about one
     config; it defaults to the single string field the rest of them use.
@@ -101,15 +83,6 @@ def _a_one_off_implementation(
             return accepted
 
     return OneOffImplementation
-
-
-def _spy_on_validator_construction(
-    mocker: pytest_mock.MockerFixture,
-) -> Any:
-    """Count ``Validator(...)`` constructions made by the mixin."""
-    return mocker.patch.object(
-        resource_implementation, "Validator",
-        wraps=resource_implementation.Validator)
 
 
 def _a_score() -> PositionScoreBuilder:
@@ -146,19 +119,6 @@ def any_resource(
     return _a_score().build_resource(tmp_path)
 
 
-def test_repeated_validation_of_one_type_builds_one_validator(
-    mocker: pytest_mock.MockerFixture,
-    any_resource: GenomicResource,
-) -> None:
-    implementation = _a_one_off_implementation()
-    spy = _spy_on_validator_construction(mocker)
-
-    implementation.validate_and_normalize_schema({"id": "one"}, any_resource)
-    implementation.validate_and_normalize_schema({"id": "two"}, any_resource)
-
-    assert spy.call_count == 1
-
-
 def _an_allele_score_config() -> dict[str, Any]:
     """Return a config only ``AlleleScore``'s schema accepts.
 
@@ -171,77 +131,6 @@ def _an_allele_score_config() -> dict[str, Any]:
         "scores": [{"id": "s", "type": "float", "name": "s"}],
         "allele_score_mode": "alleles",
     }
-
-
-def test_a_type_does_not_validate_against_the_previous_type_schema(
-    any_resource: GenomicResource,
-) -> None:
-    # PositionScore goes first, so it is the type that has just used a
-    # validator when AlleleScore asks for one.
-    with pytest.raises(ValueError, match="Invalid configuration"):
-        PositionScore.validate_and_normalize_schema(
-            _an_allele_score_config(), any_resource)
-
-    normalized = AlleleScore.validate_and_normalize_schema(
-        _an_allele_score_config(), any_resource)
-
-    assert normalized["allele_score_mode"] == "alleles"
-    # A default only the allele-score schema declares, so its presence says
-    # the document was normalized by AlleleScore's own schema.
-    assert normalized["merge_vcf_scores"] is False
-
-
-def test_a_permissive_schema_does_not_leak_to_the_next_type(
-    any_resource: GenomicResource,
-) -> None:
-    AlleleScore.validate_and_normalize_schema(
-        _an_allele_score_config(), any_resource)
-
-    with pytest.raises(ValueError, match="Invalid configuration"):
-        PositionScore.validate_and_normalize_schema(
-            _an_allele_score_config(), any_resource)
-
-
-def test_a_reused_validator_carries_no_errors_from_a_failed_validation(
-    mocker: pytest_mock.MockerFixture,
-    any_resource: GenomicResource,
-) -> None:
-    implementation = _a_one_off_implementation()
-    spy = _spy_on_validator_construction(mocker)
-
-    with pytest.raises(ValueError, match="Invalid configuration"):
-        implementation.validate_and_normalize_schema({"id": 5}, any_resource)
-    normalized = implementation.validate_and_normalize_schema(
-        {"id": "sound"}, any_resource)
-
-    assert normalized == {"id": "sound"}
-    # ... through one validator, so the assertion above is about a validator
-    # that has already failed once, not about a second, fresh object.
-    assert spy.call_count == 1
-
-
-def test_an_earlier_normalized_document_survives_a_later_validation(
-    mocker: pytest_mock.MockerFixture,
-    any_resource: GenomicResource,
-) -> None:
-    """A caller keeps its document after the validator is used again.
-
-    The normalized document is read off the validator instance, so a reused
-    validator would be handing every caller the same object if cerberus
-    normalized in place.  It does not -- ``validate()`` assigns a fresh
-    ``self.document`` -- and that is what makes reuse safe within a thread.
-    """
-    implementation = _a_one_off_implementation()
-    spy = _spy_on_validator_construction(mocker)
-
-    first = implementation.validate_and_normalize_schema(
-        {"id": "first"}, any_resource)
-    second = implementation.validate_and_normalize_schema(
-        {"id": "second"}, any_resource)
-
-    assert first == {"id": "first"}
-    assert second == {"id": "second"}
-    assert spy.call_count == 1
 
 
 _FIXTURE_REPO = pathlib.Path(__file__).parent / "fixtures" / "repo"
@@ -291,28 +180,17 @@ def _config_corpus() -> list[tuple[str, dict[str, Any]]]:
 _CONFIG_CORPUS = _config_corpus()
 
 
-def _normalized_without_the_cache(
+def _normalized_by_a_fresh_validator(
     implementation: type[ResourceConfigValidationMixin],
     config: dict[str, Any],
 ) -> dict[str, Any]:
-    """Normalize ``config`` the way the mixin did before it cached anything.
+    """Normalize ``config`` with a fresh ``Validator`` and no memo.
 
-    A fresh schema and a fresh ``Validator`` per call -- the code this change
-    replaced, kept here as the reference the cached path is measured against.
+    The reference the mixin is measured against, on both of its paths.
     """
     validator = Validator(implementation.get_schema())
     assert validator.validate(config), validator.errors
     return dict(validator.document)
-
-
-def _errors_without_the_cache(
-    implementation: type[ResourceConfigValidationMixin],
-    config: dict[str, Any],
-) -> dict[str, Any]:
-    """Return what a fresh validator reports for a config it refuses."""
-    validator = Validator(implementation.get_schema())
-    assert not validator.validate(copy.deepcopy(config))
-    return cast("dict[str, Any]", validator.errors)
 
 
 @pytest.mark.parametrize(
@@ -328,14 +206,14 @@ def test_a_resource_config_normalizes_as_it_did_without_the_cache(
     normalized = implementation.validate_and_normalize_schema(
         copy.deepcopy(config), any_resource)
 
-    assert normalized == _normalized_without_the_cache(
+    assert normalized == _normalized_by_a_fresh_validator(
         implementation, copy.deepcopy(config))
 
 
 def test_a_score_config_still_normalizes_its_generated_aggregator(
     any_resource: GenomicResource,
 ) -> None:
-    """The cached schema still carries the generated aggregator schema.
+    """The schema still carries the generated aggregator schema.
 
     The aggregator fragment is derived from the aggregator registry, and that
     generation is the fix for #261 -- a schema frozen in a way that lost it
@@ -354,141 +232,23 @@ def test_a_score_config_still_normalizes_its_generated_aggregator(
         copy.deepcopy(config), any_resource)
 
     assert normalized["scores"][0]["aggregator"] == "max"
-    assert normalized == _normalized_without_the_cache(
+    assert normalized == _normalized_by_a_fresh_validator(
         PositionScore, copy.deepcopy(config))
 
 
-def _rejected_configs() -> list[dict[str, Any]]:
-    """Return position-score configs the schema refuses, for two reasons."""
-    return [
-        {"type": "position_score", "table": {"filename": 7}},
-        {"type": "position_score", "table": {"filename": "data.txt"},
-         "not_a_field": "x"},
-    ]
-
-
-def test_a_rejected_config_logs_what_it_logged_without_the_cache(
-    caplog: pytest.LogCaptureFixture,
+def test_validation_does_not_change_the_aggregator_schema(
     any_resource: GenomicResource,
 ) -> None:
-    """The reported errors are the same, and do not accumulate on reuse.
+    """Validation leaves ``AGGREGATOR_SCHEMA`` as the registry built it.
 
-    ``validate_and_normalize_schema`` logs ``validator.errors`` before
-    raising, and a reused validator is one that has already failed.  Cerberus
-    resets ``_errors`` per call, so the two rejections below must report
-    exactly what a fresh validator reports -- each alternated twice, so a
-    validator that accumulated would show it.
+    ``PositionScore.get_schema()`` splices in the *module-level*
+    ``AGGREGATOR_SCHEMA`` object rather than a copy of it, so every schema
+    that carries it, and the registry's own fragment, are one object.
+    Cerberus expands a schema in place, both when a ``Validator`` is built
+    and on every ``validate()``.  The expansion must preserve the value of
+    the fragment, or a validation of one type would change the schema of the
+    next.  That is also why the assertion is ``==`` and not ``is``.
     """
-    expected = [
-        str(_errors_without_the_cache(PositionScore, config))
-        for config in _rejected_configs()
-    ]
-    # The two rejections must report different text, or alternating them
-    # would prove nothing about which one each log line came from.
-    assert expected[0] != expected[1]
-
-    logged = []
-    for _ in range(2):
-        for config in _rejected_configs():
-            with caplog.at_level(logging.ERROR), \
-                    pytest.raises(ValueError, match="Invalid configuration"):
-                PositionScore.validate_and_normalize_schema(
-                    copy.deepcopy(config), any_resource)
-            logged.append(caplog.records[-1].getMessage())
-
-    for index, message in enumerate(logged):
-        assert expected[index % len(expected)] in message
-
-
-class _Interleaving:
-    """An arming switch for the forced interleaving below."""
-
-    def __init__(self) -> None:
-        self.barrier: threading.Barrier | None = None
-        self.serialize = threading.Lock()
-
-
-def _install_interleaved_validation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> _Interleaving:
-    """Let a test hold every validator inside ``validate()`` at once.
-
-    The cross-thread hazard is a read of ``validator.document`` that happens
-    after another thread's ``validate()`` has overwritten it.  Left to chance
-    that window is tiny -- a direct reproduction bled one read in 600 -- so
-    the interleaving is forced rather than raced for: the real cerberus call
-    is serialized, and the caller is then held at a barrier until every other
-    thread has validated too, so whatever a thread reads afterwards it reads
-    last.
-
-    The barrier is *armed by the test*, not fixed when the wrapper is
-    installed, because the wrapper has to be in place before the validator
-    the threads will share is built -- a wrapper installed afterwards would
-    never see it, and the test would pass against a shared validator for want
-    of any interleaving at all.
-    """
-    control = _Interleaving()
-    build_validator = resource_implementation.Validator
-
-    class Interleaved(build_validator):  # type: ignore[misc,valid-type]
-        def validate(self, *args: Any, **kwargs: Any) -> Any:
-            with control.serialize:
-                validated = super().validate(*args, **kwargs)
-            if control.barrier is not None:
-                control.barrier.wait(timeout=30)
-            return validated
-
-    monkeypatch.setattr(resource_implementation, "Validator", Interleaved)
-    return control
-
-
-def test_two_threads_validating_at_once_each_get_their_own_document(
-    monkeypatch: pytest.MonkeyPatch,
-    run_in_threads: RunInThreads,
-    any_resource: GenomicResource,
-) -> None:
-    implementation = _a_one_off_implementation()
-    control = _install_interleaved_validation(monkeypatch)
-
-    # Warm the cache on this thread first, with the barrier still disarmed:
-    # a validator shared between threads is then one both workers certainly
-    # find, rather than one they may or may not race to build separately.
-    implementation.validate_and_normalize_schema({"id": "warm"}, any_resource)
-
-    control.barrier = threading.Barrier(WORKERS)
-    handing_out = threading.Lock()
-    score_ids = iter(("alpha", "beta"))
-
-    def validate() -> tuple[str, dict]:
-        with handing_out:
-            score_id = next(score_ids)
-        return score_id, implementation.validate_and_normalize_schema(
-            {"id": score_id}, any_resource)
-
-    results, errors = run_in_threads(validate, threads_count=WORKERS)
-
-    assert not errors
-    assert dict(results) == {
-        "alpha": {"id": "alpha"},
-        "beta": {"id": "beta"},
-    }
-
-
-def test_using_a_cached_schema_does_not_change_it(
-    any_resource: GenomicResource,
-) -> None:
-    """Validation leaves the cached schema as ``get_schema()`` built it.
-
-    Sharing one schema between threads is only safe because cerberus treats
-    it as read-only, and a cached schema is shared more widely than a rebuilt
-    one ever was: ``PositionScore.get_schema()`` splices in the *module-level*
-    ``AGGREGATOR_SCHEMA`` object rather than a copy of it, so the cached
-    position-score schema, the cached fragment-score schema and the registry's
-    own fragment are one object.  A mutation during validation would therefore
-    not stay within one type.
-    """
-    freshly_built = PositionScore.get_schema()
-
     for score_id in ("first", "second", "third"):
         PositionScore.validate_and_normalize_schema(
             {
@@ -502,15 +262,13 @@ def test_using_a_cached_schema_does_not_change_it(
             any_resource,
         )
 
-    assert CONFIG_VALIDATOR_CACHE.schema_for(PositionScore) == freshly_built
     assert _build_aggregator_schema() == AGGREGATOR_SCHEMA
 
 
-# The normalized *document* memo (gain#1059).  Everything above is about the
-# schema and the validator, neither of which depends on the config.  The
-# normalize-and-validate pass does, and it was the remaining 85% of a
-# statistics task that reads nothing -- so its result is memoized too, keyed
-# by the config object a resource was constructed from.
+# The normalized *document* memo (gain#1059).  The normalize-and-validate
+# pass depends on the config, and it was 85% of a statistics task that reads
+# nothing -- so its result is memoized, keyed by the config object a
+# resource was constructed from.
 
 
 def _count_validations(
@@ -518,10 +276,7 @@ def _count_validations(
 ) -> Callable[[], int]:
     """Return a counter of cerberus ``validate()`` calls made by the mixin.
 
-    Counts the normalize-and-validate pass itself rather than ``Validator``
-    constructions, which the validator cache already suppresses -- a memo
-    that skipped the pass and one that did not are indistinguishable by the
-    construction spy the tests above use.
+    Counts the normalize-and-validate pass itself, which a memo hit skips.
     """
     validations = 0
 
@@ -650,9 +405,8 @@ def test_two_resources_with_equal_configs_do_not_evict_each_other(
     two resources here are built with equal configs anyway, because that is
     the case a content-keyed memo would merge and this one must not.
 
-    A one-off implementation rather than ``PositionScore``, so that the
-    validator counted below is built after ``Validator`` is patched -- with
-    a real type the count would sit at zero whether the memo hit or missed.
+    A one-off implementation rather than ``PositionScore``, so that no
+    earlier test can have filled the memo for this type.
     """
     repo = (
         a_grr()
@@ -736,9 +490,8 @@ def test_one_config_object_is_normalized_once_per_implementation(
     turn a refusal into an acceptance.
 
     Both types are made here rather than reaching for ``AlleleScore`` and
-    ``PositionScore``: a real type's validator may already be cached from an
-    earlier test, built before ``_count_validations`` patched ``Validator``,
-    and the count would then come up short depending on what ran first.
+    ``PositionScore``, so that no earlier test can have filled the memo for
+    either of them.
     """
     permissive = _a_one_off_implementation({
         "id": {"type": "string"}, "mode": {"type": "string"},
@@ -760,11 +513,11 @@ def test_clearing_the_cache_forgets_memoized_documents(
     monkeypatch: pytest.MonkeyPatch,
     any_resource: GenomicResource,
 ) -> None:
-    """``clear()`` forgets documents for the reason it forgets validators.
+    """``clear()`` forgets memoized documents.
 
-    A document normalized by a schema built while ``Validator`` was patched
-    would otherwise outlive the patch and be handed to a later test, which
-    is exactly the poisoning the autouse fixture above exists to prevent.
+    A document normalized while ``Validator`` was patched would otherwise
+    outlive the patch and be handed to a later test, which is exactly the
+    poisoning the autouse fixture above exists to prevent.
     """
     implementation = _a_one_off_implementation()
     config = {"id": "memoized"}
@@ -786,8 +539,7 @@ def test_a_memoized_document_does_not_keep_its_resource_alive(
 
     A GRR walk constructs an implementation per resource, so an entry that
     held its resource strongly would hold every resource of a repository for
-    the life of the process.  The keys are weak, as the type keys beside them
-    already are.
+    the life of the process.  The keys are weak.
 
     The resource is built here rather than taken from a repository on
     purpose: a repository caches the resources it hands out, so one obtained
@@ -815,11 +567,10 @@ def test_two_threads_hitting_one_memo_each_get_their_own_document(
 ) -> None:
     """One memo entry, two callers, two documents.
 
-    This is the hazard that forced the *validator* to be per-thread, asked
-    of the memo -- which answers it differently: the entry is shared between
-    threads and needs no lock, because what leaves it is always a copy.  A
-    memo that returned its own document would hand both threads one object,
-    and whichever wrote ``config["id"]`` last would win.
+    The entry is shared between threads and needs no lock, because what
+    leaves it is always a copy.  A memo that returned its own document would
+    hand both threads one object, and whichever wrote ``config["id"]`` last
+    would win.
     """
     implementation = _a_one_off_implementation()
     config = {"id": "shared"}

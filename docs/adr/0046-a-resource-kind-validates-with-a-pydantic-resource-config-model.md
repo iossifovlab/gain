@@ -76,9 +76,20 @@ location and the message of each pydantic error, for example
 paths, and a test can pin it.
 
 **7. The memo of gain#1059 answers both paths.** `CONFIG_VALIDATOR_CACHE`
-keeps the normalized resource config of a class on the model path, with
-`document_for` and `remember_document`. `validator_for` stays for the classes
-on cerberus.
+keeps the normalized resource config of each resource and class, with
+`document_for` and `remember_document`. On the cerberus path,
+`validate_and_normalize_schema` builds a fresh `Validator` from `get_schema()`
+for each call that the memo does not answer. Nothing keeps a schema or a
+validator between calls
+([gain#2586](https://github.com/iossifovlab/gain/issues/2586)). Reason: after
+gain#2572 and gain#2573, only two kinds stay on cerberus. They are the allele
+scores (39 published, until gain#2574) and the enrichment backgrounds of gpf
+(until iossifovlab/gpf#1500). A `Validator` for the position score schema
+takes 0.57 ms to build, and one validation with a kept validator takes
+1.21 ms. The validator cache then saves 0.57 ms for each of fewer than 100
+resources, and its thread rules and tests are not worth that. The cost until
+those slices merge is accepted: a walk of the 7,922 position scores of
+grr_encode takes about 4.5 s more.
 
 **8. A model states an `excludes` rule as one model validator.** The
 validator runs before the fields and counts the keys of the input that the
