@@ -7,7 +7,7 @@
   [gain#2569](https://github.com/iossifovlab/gain/issues/2569) (this record,
   the liftover chain and the shared parts);
   [gain#2572](https://github.com/iossifovlab/gain/issues/2572) (gene scores,
-  decisions 8 to 10); the later slices
+  decisions 9 to 11); the later slices
   [gain#2570](https://github.com/iossifovlab/gain/issues/2570) to
   [gain#2574](https://github.com/iossifovlab/gain/issues/2574), and
   [gain#2575](https://github.com/iossifovlab/gain/issues/2575) (the removal of
@@ -116,8 +116,10 @@ definition is a union of three models, picked by `type`: `number`,
 `categorical` and `null`. Each model holds only the keys of its type. The
 model refuses a key under a type that does not list it. The
 models live in `gain.genomic_resources.score_config_model`, because the
-genomic scores of gain#2573 and gain#2574 use them too. Reason: decision 4
-of 2026-12-03 on gain#893. The union states the `dependencies` rules as
+genomic scores of gain#2573 and gain#2574 use them too. Reason: the
+maintainer chose the union in item 4 of the
+[grilling decisions of 2026-12-03 on gain#893](https://github.com/iossifovlab/gain/issues/893#issuecomment-7371784888),
+not in decision 4 of this record. The union states the `dependencies` rules as
 types, and a reader sees the keys of each type in one class.
 
 ### Amendments to ADR 0031
