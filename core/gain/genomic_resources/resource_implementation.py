@@ -4,7 +4,6 @@ import copy
 import enum
 import hashlib
 import json
-import threading
 import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
@@ -791,20 +790,6 @@ class InfoImplementationMixin:
         return page_breadcrumb(self.resource.resource_id, page)
 
 
-class _ThreadValidators(threading.local):
-    """One cerberus ``Validator`` per implementation type, per thread.
-
-    Subclassing ``threading.local`` rather than using one directly is what
-    makes ``__init__`` run once per thread, so the payload is simply there
-    on first access instead of being lazily created at every use.
-    """
-
-    # pylint: disable=too-few-public-methods
-    def __init__(self) -> None:
-        self.by_type: weakref.WeakKeyDictionary[type, Validator] = \
-            weakref.WeakKeyDictionary()
-
-
 class _Memo(NamedTuple):
     """One resource's normalized config, and the config it came from.
 
@@ -820,30 +805,23 @@ class _Memo(NamedTuple):
 
 
 class _ConfigValidatorCache:
-    """The resource-config schemas, validators, and normalized documents.
+    """The normalized resource configs, memoized per resource and class.
 
-    A resource's schema and the cerberus ``Validator`` compiled from it
-    depend on the implementation TYPE, never on the config being validated,
-    yet both were rebuilt on every call -- and constructing a ``Validator``
-    makes cerberus validate the schema definition itself.  Together that was
-    about a third of the cost of validating one resource, paid once per
-    resource, and a wildcard pipeline build validates hundreds (gain#905).
+    The memo answers both validation paths, the resource config model and
+    the cerberus schema.  The normalized document depends on the config and
+    not only on the class, so it is keyed per (resource, class) -- and only
+    a run whose tasks share a process collects on that: a resource that
+    crosses a process boundary is unpickled into a new object, which is a
+    new key and so a fresh normalization.
 
-    **The normalized document is kept too**, which is what remained after
-    gain#905 and turned out to be the larger half (gain#1059).  It depends
-    on the config and not only on the type, so it is keyed per (resource,
-    type) -- and only a run whose tasks share a process collects on that: a
-    resource that crosses a process boundary is unpickled into a new object,
-    which is a new key and so a fresh normalization.
-
-    That makes this the first store here whose size follows the *repository*
-    rather than the handful of implementation types: one document per live
-    resource something has built an implementation for, each weighing about
-    what that resource's config already weighs (2.06 MiB for the 321
-    resources of grr plus grr_sfari).  The keys are weak, so a resource
-    nothing holds takes its entry with it -- but a protocol holds every
-    resource it has enumerated, so a repo-wide walk retains one document per
-    resource for as long as it runs.
+    That makes this a store whose size follows the *repository* rather than
+    the handful of implementation classes: one document per live resource
+    something has built an implementation for, each weighing about what
+    that resource's config already weighs (2.06 MiB for the 321 resources
+    of grr plus grr_sfari).  The keys are weak, so a resource nothing holds
+    takes its entry with it -- but a protocol holds every resource it has
+    enumerated, so a repo-wide walk retains one document per resource for
+    as long as it runs.
 
     This is not the convention the four ``get_memo_key()`` memos use
     (``gene_scores``, ``gene_set``, ``gene_models_factory``,
@@ -851,72 +829,15 @@ class _ConfigValidatorCache:
     *from* a resource, under a strong string key that never evicts, whereas
     what is memoized here is the normalization of a config passed as an
     argument -- which callers do supply independently of the resource.
-
-    **The validator is deliberately not shared between threads.**  Cerberus
-    keeps per-call state on the instance -- ``validate()`` assigns
-    ``self.document`` and ``self._errors``, and the caller reads the
-    normalized document back off the instance on the next line -- so one
-    instance shared across threads can hand a caller another caller's
-    normalized config.  That is not theoretical: pipeline loads run on a
-    thread pool and loading a pipeline constructs resource implementations,
-    and a direct reproduction bled one read in 600.  Hence per thread; a
-    thread's validators die with it.
-
-    **The schema is shared between threads, for a narrower reason than
-    "cerberus treats it as read-only" -- it does not.**  ``DefinitionSchema``
-    *expands* the schema in place, rebinding nested rule values, both when a
-    validator is constructed and again on every ``validate()``.  What holds
-    is that the expansion is value-preserving for the schemas gain actually
-    has, none of which uses a rule cerberus rewrites non-trivially.  The
-    exposure is not new either: ``get_schema()`` splices in the *same*
-    module-level ``AGGREGATOR_SCHEMA`` object rather than a copy, so that
-    fragment was already being re-expanded concurrently on every call before
-    anything was cached.  Being by value is also why the guarding test
-    asserts ``==`` and not ``is``.
-
-    Nothing guards against re-entrancy: a nested validation of the same type
-    on the same thread would overwrite the outer call's document before it is
-    read.  No such path exists -- no gain schema carries a callable rule
-    (``check_with``/``coerce``/``default_setter``), and the only code between
-    ``validate()`` and the read is the failure branch's eagerly-evaluated log
-    call.  Adding a callable rule to a resource schema would change that.
-
-    Keys are held weakly so that an implementation type defined inside a test
-    does not outlive it; production types are module-level and immortal
-    anyway.
     """
 
     def __init__(self) -> None:
-        self._schemas: weakref.WeakKeyDictionary[type, dict] = \
-            weakref.WeakKeyDictionary()
-        self._validators = _ThreadValidators()
         # Weak outer, plain inner, as `_REF_GENOME_CACHE` is: an entry's
         # implementation type is held only for as long as its resource, so
         # a type defined inside a test still dies with it.
         self._documents: weakref.WeakKeyDictionary[
             GenomicResource, dict[type, _Memo],
         ] = weakref.WeakKeyDictionary()
-
-    def schema_for(self, implementation: type) -> dict:
-        """Return ``implementation``'s schema, building it at most once.
-
-        Two threads racing to fill an entry both call ``get_schema()`` and
-        one overwrites the other, which is harmless -- the schemas are equal.
-        """
-        schema = self._schemas.get(implementation)
-        if schema is None:
-            schema = implementation.get_schema()  # type: ignore[attr-defined]
-            self._schemas[implementation] = schema
-        return schema
-
-    def validator_for(self, implementation: type) -> Validator:
-        """Return this thread's validator for ``implementation``."""
-        validator = self._validators.by_type.get(implementation)
-        if validator is None:
-            # pylint: disable=not-callable
-            validator = Validator(self.schema_for(implementation))
-            self._validators.by_type[implementation] = validator
-        return validator
 
     def document_for(
         self, implementation: type, resource: GenomicResource, config: dict,
@@ -963,36 +884,27 @@ class _ConfigValidatorCache:
         observe the difference -- the copy buys the invariant, at 1.8% of a
         cold pass over a whole GRR, paid once per entry.
 
-        As with schemas, two threads may both fill an entry and one overwrite
-        the other; the documents are equal.  No lock, on either path.  A
-        lost or duplicated entry is a miss and never a wrong answer, since a
-        hit is rechecked against the config it was filled from -- which is
-        also what makes the unguarded weakref removals this store provokes
-        (its keys die, unlike the immortal types beside it) harmless on the
+        Two threads may both fill an entry and one overwrite the other; the
+        documents are equal.  No lock.  A lost or duplicated entry is a miss
+        and never a wrong answer, since a hit is rechecked against the
+        config it was filled from -- which is also what makes the unguarded
+        weakref removals this store provokes (its keys die) harmless on the
         3.14t lane ``Jenkinsfile.python-matrix`` runs.
         """
         by_type = self._documents.setdefault(resource, {})
         by_type[implementation] = _Memo(config, copy.deepcopy(document))
 
     def clear(self) -> None:
-        """Forget every schema and document, and this thread's validators.
+        """Forget every memoized document.
 
-        Exists for tests.  The cache is process-wide and never invalidated,
-        which is right for a running gain -- the schema of a type does not
-        change -- and wrong across tests, which share one process and one
-        main thread: a validator built while ``Validator`` was monkeypatched
-        outlives the patch and would answer for a later test.
-
-        Only the calling thread's validators are forgotten.  Another live
-        thread's are not reachable from here, and a registry that made them
-        so would put a lock on the validation path to serve a test.
+        Exists for tests.  The memo is process-wide, and tests share one
+        process: a document normalized while ``Validator`` was monkeypatched
+        would otherwise answer for a later test.
         """
-        self._schemas.clear()
-        self._validators.by_type.clear()
         self._documents.clear()
 
 
-#: The process-wide resource-config validator cache.  See the class.
+#: The process-wide memo of normalized resource configs.  See the class.
 CONFIG_VALIDATOR_CACHE = _ConfigValidatorCache()
 
 
@@ -1041,7 +953,8 @@ class ResourceConfigValidationMixin:
         if model is not None:
             document = cls._normalize_with_model(model, config, resource)
         else:
-            validator = CONFIG_VALIDATOR_CACHE.validator_for(cls)
+            # pylint: disable=not-callable
+            validator = Validator(cls.get_schema())
             if not validator.validate(config):
                 raise cls._refusal(resource, validator.errors)
             document = cast("dict", validator.document)

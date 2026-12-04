@@ -535,9 +535,7 @@ class AlleleScore(GenomicScore):
         # ``allowed`` refusal as "unallowed value X" and never says what
         # would have been allowed, whereas the regex is quoted in its
         # refusal, so the logged error names every valid value.  ``\Z``,
-        # not ``$``, which would also admit a trailing newline.  Not a
-        # ``check_with`` callable either -- the validator cache relies on
-        # no resource schema carrying one.
+        # not ``$``, which would also admit a trailing newline.
         schema["allele_multiplicity"] = {
             "type": "string",
             "regex": "^(" + "|".join(

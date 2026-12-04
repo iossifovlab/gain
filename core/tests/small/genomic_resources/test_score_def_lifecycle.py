@@ -95,10 +95,10 @@ def test_the_class_get_schema_delegates_to_the_extracted_builder() -> None:
 def test_each_call_builds_the_schema_afresh() -> None:
     """Two callers never share the dict they may splice into.
 
-    ``PositionScore.get_schema()`` deep-copies before splicing, and
-    test_using_a_cached_schema_does_not_change_it relies on a freshly-built
-    schema comparing equal to a cached one -- both of which need this to
-    return a new dict rather than one module-level object.
+    ``PositionScore.get_schema()`` deep-copies before splicing, and a
+    cerberus ``Validator`` expands the schema it is given in place -- both
+    of which need this to return a new dict rather than one module-level
+    object.
     """
     first = build_genomic_score_schema()
     second = build_genomic_score_schema()
