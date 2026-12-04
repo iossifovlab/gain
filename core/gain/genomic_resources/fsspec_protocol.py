@@ -8,17 +8,13 @@ import copy
 import datetime
 import gzip
 import hashlib
-import importlib
 import json
 import operator
 import os
 import pathlib
-import sys
 import tempfile
 import time
-import types
 import uuid
-import warnings
 from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import asdict, dataclass
@@ -123,43 +119,6 @@ from gain.utils.url_redaction import (
 from gain.utils.yaml_utils import parse_yaml
 
 logger = logging.getLogger(__name__)
-
-#: The public names that moved out of this module (gain#2267), each with
-#: its new module. They stay importable from here for one release, with a
-#: ``DeprecationWarning`` that names the new module.
-_MOVED: dict[str, str] = dict.fromkeys((
-    "ChecksumMismatchError",
-    "CorruptedPublishError",
-    "FileCacheVerdict",
-    "GRR_INTERNAL_DIR",
-    "RetryableCopyError",
-    "TruncatedDownloadError",
-), "gain.genomic_resources.fsspec_errors")
-
-
-class _MovedNamesModule(types.ModuleType):
-    """This module, warning when a caller reads a name that moved out.
-
-    A module ``__getattr__`` runs only for a name missing from the module.
-    This module still imports several moved names for its own code, so
-    the warning sits on attribute access instead. An import statement
-    and ``module.name`` both read through here. The code of this module
-    reads its globals directly and never warns.
-    """
-
-    def __getattribute__(self, name: str) -> Any:
-        moved_to = _MOVED.get(name)
-        if moved_to is None:
-            return super().__getattribute__(name)
-        warnings.warn(
-            f"{name} moved to {moved_to}", DeprecationWarning, stacklevel=2)
-        try:
-            return super().__getattribute__(name)
-        except AttributeError:
-            return getattr(importlib.import_module(moved_to), name)
-
-
-sys.modules[__name__].__class__ = _MovedNamesModule
 
 
 def _declare_index_contigs(vcf_file: pysam.VariantFile) -> None:

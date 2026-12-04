@@ -1,9 +1,9 @@
-"""The names that left ``scan`` still import from it, with a warning.
+"""The names that left ``scan`` import from their new modules only.
 
 The min/max pass, the histogram pass and the one-task statistics build
 moved out of ``genomic_scores_impl.scan`` to sibling modules (gain#2269).
-Each public name stays importable from the old module for one release
-and warns there. Private names get no alias.
+The old module served the public names with a ``DeprecationWarning`` for
+the release ``2026.11.2`` and then lost the alias (gain#2395).
 """
 import ast
 import importlib
@@ -19,7 +19,8 @@ MIN_MAX = f"{PKG}.scan_min_max"
 HISTOGRAMS = f"{PKG}.scan_histograms"
 NOREGION = f"{PKG}.scan_noregion"
 
-ALIASED = [
+#: The public names that moved out of ``scan``, with their new module.
+MOVED_PUBLIC = [
     *((name, MIN_MAX) for name in (
         "do_min_max",
         "do_min_max_bulk",
@@ -40,20 +41,12 @@ ALIASED = [
 #: Every name that moved, the private ones included, with its new module.
 #: No gain code imports any of them from the old module.
 MOVED = {
-    **dict(ALIASED),
+    **dict(MOVED_PUBLIC),
     "_accumulate_min_max": MIN_MAX,
     "_add_record_values": HISTOGRAMS,
     "_build_nullified_histograms": HISTOGRAMS,
     "_save_histograms": HISTOGRAMS,
 }
-
-
-def test_the_alias_map_names_exactly_the_public_moved_names() -> None:
-    aliases = {
-        name: f"{scan.__package__}.{module}"
-        for name, module in scan._MOVED.items()}
-
-    assert aliases == dict(ALIASED)
 
 
 @pytest.mark.parametrize(("name", "new_module"), sorted(MOVED.items()))
@@ -72,7 +65,7 @@ def test_each_moved_name_is_defined_in_its_new_module(
     assert name in defined
 
 
-@pytest.mark.parametrize(("name", "new_module"), ALIASED)
+@pytest.mark.parametrize(("name", "new_module"), MOVED_PUBLIC)
 def test_each_new_module_publishes_its_public_moved_names(
     name: str, new_module: str,
 ) -> None:
@@ -82,31 +75,23 @@ def test_each_new_module_publishes_its_public_moved_names(
     assert name not in scan.__all__
 
 
-@pytest.mark.parametrize(("name", "new_module"), ALIASED)
-def test_old_path_gives_the_moved_object_and_warns(
+def from_import(module: str, name: str) -> None:
+    """Run ``from <module> import <name>``, the statement a caller writes."""
+    # pylint: disable-next=exec-used
+    exec(f"from {module} import {name}", {})  # ruff: ignore[exec-builtin]
+
+
+@pytest.mark.parametrize("name", sorted(dict(MOVED_PUBLIC)))
+def test_a_moved_name_does_not_import_from_the_old_module(name: str) -> None:
+    with pytest.raises(ImportError):
+        from_import(scan.__name__, name)
+
+
+@pytest.mark.parametrize(("name", "new_module"), MOVED_PUBLIC)
+def test_a_moved_name_imports_from_its_new_module(
     name: str, new_module: str,
 ) -> None:
-    moved = getattr(importlib.import_module(new_module), name)
-
-    with pytest.warns(DeprecationWarning, match=new_module) as record:
-        aliased = getattr(scan, name)
-
-    assert aliased is moved
-    assert [str(warning.message) for warning in record] == [
-        f"{name} moved to {new_module}"]
-
-
-def test_from_import_of_a_moved_name_warns() -> None:
-    histograms = importlib.import_module(HISTOGRAMS)
-
-    with pytest.warns(DeprecationWarning, match=f"moved to {HISTOGRAMS}"):
-        # The import statement is the seam that a caller outside gain uses.
-        # mypy does not see the names that the alias serves.
-        from gain.genomic_resources.implementations.genomic_scores_impl.scan import (  # type: ignore[attr-defined]  # ruff: ignore[line-too-long]
-            do_histogram_task,
-        )
-
-    assert do_histogram_task is histograms.do_histogram_task
+    from_import(new_module, name)
 
 
 @pytest.mark.parametrize(
@@ -349,12 +334,7 @@ def test_nothing_in_gain_imports_a_moved_name_from_the_old_module(
     root = workspace / member
     assert root.is_dir(), f"no workspace member {member}"
 
-    # This file imports and reads through the alias on purpose.
-    this_file = pathlib.Path(__file__).resolve().relative_to(workspace)
-    offenders = [
-        offender for offender in moved_name_imports(root)
-        if not f"{member}/{offender}".startswith(
-            f"{this_file.as_posix()}: ")]
+    offenders = moved_name_imports(root)
 
     assert offenders == [], (
         f"import these names from their new modules: {offenders}")

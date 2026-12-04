@@ -1,9 +1,11 @@
-"""The names that left ``repository`` still import from it, with a warning.
+"""The names that left ``repository`` import from their new modules only.
 
 The ID validation, the manifest model and the search helpers moved to
-sibling modules (gain#2266). Code outside gain imports some of them from
-the old path, so each public name stays importable from
-``gain.genomic_resources.repository`` for one release and warns there.
+sibling modules (gain#2266). The old path served them with a
+``DeprecationWarning`` for the release ``2026.11.2`` and then lost the
+alias (gain#2395). ``repository`` still imports some of the moved names
+for its own code. These kept names read from it with no warning, and the
+fence keeps gain code from importing them from there again.
 """
 import ast
 import importlib
@@ -18,8 +20,9 @@ IDS = "gain.genomic_resources.repository_ids"
 MANIFEST = "gain.genomic_resources.repository_manifest"
 SEARCH = "gain.genomic_resources.repository_search"
 
-ALIASED = [
-    *((name, IDS) for name in (
+#: Every name that moved out of ``repository``, with its new module.
+MOVED = {
+    **dict.fromkeys((
         "GR_CONF_FILE_NAME",
         "GR_CONTENTS_FILE_NAME",
         "GR_ENCODING",
@@ -50,8 +53,8 @@ ALIASED = [
         "validate_resource_id",
         "version_tuple_to_string",
         "version_tuple_to_suffix",
-    )),
-    *((name, MANIFEST) for name in (
+    ), IDS),
+    **dict.fromkeys((
         "Manifest",
         "ManifestEntry",
         "ManifestUpdate",
@@ -59,37 +62,68 @@ ALIASED = [
         "ResourceScan",
         "Unread",
         "UnreadableResourceFilesError",
-    )),
-    *((name, SEARCH) for name in (
+    ), MANIFEST),
+    **dict.fromkeys((
         "SearchIndexUnavailableError",
         "SearchTermError",
         "drain_search",
-    )),
-]
+    ), SEARCH),
+}
+
+#: The moved names that ``repository`` still imports for its own code.
+KEPT = {
+    "GR_CONF_FILE_NAME",
+    "GR_INDEX_FILE_NAME",
+    "GR_MANIFEST_FILE_NAME",
+    "Manifest",
+    "ManifestEntry",
+    "ManifestUpdate",
+    "ResourceFileState",
+    "ResourceScan",
+    "SearchIndexUnavailableError",
+    "Unread",
+    "UnreadableResourceFilesError",
+    "is_generated_info_page",
+    "is_version_constraint_satisfied",
+    "parse_resource_id_version",
+    "uncontained_resource_file_name_reason",
+    "validate_resource_file_name",
+    "validate_resource_id",
+    "version_tuple_to_string",
+    "version_tuple_to_suffix",
+}
 
 
-@pytest.mark.parametrize(("name", "new_module"), ALIASED)
-def test_old_path_gives_the_moved_object_and_warns(
+def from_import(module: str, name: str) -> None:
+    """Run ``from <module> import <name>``, the statement a caller writes."""
+    # pylint: disable-next=exec-used
+    exec(f"from {module} import {name}", {})  # ruff: ignore[exec-builtin]
+
+
+@pytest.mark.parametrize("name", sorted(set(MOVED) - KEPT))
+def test_a_moved_name_does_not_import_from_the_old_module(name: str) -> None:
+    with pytest.raises(ImportError):
+        from_import(repository.__name__, name)
+
+
+@pytest.mark.parametrize("name", sorted(KEPT))
+def test_a_kept_name_reads_from_the_old_module_without_a_warning(
+    name: str,
+) -> None:
+    moved = getattr(importlib.import_module(MOVED[name]), name)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        kept = getattr(repository, name)
+
+    assert kept is moved
+
+
+@pytest.mark.parametrize(("name", "new_module"), sorted(MOVED.items()))
+def test_a_moved_name_imports_from_its_new_module(
     name: str, new_module: str,
 ) -> None:
-    moved = getattr(importlib.import_module(new_module), name)
-
-    with pytest.warns(DeprecationWarning, match=new_module) as record:
-        aliased = getattr(repository, name)
-
-    assert aliased is moved
-    assert [str(warning.message) for warning in record] == [
-        f"{name} moved to {new_module}"]
-
-
-def test_from_import_of_a_name_the_old_module_uses_warns() -> None:
-    ids = importlib.import_module(IDS)
-
-    with pytest.warns(DeprecationWarning, match=f"moved to {IDS}"):
-        # The import statement is the seam: gpf spells it this way.
-        from gain.genomic_resources.repository import GR_CONF_FILE_NAME
-
-    assert GR_CONF_FILE_NAME is ids.GR_CONF_FILE_NAME
+    from_import(new_module, name)
 
 
 def test_a_name_that_stayed_does_not_warn() -> None:
@@ -127,7 +161,7 @@ def moved_name_imports(root: pathlib.Path, package: str) -> list[str]:
                 continue
             offenders.extend(
                 f"{rel.as_posix()}: {alias.name}"
-                for alias in node.names if alias.name in repository._MOVED)
+                for alias in node.names if alias.name in MOVED)
     return offenders
 
 
