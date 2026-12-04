@@ -29,6 +29,8 @@ SKIPPED_DIRS = {
 DOCKER_AUTH_COMMAND = re.compile(r"\bdocker(?:\s|\\\n)+log(?:in|out)\b")
 EXPORT_DOCKER_CONFIG = re.compile(
     r"(?:^|;|&&)[ \t]*export[ \t]+DOCKER_CONFIG=", re.MULTILINE)
+# A quoted shell word on one line: an export in it is text, not a command.
+SHELL_QUOTED_WORD = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'[^'\n]*'")
 
 
 @dataclass(frozen=True)
@@ -218,7 +220,8 @@ def docker_auth_commands(
     found: list[DockerAuthCommand] = []
     for script in sh_scripts(jenkinsfile):
         text = _without_comment_lines(script.text)
-        export = EXPORT_DOCKER_CONFIG.search(text)
+        export = EXPORT_DOCKER_CONFIG.search(SHELL_QUOTED_WORD.sub(
+            lambda word: " " * len(word.group(0)), text))
         for match in DOCKER_AUTH_COMMAND.finditer(text):
             offset = script.offsets[match.start()]
             found.append(DockerAuthCommand(
@@ -272,7 +275,8 @@ def read_jenkinsfiles() -> dict[str, str]:
     return {
         path.relative_to(REPO_ROOT).as_posix(): path.read_text()
         for path in sorted(REPO_ROOT.rglob("Jenkinsfile*"))
-        if path.is_file() and not set(path.parts) & SKIPPED_DIRS}
+        if path.is_file()
+        and not set(path.relative_to(REPO_ROOT).parts) & SKIPPED_DIRS}
 
 
 def test_jenkinsfiles_use_a_docker_config_of_the_script() -> None:
@@ -426,16 +430,32 @@ def test_sh_step_in_an_expression_is_read(jenkinsfile: str) -> None:
     assert [line for line, _ in login_lines(jenkinsfile)] != []
 
 
-def test_export_after_a_separator_covers_a_later_login() -> None:
+@pytest.mark.parametrize("export_line", [
+    "    set -e; export DOCKER_CONFIG=/a\n",
+    "    true && export DOCKER_CONFIG=/b\n",
+])
+def test_export_after_a_separator_covers_a_later_login(
+    export_line: str,
+) -> None:
     """An export of DOCKER_CONFIG after ; or && on a line counts."""
     jenkinsfile = (
         "sh '''\n"
-        "    set -e; export DOCKER_CONFIG=/a\n"
-        "    true && export DOCKER_CONFIG=/b\n"
+        f"{export_line}"
         "    docker login -u x registry.example.org\n"
         "'''\n")
 
-    assert login_lines(jenkinsfile) == [(4, True)]
+    assert login_lines(jenkinsfile) == [(3, True)]
+
+
+def test_export_after_a_separator_in_an_echo_does_not_count() -> None:
+    """A quoted '; export DOCKER_CONFIG=' does not cover a login."""
+    jenkinsfile = (
+        "sh '''\n"
+        '    echo "run: true; export DOCKER_CONFIG=/tmp/x"\n'
+        "    docker login -u x registry.example.org\n"
+        "'''\n")
+
+    assert login_lines(jenkinsfile) == [(3, False)]
 
 
 def test_login_before_an_export_on_the_same_line_fails() -> None:
@@ -466,6 +486,29 @@ def test_quote_in_a_block_comment_does_not_hide_a_login() -> None:
         "'''\n")
 
     assert login_lines(jenkinsfile) == [(3, False)]
+
+
+def test_quote_in_a_multi_line_block_comment_does_not_hide_a_login() -> None:
+    """A quote on an inner line of a /* */ comment hides no login."""
+    jenkinsfile = (
+        "/*\n"
+        " * it's a header\n"
+        " */\n"
+        "sh '''\n"
+        "    docker login -u x registry.example.org\n"
+        "'''\n")
+
+    assert login_lines(jenkinsfile) == [(5, False)]
+
+
+def test_sh_step_in_a_block_comment_does_not_count() -> None:
+    """An sh step inside a /* */ comment holds no docker login."""
+    jenkinsfile = (
+        "/*\n"
+        "sh 'docker login -u x registry.example.org'\n"
+        "*/\n")
+
+    assert login_lines(jenkinsfile) == []
 
 
 def test_script_argument_after_a_label_is_read() -> None:
