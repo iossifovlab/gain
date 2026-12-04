@@ -440,7 +440,7 @@ def test_a_gene_score_without_scores_is_refused(
                        match="Invalid configuration: OopsScores"):
         build_gene_score_from_resource(res)
 
-    assert "{'scores': ['required field']}" in caplog.text
+    assert "scores: Field required" in caplog.text
 
 
 def test_gene_score(scores_repo: GenomicResourceRepo) -> None:
@@ -1413,7 +1413,7 @@ def test_gene_score_misspelled_histogram_type_fails_validation() -> None:
           - id: pli
             type: float
         """,
-        "{'filename': ['required field']}",
+        "filename: Field required",
         id="no-filename"),
     # Without it the score definitions fail with a bare KeyError naming
     # nothing. No ``s.csv`` is shipped, so a refusal that came after the
@@ -1426,7 +1426,7 @@ def test_gene_score_misspelled_histogram_type_fails_validation() -> None:
           - column_name: pli
             type: float
         """,
-        "{'scores': [{0: [{'id': ['required field']}]}]}",
+        "scores.0.id: Field required",
         id="no-score-id"),
 ])
 def test_a_gene_score_config_outside_its_schema_is_refused_at_construction(

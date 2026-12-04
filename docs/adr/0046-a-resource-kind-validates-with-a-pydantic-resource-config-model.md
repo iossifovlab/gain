@@ -5,7 +5,9 @@
 - **Issues:** [gain#893](https://github.com/iossifovlab/gain/issues/893) (the
   epic: the port from cerberus to pydantic);
   [gain#2569](https://github.com/iossifovlab/gain/issues/2569) (this record,
-  the liftover chain and the shared parts); the later slices
+  the liftover chain and the shared parts);
+  [gain#2572](https://github.com/iossifovlab/gain/issues/2572) (gene scores,
+  decisions 8 to 10); the later slices
   [gain#2570](https://github.com/iossifovlab/gain/issues/2570) to
   [gain#2574](https://github.com/iossifovlab/gain/issues/2574), and
   [gain#2575](https://github.com/iossifovlab/gain/issues/2575) (the removal of
@@ -89,6 +91,35 @@ rule of this kind. Its model, `ChromMapping` in
 `gain.genomic_resources.chrom_mapping_config`, is shared with the `table`
 block of genomic scores, because the two cerberus blocks are identical.
 
+**9. An integer field refuses a bool.** A model states a cerberus
+`integer` field as `StrictInt`. Cerberus accepts a bool in an `integer`
+field, and the model refuses it. Gene scores are the first kind with this
+difference: `label_rotation: true`, `displayed_values_count: true` and `true`
+as an item of `value_order` are accepted by cerberus and refused by the
+model. Reason: the maintainer chose the strict models of decision 4 over a
+copy of a cerberus quirk. A bool in an integer field is a mistake of the
+author. A check at triage of gain#2572 found no bool in these fields in the
+27 published gene scores.
+
+**10. A `number` field is an int or a float that keeps its type.** A model
+states a cerberus `number` field as `StrictInt | StrictFloat`, the type
+`ConfigNumber` of `gain.genomic_resources.score_config_model`. Reason:
+cerberus `number` accepts an int or a float, refuses a bool and keeps the
+type. A pydantic `float` turns `100` into `100.0`, and the histogram code
+passes `number_of_bins` to `np.zeros`, which refuses a float. For the same
+reason, the equivalence test and the comparison script compare the type of
+each value, not only `==`, because `100 == 100.0`.
+
+**11. A field with `allowed` values and `dependencies` rules on it becomes
+a union of models, picked by that field.** The `histogram` of a score
+definition is a union of three models, picked by `type`: `number`,
+`categorical` and `null`. Each model holds only the keys of its type. The
+model refuses a key under a type that does not list it. The
+models live in `gain.genomic_resources.score_config_model`, because the
+genomic scores of gain#2573 and gain#2574 use them too. Reason: decision 4
+of 2026-12-03 on gain#893. The union states the `dependencies` rules as
+types, and a reader sees the keys of each type in one class.
+
 ### Amendments to ADR 0031
 
 **Decisions 1 and 2.** The cerberus schema of a ported class stays in the
@@ -117,9 +148,9 @@ piglet. The operator records the output on gain#893.
   runs one config through both paths.
 - A kind has two statements of its rules until gain#2575. A change to the
   rules of a ported kind changes both, or the equivalence test fails.
-- The rules that the ported kinds do not have are not ported yet:
-  defaults, integers and booleans. The slice of the first kind that has one
-  of them decides how the model states it. Decision 8 states `excludes`.
+- The rule that the ported kinds do not have is not ported yet:
+  defaults. The slice of the first kind that has a default decides how
+  the model states it. Decision 8 states `excludes`.
 - The log line of a refusal on the model path names pydantic locations and
   messages, not the error dict of cerberus. A reader that parses the old
   dict sees a different text for a ported kind.

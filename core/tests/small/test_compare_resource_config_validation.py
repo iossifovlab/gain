@@ -11,7 +11,7 @@ import pathlib
 import re
 import sys
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from gain.genomic_resources.liftover_chain import LiftoverChain
@@ -21,6 +21,7 @@ from gain.genomic_resources.resource_config_comparison import (
 from gain.genomic_resources.resource_config_model import ResourceConfigModel
 from gain.genomic_resources.testing.builders import a_basic_resource, a_grr
 from gain.genomic_resources.testing.gene_models_builder import a_gene_models
+from gain.genomic_resources.testing.gene_score_builder import a_gene_score
 from gain.genomic_resources.testing.liftover_chain_builder import (
     a_liftover_chain,
 )
@@ -69,6 +70,9 @@ def a_grr_dir(tmp_path: pathlib.Path) -> pathlib.Path:
         .with_resource("valid_gene_models", a_gene_models()) \
         .with_resource(
             "invalid_gene_models", a_gene_models().with_raw_labels("x")) \
+        .with_resource("valid_gene_score", a_gene_score()) \
+        .with_resource(
+            "invalid_gene_score", a_gene_score().with_raw_labels("x")) \
         .with_resource("not_ported", a_basic_resource()) \
         .build_repo(grr_dir)
     empty = grr_dir / "empty_config"
@@ -92,7 +96,7 @@ def test_the_script_counts_no_difference_when_the_paths_agree(
     exit_code = compare_script.main([str(a_grr_dir)], out=out)
 
     assert _count(out.getvalue()) == 0
-    assert "compared 6 resource configs" in out.getvalue()
+    assert "compared 8 resource configs" in out.getvalue()
     assert exit_code == 0
 
 
@@ -179,6 +183,40 @@ def test_a_model_that_changes_the_normalized_config_is_a_difference(
         LiftoverChain, "resource_config_model", _ChainConfigWithoutMeta)
 
     difference = compare_resource_config(LiftoverChain, _A_CHAIN_CONFIG)
+
+    assert difference is not None
+    assert difference.startswith("the normalized configs differ")
+
+
+class _ChainConfigWithFloats(ResourceConfigModel):
+    """A model that accepts a config and turns each int into a float."""
+
+    model_config = ConfigDict(strict=True, extra="allow")
+
+    @model_serializer(mode="wrap")
+    def _ints_to_floats(
+        self, handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        dumped: dict[str, Any] = handler(self)
+        return cast("dict[str, Any]", _floats(dumped))
+
+
+def _floats(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _floats(item) for key, item in value.items()}
+    if isinstance(value, int) and not isinstance(value, bool):
+        return float(value)
+    return value
+
+
+def test_a_model_that_changes_the_type_of_a_value_is_a_difference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        LiftoverChain, "resource_config_model", _ChainConfigWithFloats)
+    config = {**_A_CHAIN_CONFIG, "meta": {"labels": {"bins": 100}}}
+
+    difference = compare_resource_config(LiftoverChain, config)
 
     assert difference is not None
     assert difference.startswith("the normalized configs differ")

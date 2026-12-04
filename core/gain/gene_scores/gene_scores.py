@@ -7,6 +7,7 @@ from typing import Any, ClassVar, cast
 
 import numpy as np
 import pandas as pd
+from pydantic import BaseModel
 
 from gain import logging
 from gain.genomic_resources import GenomicResource
@@ -22,10 +23,17 @@ from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.repository_factory import (
     build_genomic_resource_repository,
 )
+from gain.genomic_resources.resource_config_model import (
+    BaseResourceConfig,
+    RequiredFilename,
+    ResourceConfigModel,
+    omittable,
+)
 from gain.genomic_resources.resource_implementation import (
     get_base_resource_schema,
     get_required_filename_schema,
 )
+from gain.genomic_resources.score_config_model import ScoreHistogramConfig
 from gain.genomic_resources.score_resource import (
     ScoreDef,
     ScoreResource,
@@ -34,6 +42,30 @@ from gain.genomic_resources.score_resource import (
 from gain.templates import get_template
 
 logger = logging.getLogger(__name__)
+
+
+class GeneScoreDefConfig(ResourceConfigModel):
+    """An entry of the ``scores`` block of a gene score config."""
+
+    id: str
+    # The deprecated spelling of `column_name`.
+    name: str = omittable()
+    column_name: str = omittable()
+    type: str = omittable()
+    desc: str = omittable()
+    large_values_desc: str = omittable()
+    small_values_desc: str = omittable()
+    histogram: ScoreHistogramConfig = omittable()
+
+
+class GeneScoreConfig(BaseResourceConfig, RequiredFilename):
+    """The resource config model of a gene score."""
+
+    separator: str = omittable()
+    gene_column: str = omittable()
+    # A mapping accepts any key, as the annotation pipeline reads it.
+    default_annotation: dict[Any, Any] | list[Any] = omittable()
+    scores: list[GeneScoreDefConfig]
 
 
 # The shared ScoreDef holds the catalogue fields. Column addressing is a
@@ -80,10 +112,17 @@ class GeneScore(ScoreResource[GeneScoreDef]):
 
     A read with an unknown score id raises ``ValueError``, except
     ``get_gene_value``.
+
+    Attributes:
+        resource_config_model (type): ``GeneScoreConfig``, the pydantic
+            model that validates the resource configuration.
     """
 
     #: The noun that the ``n`` of a histogram counts: genes.
     HISTOGRAM_COUNT_UNIT: ClassVar[str] = "genes"
+
+    resource_config_model: ClassVar[type[BaseModel] | None] = \
+        GeneScoreConfig
 
     def __init__(self, resource: GenomicResource) -> None:
         if resource.get_type() != "gene_score":
@@ -497,7 +536,10 @@ class GeneScore(ScoreResource[GeneScoreDef]):
 
     @staticmethod
     def get_schema() -> dict[str, Any]:
-        """Return the schema that validates the resource configuration.
+        """Return the cerberus schema of the config of a gene score.
+
+        Production validates with ``GeneScoreConfig``.  The schema is the
+        oracle that the tests compare the model with.
 
         Returns
         -------
