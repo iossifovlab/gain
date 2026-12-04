@@ -1,10 +1,11 @@
-"""The names that left ``fsspec_protocol`` still import from it, with a warning.
+"""The names that left ``fsspec_protocol`` import from their new modules only.
 
 The copy and publish errors and the credential redaction helpers moved to
-sibling modules (gain#2267). Code outside gain imports some of the public
-names from the old path, so each public name stays importable from
-``gain.genomic_resources.fsspec_protocol`` for one release and warns there.
-Private names get no alias.
+sibling modules (gain#2267). The old path served the public names with a
+``DeprecationWarning`` for the release ``2026.11.2`` and then lost the
+alias (gain#2395). ``fsspec_protocol`` still imports some of the moved
+names for its own code. These kept names read from it with no warning,
+and the fence keeps gain code from using them through it again.
 """
 import ast
 import importlib
@@ -15,24 +16,36 @@ import gain
 import pytest
 from gain.genomic_resources import fsspec_protocol
 
+from tests.small.genomic_resources.moved_names import from_import
+
 ERRORS = "gain.genomic_resources.fsspec_errors"
 REDACTION = "gain.genomic_resources.fsspec_redaction"
 
-ALIASED = [
-    (name, ERRORS) for name in (
-        "ChecksumMismatchError",
-        "CorruptedPublishError",
-        "FileCacheVerdict",
-        "GRR_INTERNAL_DIR",
-        "RetryableCopyError",
-        "TruncatedDownloadError",
-    )
-]
+#: The public names that moved out of ``fsspec_protocol``, with their new
+#: module.
+MOVED_PUBLIC = dict.fromkeys((
+    "ChecksumMismatchError",
+    "CorruptedPublishError",
+    "FileCacheVerdict",
+    "GRR_INTERNAL_DIR",
+    "RetryableCopyError",
+    "TruncatedDownloadError",
+), ERRORS)
+
+#: The public moved names that ``fsspec_protocol`` still imports for its
+#: own code.
+KEPT = {
+    "ChecksumMismatchError",
+    "CorruptedPublishError",
+    "FileCacheVerdict",
+    "GRR_INTERNAL_DIR",
+    "TruncatedDownloadError",
+}
 
 #: Every name that moved, the private ones included. No gain code imports
 #: any of them from the old module.
 MOVED = {
-    *(name for name, _ in ALIASED),
+    *MOVED_PUBLIC,
     "_COPY_BACKOFF_BASE",
     "_COPY_MAX_ATTEMPTS",
     "_RETRYABLE_COPY_ERRORS",
@@ -58,34 +71,30 @@ MOVED = {
 }
 
 
-def test_the_alias_map_names_exactly_the_public_moved_names() -> None:
-    assert dict(ALIASED) == fsspec_protocol._MOVED
+@pytest.mark.parametrize("name", sorted(set(MOVED_PUBLIC) - KEPT))
+def test_a_moved_name_does_not_import_from_the_old_module(name: str) -> None:
+    with pytest.raises(ImportError):
+        from_import(fsspec_protocol.__name__, name)
 
 
-@pytest.mark.parametrize(("name", "new_module"), ALIASED)
-def test_old_path_gives_the_moved_object_and_warns(
+@pytest.mark.parametrize("name", sorted(KEPT))
+def test_a_kept_name_reads_from_the_old_module_without_a_warning(
+    name: str,
+) -> None:
+    moved = getattr(importlib.import_module(MOVED_PUBLIC[name]), name)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        kept = getattr(fsspec_protocol, name)
+
+    assert kept is moved
+
+
+@pytest.mark.parametrize(("name", "new_module"), sorted(MOVED_PUBLIC.items()))
+def test_a_moved_name_imports_from_its_new_module(
     name: str, new_module: str,
 ) -> None:
-    moved = getattr(importlib.import_module(new_module), name)
-
-    with pytest.warns(DeprecationWarning, match=new_module) as record:
-        aliased = getattr(fsspec_protocol, name)
-
-    assert aliased is moved
-    assert [str(warning.message) for warning in record] == [
-        f"{name} moved to {new_module}"]
-
-
-def test_from_import_of_a_name_the_old_module_uses_warns() -> None:
-    errors = importlib.import_module(ERRORS)
-
-    with pytest.warns(DeprecationWarning, match=f"moved to {ERRORS}"):
-        # The import statement is the seam that a caller outside gain uses.
-        from gain.genomic_resources.fsspec_protocol import (
-            ChecksumMismatchError,
-        )
-
-    assert ChecksumMismatchError is errors.ChecksumMismatchError
+    from_import(new_module, name)
 
 
 def test_a_name_that_stayed_does_not_warn() -> None:
@@ -292,12 +301,7 @@ def test_nothing_in_gain_imports_a_moved_name_from_the_old_module(
     root = workspace / member
     assert root.is_dir(), f"no workspace member {member}"
 
-    # This file imports and reads through the alias on purpose.
-    this_file = pathlib.Path(__file__).resolve().relative_to(workspace)
-    offenders = [
-        offender for offender in moved_name_imports(root)
-        if not f"{member}/{offender}".startswith(
-            f"{this_file.as_posix()}: ")]
+    offenders = moved_name_imports(root)
 
     assert offenders == [], (
         f"import these names from their new modules: {offenders}")

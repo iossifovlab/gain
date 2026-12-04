@@ -1,11 +1,13 @@
-"""The names that left ``cli`` still import from it, with a warning.
+"""The names that left ``cli`` import from their new modules only.
 
 The shared helpers, the manifest and index commands, the statistics
 commands, the info page commands and ``grr_browse`` moved to sibling
-modules (gain#2268). Each public name stays importable from
-``gain.genomic_resources.cli`` for one release and warns there. Private
-names get no alias. ``cli_browse`` stays importable from ``cli`` without
-a warning, because the ``grr_browse`` console script names it there.
+modules (gain#2268). The old path served the public names with a
+``DeprecationWarning`` for the release ``2026.11.2`` and then lost the
+alias (gain#2395). ``cli`` still imports ``CommandResult`` for its own
+code, so that kept name reads from it with no warning. ``cli_browse``
+stays importable from ``cli`` without a warning, because the
+``grr_browse`` console script names it there.
 """
 import ast
 import importlib
@@ -16,21 +18,27 @@ import gain
 import pytest
 from gain.genomic_resources import cli
 
+from tests.small.genomic_resources.moved_names import from_import
+
 COMMON = "gain.genomic_resources.cli_common"
 MANIFEST = "gain.genomic_resources.cli_manifest"
 STATS = "gain.genomic_resources.cli_stats"
 INFO = "gain.genomic_resources.cli_info"
 BROWSE = "gain.genomic_resources.cli_browse"
 
-ALIASED = [
-    ("CommandResult", COMMON),
-    ("ManifestOutcome", MANIFEST),
-]
+#: The public names that moved out of ``cli``, with their new module.
+MOVED_PUBLIC = {
+    "CommandResult": COMMON,
+    "ManifestOutcome": MANIFEST,
+}
+
+#: The public moved names that ``cli`` still imports for its own code.
+KEPT = {"CommandResult"}
 
 #: Every name that moved, the private ones included, with its new module.
 #: No gain code imports any of them from the old module.
 MOVED = {
-    **dict(ALIASED),
+    **MOVED_PUBLIC,
     **dict.fromkeys((
         "_add_dry_run_and_force_parameters_group",
         "_add_dvc_parameters_group",
@@ -94,10 +102,6 @@ MOVED = {
 }
 
 
-def test_the_alias_map_names_exactly_the_public_moved_names() -> None:
-    assert dict(ALIASED) == cli._MOVED
-
-
 @pytest.mark.parametrize(("name", "new_module"), sorted(MOVED.items()))
 def test_each_moved_name_is_defined_in_its_new_module(
     name: str, new_module: str,
@@ -117,40 +121,30 @@ def test_each_moved_name_is_defined_in_its_new_module(
     assert name in defined
 
 
-@pytest.mark.parametrize(("name", "new_module"), ALIASED)
-def test_old_path_gives_the_moved_object_and_warns(
+@pytest.mark.parametrize("name", sorted(set(MOVED_PUBLIC) - KEPT))
+def test_a_moved_name_does_not_import_from_the_old_module(name: str) -> None:
+    with pytest.raises(ImportError):
+        from_import(cli.__name__, name)
+
+
+@pytest.mark.parametrize("name", sorted(KEPT))
+def test_a_kept_name_reads_from_the_old_module_without_a_warning(
+    name: str,
+) -> None:
+    moved = getattr(importlib.import_module(MOVED_PUBLIC[name]), name)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        kept = getattr(cli, name)
+
+    assert kept is moved
+
+
+@pytest.mark.parametrize(("name", "new_module"), sorted(MOVED_PUBLIC.items()))
+def test_a_moved_name_imports_from_its_new_module(
     name: str, new_module: str,
 ) -> None:
-    moved = getattr(importlib.import_module(new_module), name)
-
-    with pytest.warns(DeprecationWarning, match=new_module) as record:
-        aliased = getattr(cli, name)
-
-    assert aliased is moved
-    assert [str(warning.message) for warning in record] == [
-        f"{name} moved to {new_module}"]
-
-
-def test_from_import_of_a_name_the_old_module_uses_warns() -> None:
-    common = importlib.import_module(COMMON)
-
-    with pytest.warns(DeprecationWarning, match=f"moved to {COMMON}"):
-        # The import statement is the seam that a caller outside gain uses.
-        from gain.genomic_resources.cli import CommandResult
-
-    assert CommandResult is common.CommandResult
-
-
-def test_from_import_of_a_name_the_old_module_does_not_use_warns() -> None:
-    manifest = importlib.import_module(MANIFEST)
-
-    with pytest.warns(DeprecationWarning, match=f"moved to {MANIFEST}"):
-        # mypy does not see the names that the alias serves.
-        from gain.genomic_resources.cli import (  # type: ignore[attr-defined]
-            ManifestOutcome,
-        )
-
-    assert ManifestOutcome is manifest.ManifestOutcome
+    from_import(new_module, name)
 
 
 @pytest.mark.parametrize("name", ["cli_manage", "VerbosityConfiguration"])
@@ -426,13 +420,9 @@ def test_nothing_in_gain_imports_a_moved_name_from_the_old_module(
     root = workspace / member
     assert root.is_dir(), f"no workspace member {member}"
 
-    # This file imports and reads through the alias on purpose.
-    this_file = pathlib.Path(__file__).resolve().relative_to(workspace)
     offenders = [
         offender for offender in moved_name_imports(root)
-        if not f"{member}/{offender}".startswith(
-            f"{this_file.as_posix()}: ")
-        and f"{member}/{offender}" not in DISPATCHER_TARGETS]
+        if f"{member}/{offender}" not in DISPATCHER_TARGETS]
 
     assert offenders == [], (
         f"import these names from their new modules: {offenders}")

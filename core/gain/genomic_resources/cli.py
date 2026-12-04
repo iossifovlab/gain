@@ -1,12 +1,9 @@
 """Provides CLI for management of genomic resources repositories."""
 import argparse
 import functools
-import importlib
 import os
 import pathlib
 import sys
-import types
-import warnings
 from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
@@ -74,40 +71,6 @@ from gain.utils.fs_utils import (
 from gain.utils.verbosity_configuration import VerbosityConfiguration
 
 logger = logging.getLogger("grr_manage")
-
-
-#: The public names that moved out of this module (gain#2268), each with
-#: its new module. They stay importable from here for one release, with a
-#: ``DeprecationWarning`` that names the new module.
-_MOVED: dict[str, str] = {
-    "CommandResult": "gain.genomic_resources.cli_common",
-    "ManifestOutcome": "gain.genomic_resources.cli_manifest",
-}
-
-
-class _MovedNamesModule(types.ModuleType):
-    """This module, warning when a caller reads a name that moved out.
-
-    A module ``__getattr__`` runs only for a name missing from the module.
-    This module still imports several moved names for its own code, so
-    the warning sits on attribute access instead. An import statement
-    and ``module.name`` both read through here. The code of this module
-    reads its globals directly and never warns.
-    """
-
-    def __getattribute__(self, name: str) -> Any:
-        moved_to = _MOVED.get(name)
-        if moved_to is None:
-            return super().__getattribute__(name)
-        warnings.warn(
-            f"{name} moved to {moved_to}", DeprecationWarning, stacklevel=2)
-        try:
-            return super().__getattribute__(name)
-        except AttributeError:
-            return getattr(importlib.import_module(moved_to), name)
-
-
-sys.modules[__name__].__class__ = _MovedNamesModule
 
 
 def _configure_list_subparser(subparsers: argparse._SubParsersAction) -> None:

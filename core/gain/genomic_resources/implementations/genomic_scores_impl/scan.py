@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-import importlib
-import sys
-import types
-import warnings
 from collections.abc import Callable, Generator, Iterable
-from typing import Any, NamedTuple, cast
+from typing import NamedTuple, cast
 
 import numpy as np
 
@@ -76,53 +72,6 @@ __all__ = [
     "scan_region",
     "unpack_score_defs",
 ]
-
-#: The public names that moved out of this module (gain#2269), each with
-#: its new sibling module.  They stay importable from here for one release,
-#: with a ``DeprecationWarning`` that names the new module.  The siblings
-#: are named relative to this package, so this module names no module of
-#: its own package (see ``tests/test_architecture.py``).
-_MOVED: dict[str, str] = {
-    **dict.fromkeys((
-        "do_min_max",
-        "do_min_max_bulk",
-        "do_min_max_task",
-        "merge_min_max",
-    ), "scan_min_max"),
-    **dict.fromkeys((
-        "do_histogram",
-        "do_histogram_bulk",
-        "do_histogram_task",
-        "merge_and_save_histograms",
-        "merge_histograms",
-        "update_hist_confs",
-    ), "scan_histograms"),
-    "do_noregion_histograms": "scan_noregion",
-}
-
-
-class _MovedNamesModule(types.ModuleType):
-    """This module, warning when a caller reads a name that moved out.
-
-    The moved names are not defined here, so a read of one finds its
-    sibling module and returns the object from there.  An import statement
-    and ``module.name`` both read through here.  The sibling is imported
-    only when a caller reads a moved name: the siblings import this
-    module, and this module imports none of them when it loads.
-    """
-
-    def __getattribute__(self, name: str) -> Any:
-        moved_to = _MOVED.get(name)
-        if moved_to is None:
-            return super().__getattribute__(name)
-        package = super().__getattribute__("__package__")
-        new_module = f"{package}.{moved_to}"
-        warnings.warn(
-            f"{name} moved to {new_module}", DeprecationWarning, stacklevel=2)
-        return getattr(importlib.import_module(new_module), name)
-
-
-sys.modules[__name__].__class__ = _MovedNamesModule
 
 #: Which score value types each histogram kind can accumulate a whole BATCH
 #: of -- the pairing :func:`can_bulk_histogram` gates the vectorized

@@ -1,10 +1,10 @@
-"""The names that left ``builders`` still import from it, with a warning.
+"""The names that left ``builders`` import from their new modules only.
 
 The table, bigWig, VCF INFO, gene and reference genome score builders
 moved out of ``gain.genomic_resources.testing.builders`` to sibling
-modules, each with its factory (gain#2270). gpf imports ``a_gene_score``
-from the old path, so each public moved name stays importable from the old
-module for one release and warns there. Private names get no alias.
+modules, each with its factory (gain#2270). The old module served the
+public names with a ``DeprecationWarning`` for the release ``2026.11.2``
+and then lost the alias (gain#2395).
 """
 import ast
 import importlib
@@ -15,6 +15,8 @@ import gain
 import pytest
 from gain.genomic_resources.testing import builders
 
+from tests.small.genomic_resources.moved_names import from_import
+
 PKG = "gain.genomic_resources.testing"
 TABLE = f"{PKG}.table_score_builder"
 BIGWIG = f"{PKG}.bigwig_score_builder"
@@ -23,7 +25,9 @@ GENE = f"{PKG}.gene_score_builder"
 GENOME = f"{PKG}.reference_genome_builder"
 HELPERS = f"{PKG}.score_builder_helpers"
 
-ALIASED = [
+#: The public names that moved out of ``builders``, with their new
+#: module.
+MOVED_PUBLIC = [
     *((name, TABLE) for name in (
         "AlleleScoreBuilder",
         "FragmentScoreBuilder",
@@ -45,7 +49,7 @@ ALIASED = [
 #: Every name that moved, the private ones included, with its new module.
 #: No gain code imports any of them from the old module.
 MOVED = {
-    **dict(ALIASED),
+    **dict(MOVED_PUBLIC),
     **dict.fromkeys((
         "_ALLELE_DEFAULT_DATA",
         "_CHROM_MAPPING_FILENAME",
@@ -93,14 +97,6 @@ MOVED = {
 NEW_MODULES = sorted(set(MOVED.values()))
 
 
-def test_the_alias_map_names_exactly_the_public_moved_names() -> None:
-    aliases = {
-        name: f"{builders.__package__}.{module}"
-        for name, module in builders._MOVED.items()}
-
-    assert aliases == dict(ALIASED)
-
-
 @pytest.mark.parametrize(("name", "new_module"), sorted(MOVED.items()))
 def test_each_moved_name_is_defined_in_its_new_module(
     name: str, new_module: str,
@@ -121,30 +117,17 @@ def test_each_moved_name_is_defined_in_its_new_module(
     assert name in defined
 
 
-@pytest.mark.parametrize(("name", "new_module"), ALIASED)
-def test_old_path_gives_the_moved_object_and_warns(
+@pytest.mark.parametrize("name", sorted(dict(MOVED_PUBLIC)))
+def test_a_moved_name_does_not_import_from_the_old_module(name: str) -> None:
+    with pytest.raises(ImportError):
+        from_import(builders.__name__, name)
+
+
+@pytest.mark.parametrize(("name", "new_module"), MOVED_PUBLIC)
+def test_a_moved_name_imports_from_its_new_module(
     name: str, new_module: str,
 ) -> None:
-    moved = getattr(importlib.import_module(new_module), name)
-
-    with pytest.warns(DeprecationWarning, match=new_module) as record:
-        aliased = getattr(builders, name)
-
-    assert aliased is moved
-    assert [str(warning.message) for warning in record] == [
-        f"{name} moved to {new_module}"]
-
-
-def test_from_import_of_a_moved_name_warns() -> None:
-    gene = importlib.import_module(GENE)
-
-    with pytest.warns(DeprecationWarning, match=f"moved to {GENE}"):
-        # The import statement is the seam that gpf uses.
-        from gain.genomic_resources.testing.builders import (
-            a_gene_score,
-        )
-
-    assert a_gene_score is gene.a_gene_score
+    from_import(new_module, name)
 
 
 @pytest.mark.parametrize(
@@ -286,12 +269,7 @@ def test_nothing_in_gain_imports_a_moved_name_from_the_old_module(
     root = workspace / member
     assert root.is_dir(), f"no workspace member {member}"
 
-    # This file imports through the alias on purpose.
-    this_file = pathlib.Path(__file__).resolve().relative_to(workspace)
-    offenders = [
-        offender for offender in moved_name_imports(root)
-        if not f"{member}/{offender}".startswith(
-            f"{this_file.as_posix()}: ")]
+    offenders = moved_name_imports(root)
 
     assert offenders == [], (
         f"import these names from their new modules: {offenders}")

@@ -41,20 +41,15 @@ Example, with ``a_grr`` from this module and ``a_position_score`` from
         assert score.get_scores_at_position("1", 10) == (0.1,)
 """
 # The core of the builder DSL.  Each sibling builder module imports this
-# module one way, and this module imports none of them: a moved name is
-# read from its sibling only through the alias below, when a caller asks.
+# module one way, and this module imports none of them.
 from __future__ import annotations
 
 import contextlib
 import dataclasses
-import importlib
 import pathlib
-import sys
 import tempfile
-import types
-import warnings
 from collections.abc import Generator
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 import yaml
 
@@ -71,70 +66,6 @@ from gain.genomic_resources.testing import (
 from gain.genomic_resources.testing.extra_files import ExtraFilesMixin
 from gain.genomic_resources.testing.resource_meta import MetaMixin
 from gain.genomic_resources.testing.score_specs import ResourceValidationError
-
-#: The public names that moved out of this module (gain#2270), each with
-#: its new sibling module.  They stay importable from here for one release,
-#: with a ``DeprecationWarning`` that names the new module.  The siblings
-#: are named relative to this package, and this module imports none of
-#: them when it loads.
-_MOVED: dict[str, str] = {
-    **dict.fromkeys((
-        "AlleleScoreBuilder",
-        "FragmentScoreBuilder",
-        "PositionScoreBuilder",
-        "a_fragment_score",
-        "a_position_score",
-        "an_allele_score",
-    ), "table_score_builder"),
-    **dict.fromkeys((
-        "BigWigScoreBuilder",
-        "a_bigwig_score",
-    ), "bigwig_score_builder"),
-    **dict.fromkeys((
-        "VcfInfoScoreBuilder",
-        "a_vcf_info_score",
-    ), "vcf_info_score_builder"),
-    **dict.fromkeys((
-        "GeneScoreBuilder",
-        "a_gene_score",
-    ), "gene_score_builder"),
-    **dict.fromkeys((
-        "ReferenceGenomeBuilder",
-        "a_reference_genome",
-    ), "reference_genome_builder"),
-}
-
-
-class _MovedNamesModule(types.ModuleType):
-    """This module, warning when a caller reads a name that moved out.
-
-    The moved names are not defined here, so a read of one finds its
-    sibling module and returns the object from there.  An import statement
-    and ``module.name`` both read through here.  The sibling is imported
-    only when a caller reads a moved name: the siblings import this
-    module, and this module imports none of them when it loads.
-    """
-
-    def __getattribute__(self, name: str) -> Any:
-        moved_to = _MOVED.get(name)
-        if moved_to is None:
-            return super().__getattribute__(name)
-        package = super().__getattribute__("__package__")
-        new_module = f"{package}.{moved_to}"
-        warnings.warn(
-            f"{name} moved to {new_module}", DeprecationWarning, stacklevel=2)
-        return getattr(importlib.import_module(new_module), name)
-
-
-sys.modules[__name__].__class__ = _MovedNamesModule
-
-if TYPE_CHECKING:
-    # Type checkers do not see the ``__getattribute__`` above, so gpf's
-    # ``from ...builders import a_gene_score`` would fail mypy.  This stub
-    # lets them see the moved names.  It does not exist at run time, and
-    # it does not warn, so the warns-at-import fence of
-    # ``tests/test_architecture.py`` does not flag this module.
-    def __getattr__(name: str) -> Any: ...
 
 
 @runtime_checkable

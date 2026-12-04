@@ -55,11 +55,7 @@ import abc
 import copy
 import enum
 import hashlib
-import importlib
 import os
-import sys
-import types
-import warnings
 from collections.abc import (
     Generator,
     Iterable,
@@ -117,88 +113,6 @@ from gain.utils.log_safety import escape_unsafe_characters
 from gain.utils.yaml_utils import parse_yaml
 
 logger = logging.getLogger(__name__)
-
-
-_IDS = "gain.genomic_resources.repository_ids"
-_MANIFEST = "gain.genomic_resources.repository_manifest"
-_SEARCH = "gain.genomic_resources.repository_search"
-
-#: The public names that moved out of this module (gain#2266), each with
-#: its new module. They stay importable from here for one release, with a
-#: ``DeprecationWarning`` that names the new module.
-_MOVED: dict[str, str] = {
-    **dict.fromkeys((
-        "GR_CONF_FILE_NAME",
-        "GR_CONTENTS_FILE_NAME",
-        "GR_ENCODING",
-        "GR_GENERATED_INFO_PAGES",
-        "GR_INDEX_FILE_NAME",
-        "GR_INDEX_NON_LABEL_COLUMNS",
-        "GR_INDEX_RESOURCE_FIELDS",
-        "GR_INDEX_SCORE_FIELDS",
-        "GR_LEGACY_CONTENTS_FILE_NAME",
-        "GR_MANIFEST_FILE_NAME",
-        "GR_SQLITE_META_FILE_NAME",
-        "GR_STATISTICS_FOLDER_NAME",
-        "GR_STATISTICS_INDEX_FILE_NAME",
-        "INDEX_COLUMN_PATTERN",
-        "INDEX_COLUMN_RE",
-        "RESOURCE_ID_CHARACTER_CLASS",
-        "VERSION_CONSTRAINT_RE",
-        "is_generated_info_page",
-        "is_gr_id_token",
-        "is_safe_repo_id",
-        "is_version_constraint_satisfied",
-        "malformed_resource_id_reason",
-        "parse_gr_id_version_token",
-        "parse_resource_id_version",
-        "uncontained_resource_file_name_reason",
-        "uncontained_resource_id_reason",
-        "validate_resource_file_name",
-        "validate_resource_id",
-        "version_tuple_to_string",
-        "version_tuple_to_suffix",
-    ), _IDS),
-    **dict.fromkeys((
-        "Manifest",
-        "ManifestEntry",
-        "ManifestUpdate",
-        "ResourceFileState",
-        "ResourceScan",
-        "Unread",
-        "UnreadableResourceFilesError",
-    ), _MANIFEST),
-    **dict.fromkeys((
-        "SearchIndexUnavailableError",
-        "SearchTermError",
-        "drain_search",
-    ), _SEARCH),
-}
-
-
-class _MovedNamesModule(types.ModuleType):
-    """This module, warning when a caller reads a name that moved out.
-
-    A module ``__getattr__`` runs only for a name missing from the module.
-    This module still imports several moved names for its own code, so
-    the warning sits on attribute access instead. An import statement
-    and ``module.name`` both read through here. The code of this module
-    reads its globals directly and never warns.
-    """
-
-    def __getattribute__(self, name: str) -> Any:
-        moved_to = _MOVED.get(name)
-        if moved_to is None:
-            return super().__getattribute__(name)
-        warnings.warn(
-            f"{name} moved to {moved_to}", DeprecationWarning, stacklevel=2)
-        try:
-            return super().__getattribute__(name)
-        except AttributeError:
-            return getattr(importlib.import_module(moved_to), name)
-
-
-sys.modules[__name__].__class__ = _MovedNamesModule
 
 
 def report_uncontained_manifest_entries(
