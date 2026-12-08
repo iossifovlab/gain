@@ -405,6 +405,7 @@ def test_spliceai_publishes_only_for_a_master_trigger_with_the_flag(
     guard, _ = spliceai_publish
 
     assert "params.PUBLISH_DEV_CHANNEL &&" in guard
+    assert "params.BRANCH_NAME == 'master'" in guard
     assert (
         "params.UPSTREAM_PROJECT == 'iossifovlab/gain/master'" in guard)
     assert "sshagent(credentials: ['wheels-seqpipe-ssh-key'])" in guard
@@ -417,6 +418,24 @@ def test_spliceai_failed_publish_gives_unstable(
 
     assert re.search(r"catchError\(\s*buildResult: 'UNSTABLE'", guard)
     assert "stageResult: 'UNSTABLE'" in guard
+
+
+def test_spliceai_publishes_in_the_steps_after_the_package_build(
+    spliceai_publish: tuple[str, str],
+) -> None:
+    # The publish runs in the steps of the stage, so it runs only when
+    # the build of the package passed, and it ignores the result of the
+    # earlier stages.
+    guard, _ = spliceai_publish
+    stage = stage_text(SPLICEAI_JENKINSFILE, "Conda package")
+    publish = stage.index("conda_dev_channel_publish.sh")
+
+    assert "post {" not in stage[:publish]
+    assert stage.index("steps {") < stage.index(
+        "annotator_package.sh spliceai_annotator") < publish
+    assert "currentResult" not in guard
+    assert "currentBuild.result" not in guard
+    assert "SUCCESS" not in guard
 
 
 def parameters_block(path: pathlib.Path) -> str:

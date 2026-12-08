@@ -434,11 +434,13 @@ pipeline {
                 // Publish every .conda file of the spliceai output to the
                 // dev conda channel (#2604). Only a run that the root
                 // master build triggers sets PUBLISH_DEV_CHANNEL: workspace
-                // ADR 0002 keeps branch builds off the channel. The root
+                // ADR 0002 keeps branch builds off the channel, so the
+                // publish also needs BRANCH_NAME to be master. The root
                 // build publishes the gain-core file in dist/conda/. A host
                 // problem gives UNSTABLE, as in the root build (#2602).
                 script {
                     if (params.PUBLISH_DEV_CHANNEL &&
+                            params.BRANCH_NAME == 'master' &&
                             params.UPSTREAM_PROJECT == 'iossifovlab/gain/master') {
                         catchError(
                             buildResult: 'UNSTABLE',
