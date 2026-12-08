@@ -10,6 +10,7 @@ import pytest
 
 from spliceai_annotator import spliceai_annotator_impl as impl
 from tests.corpus import regenerate_baseline, regenerate_baseline_extra
+from tests.corpus.pipeline_config import require_tensorflow_backend
 
 SCRIPTS = pytest.mark.parametrize(
     "script", [regenerate_baseline, regenerate_baseline_extra],
@@ -65,3 +66,30 @@ def test_regeneration_accepts_a_pipeline_that_resolves_to_tensorflow(
 
     with pytest.raises(Annotated):
         script.main()
+
+
+def a_pipeline_yaml_with_the_key(backend: str) -> str:
+    return (
+        "- spliceai_annotator:\n"
+        "    genome: hg19/genome_10\n"
+        "    gene_models: hg19/gene_models_small\n"
+        f"    backend: {backend}\n")
+
+
+def test_regeneration_refuses_a_key_that_overrides_tensorflow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(impl.SPLICEAI_BACKEND_ENV, "tensorflow")
+
+    with pytest.raises(SystemExit) as refused:
+        require_tensorflow_backend(a_pipeline_yaml_with_the_key("onnx"))
+
+    assert "'onnx'" in str(refused.value)
+
+
+def test_regeneration_accepts_a_key_that_chooses_tensorflow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(impl.SPLICEAI_BACKEND_ENV, "onnx")
+
+    require_tensorflow_backend(a_pipeline_yaml_with_the_key("tensorflow"))

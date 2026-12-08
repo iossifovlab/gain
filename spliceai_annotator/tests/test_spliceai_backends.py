@@ -835,18 +835,43 @@ def ds_max_of(
     return cast(float, result["ds_max_0"])
 
 
+def spy_on_predict(
+    backend: str, monkeypatch: pytest.MonkeyPatch,
+) -> list[list]:
+    """Record the models of each `spliceai_predict` call of ``backend``."""
+    module = impl.load_spliceai_backend(backend)
+    predict = module.spliceai_predict
+    calls: list[list] = []
+
+    def spy(models: list, x: np.ndarray) -> np.ndarray:
+        calls.append(models)
+        return cast(np.ndarray, predict(models, x))
+
+    monkeypatch.setattr(module, "spliceai_predict", spy)
+    return calls
+
+
 def test_two_backends_run_in_one_pipeline(
     spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pipeline = a_spliceai_pipeline(
         spliceai_grr, tmp_path / "both", "onnx", "onnx-fused")
 
+    onnx_calls = spy_on_predict("onnx", monkeypatch)
+    fused_calls = spy_on_predict("onnx-fused", monkeypatch)
+
     with pipeline.open() as opened:
         result = opened.annotate(ACCEPTOR_VARIANT)
-        five_sessions, fused = spliceai_annotators(opened)
-        assert len(five_sessions._models or []) == 5
-        assert len(fused._models or []) == 1
 
+    # Each module predicts only with the models of its own backend, so an
+    # annotator that predicts through the wrong module fails here.
+    assert onnx_calls
+    assert fused_calls
+    assert all(
+        models is impl.spliceai_models("onnx") for models in onnx_calls)
+    assert all(
+        models is impl.spliceai_models("onnx-fused") for models in fused_calls)
     assert result["ds_max_0"] == pytest.approx(
         ds_max_of(spliceai_grr, tmp_path, "onnx"), abs=1e-9)
     assert result["ds_max_1"] == pytest.approx(
@@ -856,19 +881,18 @@ def test_two_backends_run_in_one_pipeline(
 
 def test_annotators_of_one_backend_share_one_set_of_models(
     spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pipeline = a_spliceai_pipeline(
         spliceai_grr, tmp_path, "onnx-fused", "onnx-fused")
-    first, second = spliceai_annotators(pipeline)
+    calls = spy_on_predict("onnx-fused", monkeypatch)
 
-    first.open()
-    second.open()
-    try:
-        assert first._models is not None
-        assert first._models is second._models
-    finally:
-        first.close()
-        second.close()
+    with pipeline.open() as opened:
+        opened.annotate(ACCEPTOR_VARIANT)
+
+    shared = impl.spliceai_models("onnx-fused")
+    assert len(calls) >= 2
+    assert all(models is shared for models in calls)
 
 
 def test_the_close_of_one_annotator_leaves_the_other_able_to_annotate(

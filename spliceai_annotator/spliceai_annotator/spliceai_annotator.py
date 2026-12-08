@@ -316,11 +316,13 @@ models to predict splice site variant effects.
         super().close()
 
     def open(self) -> Annotator:
-        self.genome.open()
-        self.gene_models.load()
-
+        # The backend loads first: a backend without its library raises
+        # `ImportError` before the genome and the gene models open.
         self._backend_module = impl.load_spliceai_backend(self._backend)
         self._models = impl.spliceai_models(self._backend)
+
+        self.genome.open()
+        self.gene_models.load()
         return super().open()
 
     def _spliceai_predict(self, models: list, x: np.ndarray) -> np.ndarray:
