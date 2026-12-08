@@ -205,7 +205,7 @@ REMOTE_CHANNEL = "/data/wheels/conda-dev"
 def stub_bin(tmp_path: pathlib.Path) -> pathlib.Path:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name in ("rsync", "ssh"):
+    for name in ("rsync", "ssh", "docker"):
         stub = bin_dir / name
         stub.write_text(STUB)
         stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
@@ -232,6 +232,31 @@ def stub_calls(stub_bin: pathlib.Path, name: str) -> list[list[str]]:
         return []
     calls = log.read_text().split("---\n")
     return [call.splitlines() for call in calls if call]
+
+
+@needs_update_tools
+def test_default_index_skips_the_entrypoint_of_the_image(
+    channel: pathlib.Path, stub_bin: pathlib.Path,
+) -> None:
+    # The entrypoint of the micromamba image activates the base
+    # environment at MAMBA_ROOT_PREFIX, which does not exist in the
+    # container, and so stops the container before the index runs.
+    env = {
+        "PATH": f"{stub_bin}{os.pathsep}{os.environ['PATH']}",
+        "STUB_LOG_DIR": str(stub_bin),
+    }
+
+    result = subprocess.run(
+        [bash(), str(UPDATE), str(channel)],
+        env=env, capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stderr
+    calls = stub_calls(stub_bin, "docker")
+    assert len(calls) == 1
+    args = calls[0]
+    entrypoint = args.index("--entrypoint")
+    assert args[entrypoint + 1] == ""
+    assert entrypoint < args.index("mambaorg/micromamba:2.3.2")
 
 
 @pytest.fixture
