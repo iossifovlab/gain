@@ -145,6 +145,11 @@ COPY --chown=mambauser:mambauser scripts/check_pure_move.py \
 # the script is absent (#2569).
 COPY --chown=mambauser:mambauser scripts/compare_resource_config_validation.py \
     /testbed/scripts/
+# tests/small/test_conda_dev_channel.py runs
+# scripts/conda_dev_channel_update.sh and scripts/conda_dev_channel_publish.sh
+# and fails, not skips, when a script is absent (#2602).
+COPY --chown=mambauser:mambauser scripts/conda_dev_channel_update.sh \
+    scripts/conda_dev_channel_publish.sh /testbed/scripts/
 RUN chmod -R a+rwX /testbed
 COPY --chown=mambauser:mambauser core/conda-integration/run.sh \
     core/conda-integration/assert_installed.py /opt/conda-integration/
