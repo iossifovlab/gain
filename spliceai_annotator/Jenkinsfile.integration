@@ -127,6 +127,13 @@ pipeline {
             description: 'Build number of UPSTREAM_PROJECT. Empty = its last ' +
                 'successful build.',
         )
+        booleanParam(
+            name: 'PUBLISH_DEV_CHANNEL',
+            defaultValue: false,
+            description: 'Publish the .conda files of the Conda package ' +
+                'stage to the dev conda channel. Takes effect only when ' +
+                'UPSTREAM_PROJECT is iossifovlab/gain/master.',
+        )
     }
 
     environment {
@@ -424,6 +431,26 @@ pipeline {
                         ${CONDA_BUILDER_TAG} \
                         bash conda-builder/annotator_package.sh spliceai_annotator
                 '''
+                // Publish every .conda file of the spliceai output to the
+                // dev conda channel (#2604). Only a run that the root
+                // master build triggers sets PUBLISH_DEV_CHANNEL: workspace
+                // ADR 0002 keeps branch builds off the channel. The root
+                // build publishes the gain-core file in dist/conda/. A host
+                // problem gives UNSTABLE, as in the root build (#2602).
+                script {
+                    if (params.PUBLISH_DEV_CHANNEL &&
+                            params.UPSTREAM_PROJECT == 'iossifovlab/gain/master') {
+                        catchError(
+                            buildResult: 'UNSTABLE',
+                            stageResult: 'UNSTABLE',
+                            message: 'dev conda channel publish failed',
+                        ) {
+                            sshagent(credentials: ['wheels-seqpipe-ssh-key']) {
+                                sh 'bash scripts/conda_dev_channel_publish.sh conda/spliceai_annotator/noarch/*.conda'
+                            }
+                        }
+                    }
+                }
             }
             post {
                 success {
