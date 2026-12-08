@@ -76,6 +76,11 @@ ENV UV_LINK_MODE=copy \
 # A docs-only build then has no core wheel for gpf to fetch. The image
 # build fails on purpose: the same build already needs the network for
 # apt and PyPI, so a failed install is not a new kind of fault.
+# The `--with "tree-sitter-language-pack<2"` cap keeps a 1.x pack in the
+# tool environment. Version 2.0.0 has no `download` and no `get_parser`,
+# and the pinned crapper and the grammar fetch import them
+# (iossifovlab/gpf#1579). Remove the cap when crapper supports the 2.x
+# API of tree-sitter-language-pack.
 ARG CRAPPER_REV=6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d
 ARG MUTATOR_REV=a5a0cb803b66e0cdb8bf471b3b08af701d424a41
 ENV UV_TOOL_DIR=/opt/uv-tools \
@@ -83,6 +88,7 @@ ENV UV_TOOL_DIR=/opt/uv-tools \
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv tool install "mutator @ git+https://github.com/unclebob/mutator@${MUTATOR_REV}" \
         --with-executables-from "crapper @ git+https://github.com/unclebob/crapper@${CRAPPER_REV}" \
+        --with "tree-sitter-language-pack<2" \
     && command -v mutator && command -v crapper \
     && /opt/uv-tools/mutator/bin/python -c \
         "from tree_sitter_language_pack import download; download(['python'])"
