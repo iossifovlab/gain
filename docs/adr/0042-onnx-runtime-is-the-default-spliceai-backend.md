@@ -1,6 +1,6 @@
 # 42. ONNX Runtime is the default SpliceAI backend, and TensorFlow is optional
 
-- **Status:** accepted
+- **Status:** superseded by [0047](0047-spliceai-gets-a-torch-backend-and-two-add-on-conda-packages.md)
 - **Date:** 2026-11-18
 - **Issues:** [gain#299](https://github.com/iossifovlab/gain/issues/299) (this
   decision), [gain#297](https://github.com/iossifovlab/gain/issues/297) (the
