@@ -16,17 +16,14 @@ export default {
     // Off: the stylelint-config-recommended of 39 adds this rule. The CSS
     // keeps word-break: break-word.
     'declaration-property-value-keyword-no-deprecated': null,
-    // Off: stylelint 14 did not check the hue of oklch(), stylelint 16 does.
-    // The CSS keeps the unitless hues of its oklch() colors.
-    'hue-degree-notation': null,
   },
   overrides: [
     {
-      // Off for this file only: stylelint 14 did not check the alpha of
-      // oklch(), stylelint 16 does. The file keeps its oklch() alpha 0.15.
-      // The other files keep the percentage rule above.
+      // Off for this file only: stylelint 14 did not check the alpha and the
+      // hue of oklch(), stylelint 16 does. The file keeps its oklch() alpha
+      // 0.15 and its unitless oklch() hues. The other files keep both rules.
       files: ['src/app/annotatables-table/annotatables-table.component.css'],
-      rules: { 'alpha-value-notation': null },
+      rules: { 'alpha-value-notation': null, 'hue-degree-notation': null },
     },
   ],
 };
