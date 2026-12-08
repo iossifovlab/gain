@@ -193,9 +193,9 @@ describe('AnnotationJobsWrapperComponent', () => {
   });
 
   it('should set up web socket communication on component init', () => {
-    const getSocketNotificationSpy = jest.spyOn(socketNotificationsServiceMock, 'getJobNotifications');
-    const refreshUserDataSpy = jest.spyOn(userServiceMock, 'refreshUserData');
-    const refreshJobsTableSpy = jest.spyOn(component.jobsTableComponent, 'refreshTable');
+    const getSocketNotificationSpy = vi.spyOn(socketNotificationsServiceMock, 'getJobNotifications');
+    const refreshUserDataSpy = vi.spyOn(userServiceMock, 'refreshUserData');
+    const refreshJobsTableSpy = vi.spyOn(component.jobsTableComponent, 'refreshTable');
     component.currentJobId = 1;
     component.isUserLoggedIn = true;
     component.ngOnInit();
@@ -205,7 +205,7 @@ describe('AnnotationJobsWrapperComponent', () => {
   });
 
   it('should get job details when setting up web socket communication', () => {
-    const getJobDetailsSpy = jest.spyOn(jobsServiceMock, 'getJobDetails');
+    const getJobDetailsSpy = vi.spyOn(jobsServiceMock, 'getJobDetails');
 
     component.currentJobId = 1;
     component.isUserLoggedIn = true;
@@ -218,12 +218,12 @@ describe('AnnotationJobsWrapperComponent', () => {
 
   it('should reconnect on any socket error', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const setupSpy = jest.spyOn(component as any, 'setupJobWebSocketConnection');
-    const reopenSpy = jest.spyOn(socketNotificationsServiceMock, 'reopenConnection');
-    jest.spyOn(socketNotificationsServiceMock, 'getJobNotifications')
+    const setupSpy = vi.spyOn(component as any, 'setupJobWebSocketConnection');
+    const reopenSpy = vi.spyOn(socketNotificationsServiceMock, 'reopenConnection');
+    vi.spyOn(socketNotificationsServiceMock, 'getJobNotifications')
       .mockReturnValueOnce(throwError(new CloseEvent('close')))
       .mockReturnValueOnce(of(new JobNotification(1, 'success')));
-    const unsubSpy = jest.spyOn(component.socketNotificationSubscription, 'unsubscribe');
+    const unsubSpy = vi.spyOn(component.socketNotificationSubscription, 'unsubscribe');
 
     component.ngOnInit();
 
@@ -237,12 +237,12 @@ describe('AnnotationJobsWrapperComponent', () => {
     // (Event abnormal drop, CloseEvent, graceful close) surfaces here and
     // drives the one consumer-owned reconnect.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const setupSpy = jest.spyOn(component as any, 'setupJobWebSocketConnection');
+    const setupSpy = vi.spyOn(component as any, 'setupJobWebSocketConnection');
     // reopenConnection lives on a module-level shared mock; clear history
     // carried over from earlier tests in this suite (no global clearMocks).
-    const reopenSpy = jest.spyOn(socketNotificationsServiceMock, 'reopenConnection').mockClear();
-    const unsubSpy = jest.spyOn(component.socketNotificationSubscription, 'unsubscribe');
-    jest.spyOn(socketNotificationsServiceMock, 'getJobNotifications')
+    const reopenSpy = vi.spyOn(socketNotificationsServiceMock, 'reopenConnection').mockClear();
+    const unsubSpy = vi.spyOn(component.socketNotificationSubscription, 'unsubscribe');
+    vi.spyOn(socketNotificationsServiceMock, 'getJobNotifications')
       .mockReturnValueOnce(throwError(() => new Event('network error')))
       .mockReturnValueOnce(of(new JobNotification(1, 'success')));
 
@@ -262,11 +262,11 @@ describe('AnnotationJobsWrapperComponent', () => {
     } {
     const notifications = new Subject<JobNotification>();
     const resubscribed = new Subject<JobNotification>();
-    jest.spyOn(socketNotificationsServiceMock, 'getJobNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getJobNotifications')
       .mockReturnValueOnce(notifications.asObservable())
       .mockReturnValueOnce(resubscribed.asObservable());
     const reconnected = new Subject<void>();
-    jest.spyOn(socketNotificationsServiceMock, 'reopenConnection')
+    vi.spyOn(socketNotificationsServiceMock, 'reopenConnection')
       .mockReturnValueOnce(reconnected.asObservable());
     return {
       drop: () => notifications.error(new Event('network error')),
@@ -279,8 +279,8 @@ describe('AnnotationJobsWrapperComponent', () => {
     const { drop, reconnected } = armReconnect();
     component.currentJobId = 1;
     component.ngOnInit();
-    const refreshSpy = jest.spyOn(component.jobsTableComponent, 'refreshTable').mockClear();
-    const detailsSpy = jest.spyOn(jobsServiceMock, 'getJobDetails').mockClear();
+    const refreshSpy = vi.spyOn(component.jobsTableComponent, 'refreshTable').mockClear();
+    const detailsSpy = vi.spyOn(jobsServiceMock, 'getJobDetails').mockClear();
 
     drop();
     reconnected.next();
@@ -295,14 +295,14 @@ describe('AnnotationJobsWrapperComponent', () => {
 
   it('sends no catch-up request for a reconnect that drops before it opens', () => {
     const { drop, reconnected, resubscribed } = armReconnect();
-    jest.spyOn(socketNotificationsServiceMock, 'getJobNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getJobNotifications')
       .mockReturnValueOnce(NEVER);
-    jest.spyOn(socketNotificationsServiceMock, 'reopenConnection')
+    vi.spyOn(socketNotificationsServiceMock, 'reopenConnection')
       .mockReturnValueOnce(NEVER);
     component.currentJobId = 1;
     component.ngOnInit();
-    const refreshSpy = jest.spyOn(component.jobsTableComponent, 'refreshTable').mockClear();
-    const detailsSpy = jest.spyOn(jobsServiceMock, 'getJobDetails').mockClear();
+    const refreshSpy = vi.spyOn(component.jobsTableComponent, 'refreshTable').mockClear();
+    const detailsSpy = vi.spyOn(jobsServiceMock, 'getJobDetails').mockClear();
 
     drop();
     reconnected.next();
@@ -317,7 +317,7 @@ describe('AnnotationJobsWrapperComponent', () => {
 
   it('does not refetch the jobs when the first socket of the page opens', () => {
     component.ngOnInit();
-    const refreshSpy = jest.spyOn(component.jobsTableComponent, 'refreshTable').mockClear();
+    const refreshSpy = vi.spyOn(component.jobsTableComponent, 'refreshTable').mockClear();
 
     socketNotificationsServiceMock.opened.next();
 
@@ -327,7 +327,7 @@ describe('AnnotationJobsWrapperComponent', () => {
   it('does not refetch the jobs when the socket opens after the component is destroyed', () => {
     const { drop, reconnected } = armReconnect();
     component.ngOnInit();
-    const refreshSpy = jest.spyOn(component.jobsTableComponent, 'refreshTable').mockClear();
+    const refreshSpy = vi.spyOn(component.jobsTableComponent, 'refreshTable').mockClear();
 
     drop();
     reconnected.next();
@@ -341,7 +341,7 @@ describe('AnnotationJobsWrapperComponent', () => {
     const { drop, reconnected, resubscribed } = armReconnect();
     component.ngOnInit();
     let subscribedAtRefetch: boolean | undefined;
-    jest.spyOn(component.jobsTableComponent, 'refreshTable').mockImplementation(() => {
+    vi.spyOn(component.jobsTableComponent, 'refreshTable').mockImplementation(() => {
       subscribedAtRefetch = resubscribed.observed;
     });
 
@@ -383,9 +383,9 @@ describe('AnnotationJobsWrapperComponent', () => {
   });
 
   it('should auto save and set temporary pipeline id', () => {
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('temp'));
-    const pipelinesComponentSpy = jest.spyOn(component.pipelinesComponent, 'autoSave');
-    jest.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('temp'));
+    const pipelinesComponentSpy = vi.spyOn(component.pipelinesComponent, 'autoSave');
+    vi.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
 
     component.autoSavePipeline();
     expect(pipelinesComponentSpy).toHaveBeenCalledWith();
@@ -393,7 +393,7 @@ describe('AnnotationJobsWrapperComponent', () => {
   });
 
   it('should trigger auto save pipeline when editor is empty', () => {
-    const pipelinesComponentSpy = jest.spyOn(component.pipelinesComponent, 'autoSave');
+    const pipelinesComponentSpy = vi.spyOn(component.pipelinesComponent, 'autoSave');
     component.pipelinesComponent.currentPipelineText = '';
 
     component.autoSavePipeline();
@@ -405,8 +405,8 @@ describe('AnnotationJobsWrapperComponent', () => {
     component.selectedGenome = 'hg38';
     component.fileSeparator = '';
     component.fileHeader = null;
-    const createJobSpy = jest.spyOn(jobsServiceMock, 'createVcfJob');
-    jest.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
+    const createJobSpy = vi.spyOn(jobsServiceMock, 'createVcfJob');
+    vi.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
 
     component.autoSavePipeline();
 
@@ -427,8 +427,8 @@ describe('AnnotationJobsWrapperComponent', () => {
     component.selectedGenome = 'hg38';
     component.fileSeparator = ',';
     component.fileHeader = new Map<string, string>([['a', '1']]);
-    const createJobSpy = jest.spyOn(jobsServiceMock, 'createNonVcfJob');
-    jest.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
+    const createJobSpy = vi.spyOn(jobsServiceMock, 'createNonVcfJob');
+    vi.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
 
     component.autoSavePipeline();
 
@@ -444,8 +444,8 @@ describe('AnnotationJobsWrapperComponent', () => {
   });
 
   it('should load pipeline on pipeline selection', () => {
-    const loadPipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'loadPipeline');
-    const disableCreateSpy = jest.spyOn(component, 'disableCreate');
+    const loadPipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'loadPipeline');
+    const disableCreateSpy = vi.spyOn(component, 'disableCreate');
     pipelineStateService.selectedPipelineId.set('new_pipeline');
     fixture.detectChanges();
     expect(loadPipelineSpy).toHaveBeenCalledWith('new_pipeline');
@@ -461,7 +461,7 @@ describe('AnnotationJobsWrapperComponent', () => {
   it('should set job\'s file', () => {
     component.file = null;
     component.creationError = 'some error';
-    const disableCreateSpy = jest.spyOn(component, 'disableCreate');
+    const disableCreateSpy = vi.spyOn(component, 'disableCreate');
     const mockFile = new File([], 'mockFile');
     component.setFile(mockFile);
     expect(component.file).toStrictEqual(mockFile);
@@ -476,7 +476,7 @@ describe('AnnotationJobsWrapperComponent', () => {
 
   it('should set the new headers of the file', () => {
     const newHeader = new Map<string, string>([['chr', 'CHR']]);
-    const disableCreateSpy = jest.spyOn(component, 'disableCreate');
+    const disableCreateSpy = vi.spyOn(component, 'disableCreate');
 
     component.setUpdatedFileHeader(newHeader);
     expect(component.fileHeader).toStrictEqual(newHeader);
@@ -573,40 +573,40 @@ describe('AnnotationJobsWrapperComponent', () => {
   });
 
   it('should display hidden components and trigger shrinking the editor\'s size', () => {
-    const shrinkTextareaSpy = jest.spyOn(component.pipelinesComponent, 'shrinkTextarea');
+    const shrinkTextareaSpy = vi.spyOn(component.pipelinesComponent, 'shrinkTextarea');
 
     component.showComponents();
     expect(shrinkTextareaSpy).toHaveBeenCalledWith();
   });
 
   it('should trigger user data refresh on job deletion', () => {
-    const refreshUserDataSpy = jest.spyOn(userServiceMock, 'refreshUserData');
+    const refreshUserDataSpy = vi.spyOn(userServiceMock, 'refreshUserData');
     component.refreshUserQuota();
     expect(refreshUserDataSpy).toHaveBeenCalledWith();
   });
 
   it('should display confirmation dialog on beforeUnload event when pipeline is not saved', () => {
-    const mockBoeforeUnloadEvent = { preventDefault: jest.fn() } as unknown as BeforeUnloadEvent;
-    jest.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
+    const mockBoeforeUnloadEvent = { preventDefault: vi.fn() } as unknown as BeforeUnloadEvent;
+    vi.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
     component.beforeUnload(mockBoeforeUnloadEvent);
     expect(mockBoeforeUnloadEvent.preventDefault).toHaveBeenCalledWith();
   });
 
   it('should display confirmation dialog on beforeUnload event when creating job is not finished', () => {
-    const mockBoeforeUnloadEvent = { preventDefault: jest.fn() } as unknown as BeforeUnloadEvent;
+    const mockBoeforeUnloadEvent = { preventDefault: vi.fn() } as unknown as BeforeUnloadEvent;
     component.file = new File([], 'mock.vcf', { type: 'text/vcard' });
     component.beforeUnload(mockBoeforeUnloadEvent);
     expect(mockBoeforeUnloadEvent.preventDefault).toHaveBeenCalledWith();
   });
 
   it('should not display confirmation dialog on beforeUnload event when no unsaved changes', () => {
-    const mockBoeforeUnloadEvent = { preventDefault: jest.fn() } as unknown as BeforeUnloadEvent;
+    const mockBoeforeUnloadEvent = { preventDefault: vi.fn() } as unknown as BeforeUnloadEvent;
     component.beforeUnload(mockBoeforeUnloadEvent);
     expect(mockBoeforeUnloadEvent.preventDefault).not.toHaveBeenCalledWith();
   });
 
   it('should set creation error when job creation fails', () => {
-    jest.spyOn(jobsServiceMock, 'createVcfJob').mockReturnValueOnce(throwError(new Error('Server error')));
+    vi.spyOn(jobsServiceMock, 'createVcfJob').mockReturnValueOnce(throwError(new Error('Server error')));
     component.file = new File([], 'mock.vcf', { type: 'text/vcard' });
     component.selectedGenome = 'hg38';
 
@@ -632,13 +632,13 @@ describe('AnnotationJobsWrapperComponent', () => {
 
   it('should not auto save when pipeline config is invalid', () => {
     pipelineStateService.isConfigValid.set(false);
-    const pipelinesComponentSpy = jest.spyOn(component.pipelinesComponent, 'autoSave');
+    const pipelinesComponentSpy = vi.spyOn(component.pipelinesComponent, 'autoSave');
     component.autoSavePipeline();
     expect(pipelinesComponentSpy).not.toHaveBeenCalled();
   });
 
   it('should set creationError when getCurrentJobDetails fails', () => {
-    jest.spyOn(jobsServiceMock, 'getJobDetails').mockReturnValueOnce(throwError(new Error('Job not found')));
+    vi.spyOn(jobsServiceMock, 'getJobDetails').mockReturnValueOnce(throwError(new Error('Job not found')));
     component.currentJobId = 1;
     component.isUserLoggedIn = true;
     component.ngOnInit();

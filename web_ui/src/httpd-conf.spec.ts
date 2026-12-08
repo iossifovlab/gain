@@ -476,8 +476,10 @@ describe('parseApacheLogConfig', () => {
   });
 });
 
+// The test builder bundles the specs, so `__dirname` is not the directory of
+// this file. The tests run from the root of web_ui, which holds httpd.conf.
 const confText = fs.readFileSync(
-  path.resolve(__dirname, '..', 'httpd.conf'), 'utf8');
+  path.resolve(process.cwd(), 'httpd.conf'), 'utf8');
 
 describe('renderAccessLogLines', () => {
   it('applies an unconditional CustomLog to every request', () => {

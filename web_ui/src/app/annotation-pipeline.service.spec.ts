@@ -17,7 +17,7 @@ describe('AnnotationPipelineService', () => {
 
     service = TestBed.inject(AnnotationPipelineService);
 
-    jest.spyOn(document, 'cookie', 'get').mockReturnValue('csrftoken=token1; Path=/');
+    vi.spyOn(document, 'cookie', 'get').mockReturnValue('csrftoken=token1; Path=/');
   });
 
   it('should be created', () => {
@@ -25,7 +25,7 @@ describe('AnnotationPipelineService', () => {
   });
 
   it('should check query params when saving pipeline', () => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of({id: '1'}));
 
     const config = `
@@ -60,7 +60,7 @@ describe('AnnotationPipelineService', () => {
   });
 
   it('should save pipeline and get pipeline name as response', async() => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of({id: '1'}));
 
     const config = `
@@ -82,7 +82,7 @@ describe('AnnotationPipelineService', () => {
 
 
   it('should delete pipeline by id', () => {
-    const httpDelteSpy = jest.spyOn(HttpClient.prototype, 'delete');
+    const httpDelteSpy = vi.spyOn(HttpClient.prototype, 'delete');
     const options = {
       headers: {
         'X-CSRFToken': 'token1'
@@ -99,7 +99,7 @@ describe('AnnotationPipelineService', () => {
   });
 
   it('should load specific pipeline', () => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     const options = {
       headers: {
         'X-CSRFToken': 'token1'
@@ -117,7 +117,7 @@ describe('AnnotationPipelineService', () => {
   });
 
   it('should get pipeline status', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({
       /* eslint-disable camelcase */
       annotators_count: 20,

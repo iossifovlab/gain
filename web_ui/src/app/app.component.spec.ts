@@ -53,8 +53,8 @@ describe('AppComponent', () => {
     router = TestBed.inject(Router);
     component = fixture.componentInstance;
 
-    jest.resetAllMocks();
-    jest.clearAllMocks();
+    vi.resetAllMocks();
+    vi.clearAllMocks();
   });
 
   it('should create the app', () => {
@@ -62,7 +62,7 @@ describe('AppComponent', () => {
   });
 
   it('should trigger refresh user data on component init', () => {
-    const refreshUserDataSpy = jest.spyOn(usersServiceMock, 'refreshUserData');
+    const refreshUserDataSpy = vi.spyOn(usersServiceMock, 'refreshUserData');
     component.ngOnInit();
     expect(refreshUserDataSpy).toHaveBeenCalledWith();
   });
@@ -80,7 +80,7 @@ describe('AppComponent', () => {
         diskSpace: '10GB'
       }
     };
-    const logoutSpy = jest.spyOn(usersServiceMock, 'logout');
+    const logoutSpy = vi.spyOn(usersServiceMock, 'logout');
     component.logout();
     expect(logoutSpy).toHaveBeenCalledWith();
     expect(component.currentUserData).toBeNull();
@@ -107,23 +107,23 @@ describe('AppComponent', () => {
   });
 
   it('should hide app header if login or register page is loaded', () => {
-    jest.spyOn(router, 'url', 'get').mockReturnValue('/login');
+    vi.spyOn(router, 'url', 'get').mockReturnValue('/login');
     component.isAppHeaderVisible();
     expect(component.isAppHeaderVisible()).toBe(false);
 
-    jest.spyOn(router, 'url', 'get').mockReturnValue('/register');
+    vi.spyOn(router, 'url', 'get').mockReturnValue('/register');
     component.isAppHeaderVisible();
     expect(component.isAppHeaderVisible()).toBe(false);
 
-    jest.spyOn(router, 'url', 'get').mockReturnValue('/single-annotation');
+    vi.spyOn(router, 'url', 'get').mockReturnValue('/single-annotation');
     component.isAppHeaderVisible();
     expect(component.isAppHeaderVisible()).toBe(true);
   });
 
   it('reopens the socket on user identity change, but not on duplicate emissions', () => {
     const socketService = TestBed.inject(SocketNotificationsService);
-    const ensureSpy = jest.spyOn(socketService, 'ensureConnected').mockImplementation(() => {});
-    const reopenSpy = jest.spyOn(socketService, 'reopenConnection').mockReturnValue(of(undefined));
+    const ensureSpy = vi.spyOn(socketService, 'ensureConnected').mockImplementation(() => {});
+    const reopenSpy = vi.spyOn(socketService, 'reopenConnection').mockReturnValue(of(undefined));
 
     // Neutralise any replayed value from the shared BehaviorSubject.
     usersServiceMock.userData.next(null);
@@ -156,7 +156,7 @@ describe('AppComponent', () => {
     // the subject via ensureConnected().
     const socketService = TestBed.inject(SocketNotificationsService);
     const notifications$ = new Subject<JobNotification>();
-    const getJobNotificationsSpy = jest.spyOn(socketService, 'getJobNotifications')
+    const getJobNotificationsSpy = vi.spyOn(socketService, 'getJobNotifications')
       .mockReturnValue(notifications$);
 
     usersServiceMock.userData.next(null);
@@ -172,10 +172,10 @@ describe('AppComponent', () => {
   it('re-establishes the keep-alive subscription after the socket drops (#215)', () => {
     const socketService = TestBed.inject(SocketNotificationsService);
     const reconnected$ = new Subject<JobNotification>();
-    const getJobNotificationsSpy = jest.spyOn(socketService, 'getJobNotifications')
+    const getJobNotificationsSpy = vi.spyOn(socketService, 'getJobNotifications')
       .mockReturnValueOnce(throwError(() => new CloseEvent('close')))
       .mockReturnValueOnce(reconnected$);
-    const reopenSpy = jest.spyOn(socketService, 'reopenConnection').mockReturnValue(of(undefined));
+    const reopenSpy = vi.spyOn(socketService, 'reopenConnection').mockReturnValue(of(undefined));
 
     usersServiceMock.userData.next(null);
     component.ngOnInit();
@@ -197,10 +197,10 @@ describe('AppComponent', () => {
     // change.
     const socketService = TestBed.inject(SocketNotificationsService);
     const reconnected$ = new Subject<JobNotification>();
-    const getJobNotificationsSpy = jest.spyOn(socketService, 'getJobNotifications')
+    const getJobNotificationsSpy = vi.spyOn(socketService, 'getJobNotifications')
       .mockReturnValueOnce(throwError(() => new Error('unexpected socket error')))
       .mockReturnValueOnce(reconnected$);
-    const reopenSpy = jest.spyOn(socketService, 'reopenConnection').mockReturnValue(of(undefined));
+    const reopenSpy = vi.spyOn(socketService, 'reopenConnection').mockReturnValue(of(undefined));
 
     usersServiceMock.userData.next(null);
     component.ngOnInit();
@@ -212,19 +212,18 @@ describe('AppComponent', () => {
   });
 
   it('should navigate to login page on login button click', () => {
-    const navigateSpy = jest.spyOn(router, 'navigate');
+    const navigateSpy = vi.spyOn(router, 'navigate');
     component.login();
     expect(navigateSpy).toHaveBeenCalledWith(['/login']);
   });
 
   it('should call refreshUserData after logout completes', () => {
     const originalLocation = window.location;
-    // @ts-expect-error - jsdom limitation: window.location cannot be properly typed
     delete window.location;
     // @ts-expect-error - jsdom limitation: window.location cannot be properly typed
-    window.location = { reload: jest.fn() };
-    jest.spyOn(usersServiceMock, 'logout').mockReturnValue(of({}));
-    const refreshUserDataSpy = jest.spyOn(usersServiceMock, 'refreshUserData');
+    window.location = { reload: vi.fn() };
+    vi.spyOn(usersServiceMock, 'logout').mockReturnValue(of({}));
+    const refreshUserDataSpy = vi.spyOn(usersServiceMock, 'refreshUserData');
     component.logout();
     expect(refreshUserDataSpy).toHaveBeenCalledWith();
     // @ts-expect-error - jsdom limitation: window.location cannot be properly typed

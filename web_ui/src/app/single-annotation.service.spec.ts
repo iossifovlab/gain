@@ -150,7 +150,7 @@ describe('SingleAnnotationService', () => {
   });
 
   it('should check query parameters when requesting annotation report', () => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'post');
 
     service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
     expect(httpGetSpy).toHaveBeenCalledWith(
@@ -181,7 +181,7 @@ describe('SingleAnnotationService', () => {
         ),
       ]
     );
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockResponse));
 
     const getReport = service.getReport(
@@ -207,7 +207,7 @@ describe('SingleAnnotationService', () => {
     const mockResponseInvalidScore = cloneDeep(mockResponse);
     mockResponseInvalidScore.annotators[0].attributes[0] = null;
 
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockResponseInvalidScore));
 
     const getReport = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
@@ -230,7 +230,7 @@ describe('SingleAnnotationService', () => {
     const mockResponseInvalidScores = cloneDeep(mockResponse);
     mockResponseInvalidScores.annotators[0].attributes = null;
 
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockResponseInvalidScores));
 
     const getReport = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
@@ -248,7 +248,7 @@ describe('SingleAnnotationService', () => {
     const mockResponseInvalidAnnotator = cloneDeep(mockResponse);
     mockResponseInvalidAnnotator.annotators[0] = null;
 
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockResponseInvalidAnnotator));
 
     const getReport = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
@@ -266,7 +266,7 @@ describe('SingleAnnotationService', () => {
     const mockResponseInvalidAnnotators = cloneDeep(mockResponse);
     mockResponseInvalidAnnotators.annotators = null;
 
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockResponseInvalidAnnotators));
 
     const getReport = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
@@ -299,7 +299,7 @@ describe('SingleAnnotationService', () => {
     const mockResponseInvalidVariant = cloneDeep(mockResponse);
     mockResponseInvalidVariant.annotatable = null;
 
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockResponseInvalidVariant));
 
     const getReport = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
@@ -309,7 +309,7 @@ describe('SingleAnnotationService', () => {
   });
 
   it('should set report to undefined when report data from query response is invalid', async() => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(null));
 
     const getReport = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
@@ -319,7 +319,7 @@ describe('SingleAnnotationService', () => {
   });
 
   it('should get number histogram of a score', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of(mockNumberHistogram));
 
     const histogram = new NumberHistogram(
@@ -340,7 +340,7 @@ describe('SingleAnnotationService', () => {
   });
 
   it('should get categorical histogram of a score', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of(mockCategoricalHistogram));
 
     const histogram = new CategoricalHistogram(
@@ -370,7 +370,7 @@ describe('SingleAnnotationService', () => {
   });
 
   it('should check headers when getting histogram', () => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of(mockNumberHistogram));
 
     service.getHistogram('histograms/score?test=1');
@@ -384,7 +384,7 @@ describe('SingleAnnotationService', () => {
     mockResponse.annotators[0].attributes[0].type = 'float';
     mockResponse.annotators[0].attributes[0].result.value = 4.097;
 
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockResponse));
 
     const getReport = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
@@ -397,7 +397,7 @@ describe('SingleAnnotationService', () => {
     mockResponse.annotators[0].attributes[0].type = 'int';
     mockResponse.annotators[0].attributes[0].result.value = 8;
 
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockResponse));
 
     const getReport = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
@@ -410,7 +410,7 @@ describe('SingleAnnotationService', () => {
     mockResponse.annotators[0].attributes[0].type = 'str';
     mockResponse.annotators[0].attributes[0].result.value = 'pathogenic';
 
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockResponse));
 
     const getReport = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
@@ -423,7 +423,7 @@ describe('SingleAnnotationService', () => {
     mockResponse.annotators[0].attributes[0].type = 'bool';
     mockResponse.annotators[0].attributes[0].result.value = false;
 
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockResponse));
 
     const getReport = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
@@ -437,7 +437,7 @@ describe('SingleAnnotationService', () => {
     // eslint-disable-next-line quote-props, @stylistic/quotes
     mockResponse.annotators[0].attributes[0].result.value = {"MTHFR": 14.0, "ABC": 2.0};
 
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockResponse));
 
     const getReport = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
@@ -447,7 +447,7 @@ describe('SingleAnnotationService', () => {
   });
 
   it('should include CSRF token header in report request when token is present', () => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(null));
 
     document.cookie = 'csrftoken=testtoken123';
@@ -463,7 +463,7 @@ describe('SingleAnnotationService', () => {
 
   it('should throw 429 rate limit error when getting report', async() => {
     const httpError = new HttpErrorResponse({status: 429, error: {reason: 'Rate limit exceeded!'}});
-    jest.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
+    vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
 
     const result = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
 
@@ -472,7 +472,7 @@ describe('SingleAnnotationService', () => {
 
   it('should throw default error for other errors when getting report', async() => {
     const httpError = new HttpErrorResponse({status: 500});
-    jest.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
+    vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
 
     const result = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
 
@@ -483,7 +483,7 @@ describe('SingleAnnotationService', () => {
     // What a stalled backend looks like to the browser: Apache gives up on the
     // request and returns 502 (iossifovlab/gain#492).
     const httpError = new HttpErrorResponse({status: 502});
-    jest.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
+    vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
 
     const result = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
 
@@ -492,7 +492,7 @@ describe('SingleAnnotationService', () => {
 
   it('should report a transport failure as a network error', async() => {
     const httpError = new HttpErrorResponse({status: 0});
-    jest.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
+    vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
 
     const result = service.getReport(new Annotatable('chr14', 204000100, 'A', 'AA', null, null, null), 'pipeline');
 
@@ -501,7 +501,7 @@ describe('SingleAnnotationService', () => {
 
   it('should get annotatables history', async() => {
     document.cookie = 'csrftoken=historyToken';
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of([
       {id: 1, allele: 'chr14 204000100 A AA'},
       {id: 2, allele: 'chr1 100 T C'},
@@ -521,7 +521,7 @@ describe('SingleAnnotationService', () => {
 
   it('should delete annotatable by id', () => {
     document.cookie = 'csrftoken=deleteToken';
-    const httpDeleteSpy = jest.spyOn(HttpClient.prototype, 'delete');
+    const httpDeleteSpy = vi.spyOn(HttpClient.prototype, 'delete');
     httpDeleteSpy.mockReturnValue(of({}));
 
     service.deleteAnnotatable(3);
@@ -534,7 +534,7 @@ describe('SingleAnnotationService', () => {
 
   it('should post note update with allele and note body', () => {
     document.cookie = 'csrftoken=noteToken';
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of({}));
 
     service.updateNote('chr1 100 A T', 'BRCA1 review');
@@ -548,7 +548,7 @@ describe('SingleAnnotationService', () => {
 
   it('should post empty string to clear a note', () => {
     document.cookie = 'csrftoken=noteToken';
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of({}));
 
     service.updateNote('chr1 100 A T', '');

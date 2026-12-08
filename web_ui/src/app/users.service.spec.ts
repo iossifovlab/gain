@@ -39,7 +39,7 @@ describe('UsersService', () => {
   });
 
   it('should create user', async() => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of('mockResponse'));
 
     const postResult = service.registerUser('mockEmail@email.com', 'mockPassword');
@@ -57,7 +57,7 @@ describe('UsersService', () => {
 
   it('should check post request params when login user', () => {
     const mockUserData = { email: 'mockEmail@email.com', loggedIn: false };
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockUserData));
 
     service.loginUser('mockEmail@email.com', 'mockPassword');
@@ -86,9 +86,9 @@ describe('UsersService', () => {
         diskSpace: ''
       }
     };
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockUserData));
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of(mockUserData));
 
     const postResult = service.loginUser('mockEmail@email.com', 'mockPassword');
@@ -98,7 +98,7 @@ describe('UsersService', () => {
   });
 
   it('should check get user data query params', () => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
 
     service.getUserData();
     expect(httpGetSpy).toHaveBeenCalledWith(
@@ -108,7 +108,7 @@ describe('UsersService', () => {
   });
 
   it('should check params of logout query', () => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({}));
 
     service.logout();
@@ -122,20 +122,20 @@ describe('UsersService', () => {
   });
 
   it('should redirect to single annotation page after logout', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({}));
 
-    const navigateSpy = jest.spyOn(router, 'navigate');
+    const navigateSpy = vi.spyOn(router, 'navigate');
     const queryResponse = service.logout();
     await lastValueFrom(queryResponse.pipe(take(1)));
     expect(navigateSpy).toHaveBeenCalledWith(['/single-annotation']);
   });
 
   it('should delete csrf token from cookies after logout', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({}));
 
-    const deleteTokenSpy = jest.spyOn(cookieServiceMock, 'delete');
+    const deleteTokenSpy = vi.spyOn(cookieServiceMock, 'delete');
     const queryResponse = service.logout();
     await lastValueFrom(queryResponse.pipe(take(1)));
 
@@ -143,7 +143,7 @@ describe('UsersService', () => {
   });
 
   it('should clean current user data after logout', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({}));
 
     const queryResponse = service.logout();
@@ -153,7 +153,7 @@ describe('UsersService', () => {
   });
 
   it('should check get quotas query params', () => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
 
     service.getQuotas();
     expect(httpGetSpy).toHaveBeenCalledWith(
@@ -170,7 +170,7 @@ describe('UsersService', () => {
         extra: 0,
       }
     };
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of(mockRateLimits));
 
     const result = await lastValueFrom(service.getQuotas().pipe(take(1)));
@@ -189,7 +189,7 @@ describe('UsersService', () => {
         diskSpace: ''
       }
     };
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of(mockUserData));
 
     service.refreshUserData();

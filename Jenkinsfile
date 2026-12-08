@@ -11,7 +11,7 @@
 // out of the container so test failures fail the build (the post.always
 // hook still publishes the JUnit + coverage reports either way, and
 // publishReports() gates a second time on the published failure count).
-// The web_ui stage follows the same pattern with jest as the gating tool,
+// The web_ui stage follows the same pattern with Vitest as the gating tool,
 // and info_pages_e2e with Playwright.
 
 def runProject(Map args) {
@@ -181,7 +181,7 @@ def publishReports(String name) {
     // Test failures must FAIL the build; lint/type findings only mark it
     // UNSTABLE.
     //
-    // The `exit $pytest_exit` / `exit $jest_exit` at the end of each
+    // The `exit $pytest_exit` / `exit $vitest_exit` at the end of each
     // container script is the primary gate: a failing run makes `docker run`
     // exit non-zero, which fails the `sh` step. (Until #1403 an apostrophe in
     // the script's own comments cut the sh -c string short and left that exit
@@ -200,7 +200,8 @@ def publishReports(String name) {
         allowEmptyResults: true,
         skipMarkingBuildUnstable: true,
         // junit-report.xml is Playwright's (info_pages_e2e); the other
-        // two are pytest's and jest's. Each project writes exactly one of
+        // two are pytest's and Vitest's (web_ui keeps the file name
+        // jest.xml from its former runner). Each project writes exactly one of
         // the three, and allowEmptyResults covers the other two.
         testResults: "reports/${name}/pytest.xml," +
                      "reports/${name}/jest.xml," +
@@ -788,7 +789,7 @@ pipeline {
                                         docker build -f web_ui/Dockerfile \
                                             -t ${imageTag} .
                                     """
-                                    // ESLint + Stylelint + Jest run inline because
+                                    // ESLint + Stylelint + Vitest run inline because
                                     // runProject() is Python-specific (uv build,
                                     // pylint, mypy, pytest). Single sh -c so all
                                     // four reports land in one bind mount.
@@ -808,17 +809,32 @@ pipeline {
                                                 npx eslint "**/*.{html,ts}" \\
                                                     --format checkstyle \\
                                                     > /reports/ts-lint-report.xml
+                                                # Stylelint 16 prints its report to
+                                                # stderr, so write it with --output-file.
                                                 npx stylelint \\
                                                     --custom-formatter \\
                                                     stylelint-checkstyle-formatter \\
-                                                    "**/*.css" \\
-                                                    > /reports/css-lint-report.xml
-                                                JEST_JUNIT_OUTPUT_DIR=/reports \\
-                                                JEST_JUNIT_OUTPUT_NAME=jest.xml \\
-                                                    npx jest --ci \\
-                                                        --collectCoverageFrom=./src/** \\
-                                                        --coverageDirectory=/reports/coverage
-                                                jest_exit=\$?
+                                                    --output-file \\
+                                                    /reports/css-lint-report.xml \\
+                                                    "**/*.css"
+                                                # The unit-test builder of Angular runs
+                                                # Vitest. Its JUnit report keeps the
+                                                # name jest.xml, which publishReports
+                                                # reads. The builder writes the coverage
+                                                # to coverage/frontend, so copy it.
+                                                # A missing coverage report fails the
+                                                # stage, so a moved report is seen.
+                                                npx ng test --watch=false \\
+                                                    --coverage \\
+                                                    --reporters=default \\
+                                                    --reporters=junit \\
+                                                    --output-file=/reports/jest.xml
+                                                vitest_exit=\$?
+                                                if ! cp -R /app/coverage/frontend/. \\
+                                                    /reports/coverage/; then
+                                                    echo "web_ui: no coverage report in /app/coverage/frontend" >&2
+                                                    [ \$vitest_exit -ne 0 ] || vitest_exit=1
+                                                fi
                                                 # Rewrite container-absolute /app
                                                 # paths to web_ui/ so Jenkins coverage
                                                 # source mapping resolves files. This
@@ -832,13 +848,13 @@ pipeline {
                                                     /reports/coverage.xml \\
                                                     2>/dev/null || true
                                                 chmod -R a+rw /reports
-                                                # Propagate the jest exit code so test
+                                                # Propagate the Vitest exit code so test
                                                 # failures fail the build (mirrors the
                                                 # pytest gating in runProject).
                                                 # eslint / stylelint failures do not
                                                 # gate; they surface through their
                                                 # report XMLs only.
-                                                exit \$jest_exit
+                                                exit \$vitest_exit
                                             '
                                     """
                                 }

@@ -50,28 +50,28 @@ describe('AnnotatablesTableComponent', () => {
   });
 
   it('should request annotatables history on init', () => {
-    const getAnnotatableSpy = jest.spyOn(serviceMock, 'getAnnotatablesHistory');
+    const getAnnotatableSpy = vi.spyOn(serviceMock, 'getAnnotatablesHistory');
     component.ngOnInit();
     expect(getAnnotatableSpy).toHaveBeenCalledWith();
     expect(component.annotatables).toStrictEqual(mockHistory);
   });
 
   it('should refresh history table on init', () => {
-    const getAnnotatableSpy = jest.spyOn(serviceMock, 'getAnnotatablesHistory');
+    const getAnnotatableSpy = vi.spyOn(serviceMock, 'getAnnotatablesHistory');
     component.ngOnInit();
     expect(getAnnotatableSpy).toHaveBeenCalledWith();
     expect(component.annotatables).toStrictEqual(mockHistory);
   });
 
   it('should delete annotatable by id from history table', () => {
-    const deleteSpy = jest.spyOn(serviceMock, 'deleteAnnotatable');
+    const deleteSpy = vi.spyOn(serviceMock, 'deleteAnnotatable');
     component.ngOnInit();
     component.onDelete(1);
     expect(deleteSpy).toHaveBeenCalledWith(1);
   });
 
   it('should trigger request by clicking on annotatable', () => {
-    const emitSpy = jest.spyOn(component.emitAnnotatable, 'emit');
+    const emitSpy = vi.spyOn(component.emitAnnotatable, 'emit');
     component.makeRequest('chr1 11777321 G A');
     expect(emitSpy).toHaveBeenCalledWith('chr1 11777321 G A');
   });
@@ -95,7 +95,7 @@ describe('AnnotatablesTableComponent', () => {
     });
 
     it('should call updateNote and update the annotatable on saveEdit', () => {
-      const updateSpy = jest.spyOn(serviceMock, 'updateNote');
+      const updateSpy = vi.spyOn(serviceMock, 'updateNote');
       const annotatable = component.annotatables[0];
       component.startEdit(annotatable);
       component.editingNote = 'new label';
@@ -107,7 +107,7 @@ describe('AnnotatablesTableComponent', () => {
     });
 
     it('should allow saving an empty note to clear a label', () => {
-      const updateSpy = jest.spyOn(serviceMock, 'updateNote');
+      const updateSpy = vi.spyOn(serviceMock, 'updateNote');
       const annotatable = component.annotatables[1];
       component.startEdit(annotatable);
       component.editingNote = '';

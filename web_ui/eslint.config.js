@@ -10,7 +10,7 @@ const angular = require('@angular-eslint/eslint-plugin');
 const angularTemplate = require('@angular-eslint/eslint-plugin-template');
 const angularTemplateParser = require('@angular-eslint/template-parser');
 const stylistic = require('@stylistic/eslint-plugin');
-const jest = require('eslint-plugin-jest');
+const vitest = require('@vitest/eslint-plugin');
 const prettier = require('eslint-plugin-prettier');
 const prettierConfig = require('eslint-config-prettier');
 
@@ -57,7 +57,7 @@ module.exports = [
     },
     plugins: {
       '@stylistic': stylistic,
-      jest,
+      vitest,
     },
   },
 
@@ -236,50 +236,50 @@ module.exports = [
     },
   },
 
-  // *.spec.ts — the Jest rules.
+  // *.spec.ts — the Vitest rules.
   {
     files: ['**/*.spec.ts'],
-    ...jest.configs['flat/recommended'],
+    ...vitest.configs.recommended,
+    languageOptions: {
+      globals: vitest.environments.env.globals,
+    },
   },
   {
     files: ['**/*.spec.ts'],
     rules: {
-      'jest/consistent-test-it': 1,
-      'jest/expect-expect': 1,
-      'jest/max-nested-describe': 2,
-      'jest/no-conditional-expect': 1,
-      'jest/no-conditional-in-test': 1,
-      'jest/no-deprecated-functions': 1,
-      'jest/no-done-callback': 1,
-      'jest/no-duplicate-hooks': 1,
-      'jest/no-export': 1,
-      'jest/no-focused-tests': 1,
-      'jest/no-identical-title': 1,
-      'jest/no-interpolation-in-snapshots': 1,
-      'jest/no-jasmine-globals': 1,
-      'jest/no-large-snapshots': 1,
-      'jest/no-mocks-import': 1,
-      'jest/no-standalone-expect': 1,
-      'jest/no-test-return-statement': 1,
-      'jest/prefer-called-with': 1,
-      'jest/prefer-comparison-matcher': 1,
-      'jest/prefer-equality-matcher': 1,
-      'jest/prefer-expect-resolves': 1,
-      'jest/prefer-hooks-in-order': 1,
-      'jest/prefer-hooks-on-top': 1,
-      'jest/prefer-spy-on': 1,
-      'jest/prefer-strict-equal': 1,
-      'jest/prefer-to-be': 1,
-      'jest/prefer-to-contain': 1,
-      'jest/prefer-to-have-length': 1,
-      'jest/prefer-todo': 1,
-      'jest/require-to-throw-message': 1,
-      'jest/require-top-level-describe': 1,
-      'jest/valid-describe-callback': 1,
-      'jest/valid-expect': 1,
-      'jest/valid-expect-in-promise': 1,
-      'jest/valid-title': 1,
-      'jest/no-disabled-tests': 0,
+      'vitest/consistent-test-it': 1,
+      'vitest/expect-expect': 1,
+      'vitest/max-nested-describe': 2,
+      'vitest/no-conditional-expect': 1,
+      'vitest/no-conditional-in-test': 1,
+      'vitest/no-done-callback': 1,
+      'vitest/no-duplicate-hooks': 1,
+      'vitest/no-focused-tests': 1,
+      'vitest/no-identical-title': 1,
+      'vitest/no-interpolation-in-snapshots': 1,
+      'vitest/no-large-snapshots': 1,
+      'vitest/no-mocks-import': 1,
+      'vitest/no-standalone-expect': 1,
+      'vitest/no-test-return-statement': 1,
+      'vitest/prefer-called-with': 1,
+      'vitest/prefer-comparison-matcher': 1,
+      'vitest/prefer-equality-matcher': 1,
+      'vitest/prefer-expect-resolves': 1,
+      'vitest/prefer-hooks-in-order': 1,
+      'vitest/prefer-hooks-on-top': 1,
+      'vitest/prefer-spy-on': 1,
+      'vitest/prefer-strict-equal': 1,
+      'vitest/prefer-to-be': 1,
+      'vitest/prefer-to-contain': 1,
+      'vitest/prefer-to-have-length': 1,
+      'vitest/prefer-todo': 1,
+      'vitest/require-to-throw-message': 1,
+      'vitest/require-top-level-describe': 1,
+      'vitest/valid-describe-callback': 1,
+      'vitest/valid-expect': 1,
+      'vitest/valid-expect-in-promise': 1,
+      'vitest/valid-title': 1,
+      'vitest/no-disabled-tests': 0,
     },
   },
 ];

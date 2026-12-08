@@ -106,9 +106,9 @@ describe('SingleAnnotationWrapperComponent', () => {
   });
 
   it('should auto save and set temporary pipeline id', () => {
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('temp'));
-    const pipelinesComponentSpy = jest.spyOn(component.pipelinesComponent, 'autoSave');
-    jest.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('temp'));
+    const pipelinesComponentSpy = vi.spyOn(component.pipelinesComponent, 'autoSave');
+    vi.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
     pipelineStateService.isConfigValid.set(true);
 
     component.autoSavePipeline();
@@ -117,7 +117,7 @@ describe('SingleAnnotationWrapperComponent', () => {
   });
 
   it('should trigger auto save pipeline when editor is empty', () => {
-    const pipelinesComponentSpy = jest.spyOn(component.pipelinesComponent, 'autoSave');
+    const pipelinesComponentSpy = vi.spyOn(component.pipelinesComponent, 'autoSave');
     component.pipelinesComponent.currentPipelineText = '';
     pipelineStateService.isConfigValid.set(true);
 
@@ -129,9 +129,9 @@ describe('SingleAnnotationWrapperComponent', () => {
     fixture.detectChanges();
     pipelineStateService.isConfigValid.set(true);
 
-    const pipelinesComponentSpy = jest.spyOn(component.pipelinesComponent, 'autoSave').mockReturnValue(of(''));
-    const annotateSpy = jest.spyOn(component.singleAnnotationComponent, 'annotate');
-    jest.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
+    const pipelinesComponentSpy = vi.spyOn(component.pipelinesComponent, 'autoSave').mockReturnValue(of(''));
+    const annotateSpy = vi.spyOn(component.singleAnnotationComponent, 'annotate');
+    vi.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
 
     component.autoSavePipeline();
     expect(pipelinesComponentSpy).toHaveBeenCalledWith();
@@ -141,8 +141,9 @@ describe('SingleAnnotationWrapperComponent', () => {
   it('should trigger annotation when catching emits from annotatables table', () => {
     fixture.detectChanges();
 
-    const autoSavePipelineSpy = jest.spyOn(component, 'autoSavePipeline');
-    const setAnnotatableSpy = jest.spyOn(component.singleAnnotationComponent, 'setAnnotatable').mockImplementation();
+    const autoSavePipelineSpy = vi.spyOn(component, 'autoSavePipeline');
+    const setAnnotatableSpy = vi.spyOn(component.singleAnnotationComponent, 'setAnnotatable')
+      .mockImplementation(() => undefined);
 
     component.triggerSingleAnnotation('chr1 123123 TT GG');
     expect(autoSavePipelineSpy).toHaveBeenCalledWith();
@@ -150,8 +151,8 @@ describe('SingleAnnotationWrapperComponent', () => {
   });
 
   it('should set and load pipeline when catching emits from pipeline component', () => {
-    const loadPipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'loadPipeline');
-    const resetSingleAnnotationReportSpy = jest.spyOn(component, 'resetSingleAnnotationReport');
+    const loadPipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'loadPipeline');
+    const resetSingleAnnotationReportSpy = vi.spyOn(component, 'resetSingleAnnotationReport');
     pipelineStateService.selectedPipelineId.set('new_pipeline');
 
     fixture.detectChanges();
@@ -162,7 +163,7 @@ describe('SingleAnnotationWrapperComponent', () => {
   it('should trigger annotation report reset on pipeline change', () => {
     fixture.detectChanges();
 
-    const resetReportSpy = jest.spyOn(component.singleAnnotationComponent, 'resetReport');
+    const resetReportSpy = vi.spyOn(component.singleAnnotationComponent, 'resetReport');
 
     component.resetSingleAnnotationReport();
     expect(resetReportSpy).toHaveBeenCalledWith();
@@ -170,48 +171,48 @@ describe('SingleAnnotationWrapperComponent', () => {
 
   it('should trigger annotatables table refresh', () => {
     fixture.detectChanges();
-    const refreshTableSpy = jest.spyOn(component.annotatablesTableComponent, 'refreshTable');
+    const refreshTableSpy = vi.spyOn(component.annotatablesTableComponent, 'refreshTable');
 
     component.refreshAnnotatablesTable();
     expect(refreshTableSpy).toHaveBeenCalledWith();
   });
 
   it('should display hidden components and trigger shrinking the editor\'s size', () => {
-    const shrinkTextareaSpy = jest.spyOn(component.pipelinesComponent, 'shrinkTextarea');
+    const shrinkTextareaSpy = vi.spyOn(component.pipelinesComponent, 'shrinkTextarea');
 
     component.showComponents();
     expect(shrinkTextareaSpy).toHaveBeenCalledWith();
   });
 
   it('should trigger user data refresh on job deletion', () => {
-    const refreshUserDataSpy = jest.spyOn(userServiceMock, 'refreshUserData');
+    const refreshUserDataSpy = vi.spyOn(userServiceMock, 'refreshUserData');
     component.refreshUserQuota();
     expect(refreshUserDataSpy).toHaveBeenCalledWith();
   });
 
   it('should display confirmation dialog on beforeUnload event when pipeline is not saved', () => {
-    const mockBoeforeUnloadEvent = { preventDefault: jest.fn() } as unknown as BeforeUnloadEvent;
-    jest.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
+    const mockBoeforeUnloadEvent = { preventDefault: vi.fn() } as unknown as BeforeUnloadEvent;
+    vi.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(true);
     component.beforeUnload(mockBoeforeUnloadEvent);
     expect(mockBoeforeUnloadEvent.preventDefault).toHaveBeenCalledWith();
   });
 
   it('should not display confirmation dialog on beforeUnload event when no unsaved changes', () => {
-    const mockBoeforeUnloadEvent = { preventDefault: jest.fn() } as unknown as BeforeUnloadEvent;
-    jest.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(false);
+    const mockBoeforeUnloadEvent = { preventDefault: vi.fn() } as unknown as BeforeUnloadEvent;
+    vi.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(false);
     component.beforeUnload(mockBoeforeUnloadEvent);
     expect(mockBoeforeUnloadEvent.preventDefault).not.toHaveBeenCalledWith();
   });
 
   it('should reset single annotation report when pipeline text changes', () => {
-    const resetSingleAnnotationReportSpy = jest.spyOn(component, 'resetSingleAnnotationReport');
+    const resetSingleAnnotationReportSpy = vi.spyOn(component, 'resetSingleAnnotationReport');
     pipelineStateService.currentPipelineText.set('new pipeline config');
     fixture.detectChanges();
     expect(resetSingleAnnotationReportSpy).toHaveBeenCalledWith();
   });
 
   it('should not auto save pipeline when config is invalid', () => {
-    const pipelinesComponentSpy = jest.spyOn(component.pipelinesComponent, 'autoSave');
+    const pipelinesComponentSpy = vi.spyOn(component.pipelinesComponent, 'autoSave');
     pipelineStateService.isConfigValid.set(false);
 
     component.autoSavePipeline();
@@ -228,8 +229,8 @@ describe('SingleAnnotationWrapperComponent', () => {
   it('should call annotate directly when pipeline is unchanged and config is valid', () => {
     fixture.detectChanges();
     pipelineStateService.isConfigValid.set(true);
-    jest.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(false);
-    const annotateSpy = jest.spyOn(component.singleAnnotationComponent, 'annotate').mockImplementation(() => {});
+    vi.spyOn(component.pipelinesComponent, 'isPipelineChanged').mockReturnValue(false);
+    const annotateSpy = vi.spyOn(component.singleAnnotationComponent, 'annotate').mockImplementation(() => {});
 
     component.autoSavePipeline();
     expect(annotateSpy).toHaveBeenCalledWith();

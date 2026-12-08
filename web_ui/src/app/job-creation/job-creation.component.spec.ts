@@ -101,8 +101,8 @@ describe('JobCreationComponent', () => {
   });
 
   it('should remove uploaded file and emit to parent', () => {
-    const emitFileSpy = jest.spyOn(component.emitFile, 'emit');
-    const emitFileSeparatorSpy = jest.spyOn(component.emitFileSeparator, 'emit');
+    const emitFileSpy = vi.spyOn(component.emitFile, 'emit');
+    const emitFileSeparatorSpy = vi.spyOn(component.emitFileSeparator, 'emit');
     const fileBlock = templateRef.querySelector('#uploaded-file-container');
     component.file = new File([], 'mockFile');
 
@@ -125,7 +125,7 @@ describe('JobCreationComponent', () => {
   });
 
   it('should show error message on file format validation and don\'t send file to parent', () => {
-    const emitFileSpy = jest.spyOn(component.emitFile, 'emit');
+    const emitFileSpy = vi.spyOn(component.emitFile, 'emit');
     const mockFile = new File([], 'mockFile.pdf');
     const mockEvent = {
       target: { files: [mockFile] } as unknown as HTMLInputElement,
@@ -143,7 +143,7 @@ describe('JobCreationComponent', () => {
       target: { files: [mockFile] } as unknown as HTMLInputElement,
     } as unknown as Event;
 
-    const createFilePreviewSpy = jest.spyOn(jobsServiceMock, 'createFilePreview');
+    const createFilePreviewSpy = vi.spyOn(jobsServiceMock, 'createFilePreview');
     component.onUpload(mockEvent);
     expect(createFilePreviewSpy).toHaveBeenCalledWith(mockFile);
     expect(component.uploadError).toBe('');
@@ -151,8 +151,8 @@ describe('JobCreationComponent', () => {
 
   ['vcf', 'vcf.gz', 'vcf.bgz'].forEach((extension) => {
     it(`should upload ${extension} file and emit it to parent`, () => {
-      const emitFileSpy = jest.spyOn(component.emitFile, 'emit');
-      const emitSepartorSpy = jest.spyOn(component.emitFileSeparator, 'emit');
+      const emitFileSpy = vi.spyOn(component.emitFile, 'emit');
+      const emitSepartorSpy = vi.spyOn(component.emitFileSeparator, 'emit');
 
       const mockFile = new File([], `mockFile.${extension}`);
       const mockEvent = {
@@ -167,12 +167,12 @@ describe('JobCreationComponent', () => {
   });
 
   it('should drop csv file and emit it to parent', () => {
-    const emitFileSpy = jest.spyOn(component.emitFile, 'emit');
-    const emitSepartorSpy = jest.spyOn(component.emitFileSeparator, 'emit');
+    const emitFileSpy = vi.spyOn(component.emitFile, 'emit');
+    const emitSepartorSpy = vi.spyOn(component.emitFileSeparator, 'emit');
 
     const mockFile = new File([], 'mockFile.csv');
     const mockDataTransfer = { files: [mockFile] } as unknown as DataTransfer;
-    const mockEvent = { dataTransfer: mockDataTransfer, preventDefault: jest.fn() } as unknown as DragEvent;
+    const mockEvent = { dataTransfer: mockDataTransfer, preventDefault: vi.fn() } as unknown as DragEvent;
 
     component.onDropSuccess(mockEvent);
 
@@ -184,12 +184,12 @@ describe('JobCreationComponent', () => {
   });
 
   it('should drop file with unsupported format', () => {
-    const emitFileSpy = jest.spyOn(component.emitFile, 'emit');
-    const emitSepartorSpy = jest.spyOn(component.emitFileSeparator, 'emit');
+    const emitFileSpy = vi.spyOn(component.emitFile, 'emit');
+    const emitSepartorSpy = vi.spyOn(component.emitFileSeparator, 'emit');
 
     const mockFile = new File([], 'mockFile', { type: 'application/pdf' });
     const mockDataTransfer = { files: [mockFile] } as unknown as DataTransfer;
-    const mockEvent = { dataTransfer: mockDataTransfer, preventDefault: jest.fn() } as unknown as DragEvent;
+    const mockEvent = { dataTransfer: mockDataTransfer, preventDefault: vi.fn() } as unknown as DragEvent;
 
     component.onDropSuccess(mockEvent);
 
@@ -202,7 +202,7 @@ describe('JobCreationComponent', () => {
 
   it('should do nothing if no files are dropped', () => {
     const mockDataTransfer = { files: [] } as unknown as DataTransfer;
-    const mockEvent = { dataTransfer: mockDataTransfer, preventDefault: jest.fn() } as unknown as DragEvent;
+    const mockEvent = { dataTransfer: mockDataTransfer, preventDefault: vi.fn() } as unknown as DragEvent;
 
     component.file = null;
     component.uploadError = '';
@@ -214,8 +214,8 @@ describe('JobCreationComponent', () => {
   });
 
   it('should submit new separator and emit it to parent', () => {
-    const emitFileSeparatorSpy = jest.spyOn(component.emitFileSeparator, 'emit');
-    const submitSeparatorSpy = jest.spyOn(jobsServiceMock, 'submitSeparator');
+    const emitFileSeparatorSpy = vi.spyOn(component.emitFileSeparator, 'emit');
+    const submitSeparatorSpy = vi.spyOn(jobsServiceMock, 'submitSeparator');
 
     component.file = new File([], 'mockFile');
     component.fileSeparator = '!';
@@ -228,7 +228,7 @@ describe('JobCreationComponent', () => {
   });
 
   it('should get new file headers and emit them to parent component', () => {
-    const emitHeaderSpy = jest.spyOn(component.emitUpdatedFileHeader, 'emit');
+    const emitHeaderSpy = vi.spyOn(component.emitUpdatedFileHeader, 'emit');
     component.getColumns(new Map([
       ['pos', 'alternative']
     ]));
@@ -238,14 +238,14 @@ describe('JobCreationComponent', () => {
   });
 
   it('should set defualt genome and emit to parent', () => {
-    const emitGenomeSpy = jest.spyOn(component.emitGenome, 'emit');
+    const emitGenomeSpy = vi.spyOn(component.emitGenome, 'emit');
     component.ngOnInit();
     expect(component.selectedGenome).toBe('hg38');
     expect(emitGenomeSpy).toHaveBeenCalledWith('hg38');
   });
 
   it('should get genomes list on component init', () => {
-    const getGenomesSpy = jest.spyOn(singleAnnotationServiceMock, 'getGenomes');
+    const getGenomesSpy = vi.spyOn(singleAnnotationServiceMock, 'getGenomes');
     component.ngOnInit();
     expect(getGenomesSpy).toHaveBeenCalledWith();
     expect(component.genomes).toStrictEqual(['hg38', 'hg19']);
@@ -260,13 +260,13 @@ describe('JobCreationComponent', () => {
   });
 
   it('should prevent default on dragover event', () => {
-    const mockEvent = { preventDefault: jest.fn() } as unknown as Event;
+    const mockEvent = { preventDefault: vi.fn() } as unknown as Event;
     component.onDragOver(mockEvent);
     expect(mockEvent.preventDefault).toHaveBeenCalledWith();
   });
 
   it('should emit genome when onSelectGenome is called', () => {
-    const emitSpy = jest.spyOn(component.emitGenome, 'emit');
+    const emitSpy = vi.spyOn(component.emitGenome, 'emit');
     component.onSelectGenome('hg38');
     expect(emitSpy).toHaveBeenCalledWith('hg38');
   });

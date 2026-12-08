@@ -57,7 +57,7 @@ describe('UserQuotasComponent', () => {
   });
 
   it('should call getQuotas on init', () => {
-    const getQuotasSpy = jest.spyOn(mockUsersService, 'getQuotas');
+    const getQuotasSpy = vi.spyOn(mockUsersService, 'getQuotas');
     component.ngOnInit();
     expect(getQuotasSpy).toHaveBeenCalledWith();
     expect(component.quotas).toStrictEqual(mockRateLimits);
@@ -93,7 +93,7 @@ describe('UserQuotasComponent', () => {
   });
 
   it('should display \'-\' for daily quotas', () => {
-    jest.spyOn(mockUsersService, 'getQuotas').mockReturnValue(of({
+    vi.spyOn(mockUsersService, 'getQuotas').mockReturnValue(of({
       jobs: {
         daily: { current: 3, max: 10 },
         monthly: { current: 15, max: 100 },

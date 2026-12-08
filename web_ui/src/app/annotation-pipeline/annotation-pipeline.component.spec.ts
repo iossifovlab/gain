@@ -187,25 +187,29 @@ describe('AnnotationPipelineComponent', () => {
     fixture = TestBed.createComponent(AnnotationPipelineComponent);
     component = fixture.componentInstance;
 
-    jest.spyOn(mockMatRef, 'getDialogById').mockReturnValue(mockMatDialogRef);
-    jest.spyOn(mockMatRef, 'open').mockReturnValue(mockMatDialogRef);
+    vi.spyOn(mockMatRef, 'getDialogById').mockReturnValue(mockMatDialogRef);
+    vi.spyOn(mockMatRef, 'open').mockReturnValue(mockMatDialogRef);
 
     // Mock monaco
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
     (window as any).monaco = {
       editor: {
-        defineTheme: jest.fn(),
-        setTheme: jest.fn(),
-        create: jest.fn(),
-        onInit: jest.fn(),
-        dispose: jest.fn(),
+        defineTheme: vi.fn(),
+        setTheme: vi.fn(),
+        create: vi.fn(),
+        onInit: vi.fn(),
+        dispose: vi.fn(),
       }
     };
 
     fixture.detectChanges();
     pipelineStateService = TestBed.inject(AnnotationPipelineStateService);
     pipelineStateService.pipelines.set([]);
-    jest.clearAllMocks();
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('should create', () => {
@@ -213,14 +217,14 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should get pipelines list on component init', () => {
-    const getPipelinesSpy = jest.spyOn(jobsServiceMock, 'getAnnotationPipelines');
+    const getPipelinesSpy = vi.spyOn(jobsServiceMock, 'getAnnotationPipelines');
     component.ngOnInit();
     expect(getPipelinesSpy).toHaveBeenCalledWith();
     expect(component.pipelines).toStrictEqual(mockPipelines);
   });
 
   it('should set up web socket communication on component init', () => {
-    const getSocketNotificationSpy = jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications');
+    const getSocketNotificationSpy = vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications');
     component.ngOnInit();
     expect(getSocketNotificationSpy).toHaveBeenCalledWith();
     expect(component.pipelines[0].status).toBe('unloaded');
@@ -228,7 +232,7 @@ describe('AnnotationPipelineComponent', () => {
 
   it('should set temporary pipeline id on notification arrival if id is not set', () => {
     const notifications = new Subject<PipelineNotification>();
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValue(notifications.asObservable());
     component.currentTemporaryPipelineId = '';
     component.currentTemporaryPipelineStatus = null;
@@ -249,7 +253,7 @@ describe('AnnotationPipelineComponent', () => {
     // status. After a refresh the editor shows the default pipeline unchanged,
     // so that frame must not resurrect the stale temp id and hijack queries.
     const notifications = new Subject<PipelineNotification>();
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValue(notifications.asObservable());
     component.ngOnInit();
 
@@ -270,9 +274,9 @@ describe('AnnotationPipelineComponent', () => {
     const pipelines = new Subject<Pipeline[]>();
     // mockReturnValueOnce so the never-emitting fetch doesn't leak to later
     // tests (beforeEach only clears mock calls, not implementations).
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(pipelines.asObservable());
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(pipelines.asObservable());
     const notifications = new Subject<PipelineNotification>();
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValueOnce(notifications.asObservable());
     // Force the async fetch path (empty cache) so getPipelines stays pending.
     pipelineStateService.pipelines.set([]);
@@ -291,7 +295,7 @@ describe('AnnotationPipelineComponent', () => {
 
   it('should update the tracked temporary pipeline when a follow-up notification arrives', () => {
     const notifications = new Subject<PipelineNotification>();
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValue(notifications.asObservable());
     component.ngOnInit();
     component.currentPipelineText = 'edited config';
@@ -311,14 +315,14 @@ describe('AnnotationPipelineComponent', () => {
 
   it('does not reconnect for non-close events', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const setupSpy = jest.spyOn(component as any, 'setupPipelineWebSocketConnection');
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    const setupSpy = vi.spyOn(component as any, 'setupPipelineWebSocketConnection');
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValueOnce(throwError(() => ({ type: 'other' })));
 
     component.ngOnInit();
     expect(setupSpy).toHaveBeenCalledTimes(1);
 
-    const unsubSpy = jest.spyOn(component.socketNotificationSubscription, 'unsubscribe');
+    const unsubSpy = vi.spyOn(component.socketNotificationSubscription, 'unsubscribe');
 
     expect(unsubSpy).not.toHaveBeenCalled();
     expect(setupSpy).toHaveBeenCalledTimes(1);
@@ -329,10 +333,10 @@ describe('AnnotationPipelineComponent', () => {
     // surfaces here and must drive the one consumer-owned reconnect, same as a
     // CloseEvent.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const setupSpy = jest.spyOn(component as any, 'setupPipelineWebSocketConnection');
-    const reopenSpy = jest.spyOn(socketNotificationsServiceMock, 'reopenConnection').mockClear();
-    const unsubSpy = jest.spyOn(component.socketNotificationSubscription, 'unsubscribe');
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    const setupSpy = vi.spyOn(component as any, 'setupPipelineWebSocketConnection');
+    const reopenSpy = vi.spyOn(socketNotificationsServiceMock, 'reopenConnection').mockClear();
+    const unsubSpy = vi.spyOn(component.socketNotificationSubscription, 'unsubscribe');
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValueOnce(throwError(() => new Event('network error')))
       .mockReturnValueOnce(of(new PipelineNotification('id1', 'unloaded')));
 
@@ -394,7 +398,7 @@ describe('AnnotationPipelineComponent', () => {
 
 
   it('should select new pipeline and emit to parent', () => {
-    const setDropdownValueSpy = jest.spyOn(component.dropdownControl, 'setValue');
+    const setDropdownValueSpy = vi.spyOn(component.dropdownControl, 'setValue');
     component.onPipelineClick(new Pipeline('1', 'other pipeline', 'config', 'default', 'loaded'));
     expect(component.selectedPipeline.id).toBe('1');
     expect(component.selectedPipeline.name).toBe('other pipeline');
@@ -405,7 +409,7 @@ describe('AnnotationPipelineComponent', () => {
 
   it('should not set new pipeline if invalid one', () => {
     const initialId = pipelineStateService.selectedPipelineId();
-    const setDropdownValueSpy = jest.spyOn(component.dropdownControl, 'setValue');
+    const setDropdownValueSpy = vi.spyOn(component.dropdownControl, 'setValue');
 
     component.onPipelineClick(null);
     expect(component.selectedPipeline.id).toBe('id1');
@@ -433,7 +437,7 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should success config validation', () => {
-    const configValidationSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+    const configValidationSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
     component.currentPipelineText = 'config content';
     component.isConfigValid();
     expect(configValidationSpy).toHaveBeenCalledWith('config content');
@@ -445,8 +449,8 @@ describe('AnnotationPipelineComponent', () => {
   // used to be a POST to /api/pipelines/validate, which both floods the
   // endpoint and makes it impossible to rate-limit (iossifovlab/gain#635).
   it('should validate once for a burst of edits, not once per keystroke', () => {
-    jest.useFakeTimers();
-    const configValidationSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+    vi.useFakeTimers();
+    const configValidationSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
     component.pipelinesLoaded = true;
 
     component.currentPipelineText = 'a';
@@ -458,13 +462,13 @@ describe('AnnotationPipelineComponent', () => {
 
     expect(configValidationSpy).not.toHaveBeenCalled();
 
-    jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+    vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
     expect(configValidationSpy).toHaveBeenCalledTimes(1);
     // The last edit wins -- validating an intermediate state would report
     // errors about text the user has already moved past.
     expect(configValidationSpy).toHaveBeenCalledWith('abc');
-    jest.useRealTimers();
+    vi.useRealTimers();
   });
 
   // Debouncing the request must not debounce the *invalidation*. Consumers
@@ -472,7 +476,7 @@ describe('AnnotationPipelineComponent', () => {
   // if it stayed true while the user typed, a click landing inside the
   // debounce window would act on text nothing had validated.
   it('should mark the config invalid immediately on edit, before validating', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     component.pipelinesLoaded = true;
     pipelineStateService.isConfigValid.set(true);
 
@@ -480,18 +484,18 @@ describe('AnnotationPipelineComponent', () => {
     component.onConfigChanged();
 
     expect(pipelineStateService.isConfigValid()).toBe(false);
-    jest.useRealTimers();
+    vi.useRealTimers();
   });
 
   it('should publish the edited text immediately on edit', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     component.pipelinesLoaded = true;
 
     component.currentPipelineText = 'edited';
     component.onConfigChanged();
 
     expect(pipelineStateService.currentPipelineText()).toBe('edited');
-    jest.useRealTimers();
+    vi.useRealTimers();
   });
 
   // Without this, the whole debounce is bypassable by a one-word edit to the
@@ -499,42 +503,42 @@ describe('AnnotationPipelineComponent', () => {
   // every other spec in this file green, because they drive the component
   // API rather than the DOM.
   it('should route editor changes through the debounced handler', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     component.pipelines = mockPipelines;
     component.pipelinesLoaded = true;
-    const configValidationSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+    const configValidationSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
 
     const monacoEditor = fixture.debugElement.query(By.css('ngx-monaco-editor'));
     monacoEditor.triggerEventHandler('ngModelChange', 'edited');
 
     expect(configValidationSpy).not.toHaveBeenCalled();
 
-    jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+    vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
     expect(configValidationSpy).toHaveBeenCalledTimes(1);
-    jest.useRealTimers();
+    vi.useRealTimers();
   });
 
   it('should validate again after a later burst', () => {
-    jest.useFakeTimers();
-    const configValidationSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+    vi.useFakeTimers();
+    const configValidationSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
     component.pipelinesLoaded = true;
 
     component.currentPipelineText = 'first';
     component.onConfigChanged();
-    jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+    vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
     component.currentPipelineText = 'second';
     component.onConfigChanged();
-    jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+    vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
     expect(configValidationSpy).toHaveBeenCalledTimes(2);
     expect(configValidationSpy).toHaveBeenLastCalledWith('second');
-    jest.useRealTimers();
+    vi.useRealTimers();
   });
 
   it('should fail config validation', () => {
-    const configValidationSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig')
+    const configValidationSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig')
       .mockReturnValue(of('error message'));
     component.currentPipelineText = 'config content';
     component.isConfigValid();
@@ -551,7 +555,7 @@ describe('AnnotationPipelineComponent', () => {
   // out -- no message at all, and a disabled Annotate button that is
   // indistinguishable from an invalid config.
   it('should report a shed validation apart from an invalid config', () => {
-    jest.spyOn(jobsServiceMock, 'validatePipelineConfig')
+    vi.spyOn(jobsServiceMock, 'validatePipelineConfig')
       .mockReturnValue(throwError(() => new Error('server is busy')));
     component.currentPipelineText = 'config content';
 
@@ -566,12 +570,12 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should clear a shed-validation message once validation succeeds', () => {
-    jest.spyOn(jobsServiceMock, 'validatePipelineConfig')
+    vi.spyOn(jobsServiceMock, 'validatePipelineConfig')
       .mockReturnValue(throwError(() => new Error('server is busy')));
     component.currentPipelineText = 'config content';
     component.isConfigValid();
 
-    jest.spyOn(jobsServiceMock, 'validatePipelineConfig').mockReturnValue(of(''));
+    vi.spyOn(jobsServiceMock, 'validatePipelineConfig').mockReturnValue(of(''));
     component.isConfigValid();
 
     expect(component.validationUnavailable).toBe('');
@@ -582,7 +586,7 @@ describe('AnnotationPipelineComponent', () => {
   // user can tell "the server is busy" from "your pipeline is wrong", and
   // .error-message is what the latter looks like.
   it('should render a shed validation in its own message element', () => {
-    jest.spyOn(jobsServiceMock, 'validatePipelineConfig')
+    vi.spyOn(jobsServiceMock, 'validatePipelineConfig')
       .mockReturnValue(throwError(() => new Error('server is busy')));
     component.pipelines = mockPipelines;
     component.currentPipelineText = 'config content';
@@ -599,7 +603,7 @@ describe('AnnotationPipelineComponent', () => {
   // another pipeline replaces that text, so keeping it would report a stale
   // failure about a config the user has moved away from.
   it('should drop a shed-validation message when another pipeline is loaded', () => {
-    jest.spyOn(jobsServiceMock, 'validatePipelineConfig')
+    vi.spyOn(jobsServiceMock, 'validatePipelineConfig')
       .mockReturnValue(throwError(() => new Error('server is busy')));
     component.currentPipelineText = 'config content';
     component.isConfigValid();
@@ -610,10 +614,10 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should get pipeline status info after successful validation', () => {
-    jest.spyOn(jobsServiceMock, 'validatePipelineConfig').mockReturnValue(of(''));
-    jest.spyOn(component, 'isPipelineChanged').mockReturnValue(true);
-    jest.spyOn(component, 'autoSave').mockReturnValue(of('id'));
-    const getPipelineInfoSpy = jest.spyOn(
+    vi.spyOn(jobsServiceMock, 'validatePipelineConfig').mockReturnValue(of(''));
+    vi.spyOn(component, 'isPipelineChanged').mockReturnValue(true);
+    vi.spyOn(component, 'autoSave').mockReturnValue(of('id'));
+    const getPipelineInfoSpy = vi.spyOn(
       component as unknown as { getPipelineInfo: () => void },
       'getPipelineInfo'
     );
@@ -627,7 +631,7 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should display \' *\' when pipeline config is changed and not saved', () => {
-    jest.spyOn(component, 'isPipelineChanged').mockReturnValue(true);
+    vi.spyOn(component, 'isPipelineChanged').mockReturnValue(true);
     component.dropdownControl.setValue('pipeline-name');
     component.selectedPipeline = new Pipeline('1', 'pipeline-name', 'content', 'user', 'loaded');
     component.isConfigValid();
@@ -635,7 +639,7 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should not display \' *\' if it is already displayed', () => {
-    jest.spyOn(component, 'isPipelineChanged').mockReturnValue(true);
+    vi.spyOn(component, 'isPipelineChanged').mockReturnValue(true);
     component.dropdownControl.setValue('pipeline-name *');
     component.selectedPipeline = new Pipeline('1', 'pipeline-name', 'content', 'user', 'loaded');
     component.isConfigValid();
@@ -643,7 +647,7 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should remove \' *\' when pipeline changes are reverted, update id in parent and clear temporary id', () => {
-    jest.spyOn(component, 'isPipelineChanged').mockReturnValue(false);
+    vi.spyOn(component, 'isPipelineChanged').mockReturnValue(false);
     component.dropdownControl.setValue('pipeline-name *');
     component.currentTemporaryPipelineId = '1234';
     component.selectedPipeline = new Pipeline('1', 'pipeline-name', 'content', 'user', 'loaded');
@@ -655,7 +659,7 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should not add \' *\' when pipeline config is has not been changed', () => {
-    jest.spyOn(component, 'isPipelineChanged').mockReturnValue(false);
+    vi.spyOn(component, 'isPipelineChanged').mockReturnValue(false);
     component.dropdownControl.setValue('pipeline-name');
     component.selectedPipeline = new Pipeline('1', 'pipeline-name', 'content', 'user', 'loaded');
     component.isConfigValid();
@@ -663,7 +667,7 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should clear selected pipeline', () => {
-    const setDropdownValueSpy = jest.spyOn(component.dropdownControl, 'setValue');
+    const setDropdownValueSpy = vi.spyOn(component.dropdownControl, 'setValue');
     component.clearPipeline();
     expect(component.selectedPipeline).toBeNull();
     expect(component.currentPipelineText).toBe('');
@@ -671,13 +675,13 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should not set pipeline name in dropdown input if it contains text', () => {
-    const setDropdownValueSpy = jest.spyOn(component.dropdownControl, 'setValue');
+    const setDropdownValueSpy = vi.spyOn(component.dropdownControl, 'setValue');
     component.displayPipelineNameInInput();
     expect(setDropdownValueSpy).not.toHaveBeenCalledWith();
   });
 
   it('should set current pipeline name in dropdown input if it is empty', () => {
-    const setDropdownValueSpy = jest.spyOn(component.dropdownControl, 'setValue');
+    const setDropdownValueSpy = vi.spyOn(component.dropdownControl, 'setValue');
     component.selectedPipeline = new Pipeline('1', 'pipeline-name', 'content', 'user', 'loaded');
     component.dropdownControl.setValue('');
     component.displayPipelineNameInInput();
@@ -685,19 +689,19 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should save pipeline name', () => {
-    const closeModalSpy = jest.spyOn(mockMatDialogRef, 'close');
+    const closeModalSpy = vi.spyOn(mockMatDialogRef, 'close');
     component.saveName('pipeline-name');
     expect(closeModalSpy).toHaveBeenCalledWith('pipeline-name');
   });
 
   it('should cancel setting pipeline name', () => {
-    const closeModalSpy = jest.spyOn(mockMatDialogRef, 'close');
+    const closeModalSpy = vi.spyOn(mockMatDialogRef, 'close');
     component.cancel();
     expect(closeModalSpy).toHaveBeenCalledWith();
   });
 
   it('should not save pipeline if the name exists', () => {
-    const closeModalSpy = jest.spyOn(mockMatDialogRef, 'close');
+    const closeModalSpy = vi.spyOn(mockMatDialogRef, 'close');
     component.saveName('name3');
     expect(component.invalidPipelineName).toBe(true);
     expect(closeModalSpy).not.toHaveBeenCalledWith();
@@ -713,10 +717,10 @@ describe('AnnotationPipelineComponent', () => {
       new Pipeline('4', 'pipeline-name', 'mock config', 'user', 'loaded'),
     ];
 
-    jest.spyOn(mockMatRef, 'open').mockReturnValueOnce(mockMatDialogRef);
-    jest.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('pipeline-name'));
-    const savePipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('4'));
-    const getAnnotationPipelinesSpy = jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(mockMatRef, 'open').mockReturnValueOnce(mockMatDialogRef);
+    vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('pipeline-name'));
+    const savePipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('4'));
+    const getAnnotationPipelinesSpy = vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(of(updatedMockPipelines));
 
     component.currentPipelineText = 'mock config';
@@ -732,10 +736,10 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should not save pipeline and trigger pipelines query if new pipeline has no name', () => {
-    jest.spyOn(mockMatRef, 'open').mockReturnValueOnce(mockMatDialogRef);
-    jest.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of(null));
-    const savePipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'savePipeline');
-    const getAnnotationPipelinesSpy = jest.spyOn(jobsServiceMock, 'getAnnotationPipelines');
+    vi.spyOn(mockMatRef, 'open').mockReturnValueOnce(mockMatDialogRef);
+    vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of(null));
+    const savePipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'savePipeline');
+    const getAnnotationPipelinesSpy = vi.spyOn(jobsServiceMock, 'getAnnotationPipelines');
 
     component.currentPipelineText = 'mock config';
 
@@ -746,8 +750,8 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should delete pipeline', () => {
-    const deletePipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'deletePipeline');
-    const selectNewPipelineSpy = jest.spyOn(component, 'onPipelineClick');
+    const deletePipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'deletePipeline');
+    const selectNewPipelineSpy = vi.spyOn(component, 'onPipelineClick');
 
     component.selectedPipeline = new Pipeline('1', 'name', 'content', 'user', 'loaded');
 
@@ -763,8 +767,8 @@ describe('AnnotationPipelineComponent', () => {
       new Pipeline('id3', 'name3', 'new content', 'user', 'loaded'),
     ];
 
-    const savePipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('id3'));
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    const savePipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('id3'));
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(of(updatedMockPipelines));
 
     component.selectedPipeline = mockPipelines[2];
@@ -797,7 +801,7 @@ describe('AnnotationPipelineComponent', () => {
     ]);
     pipelineStateService.loadedWhileLoggedIn.set(false);
 
-    const getPipelinesSpy = jest.spyOn(jobsServiceMock, 'getAnnotationPipelines');
+    const getPipelinesSpy = vi.spyOn(jobsServiceMock, 'getAnnotationPipelines');
     component.ngOnInit();
 
     expect(getPipelinesSpy).toHaveBeenCalledWith();
@@ -829,7 +833,7 @@ describe('AnnotationPipelineComponent', () => {
       limitations: { dailyJobs: 5, filesize: '64M', todayJobsCount: 4, diskSpace: '1000' }
     });
 
-    const getPipelinesSpy = jest.spyOn(jobsServiceMock, 'getAnnotationPipelines');
+    const getPipelinesSpy = vi.spyOn(jobsServiceMock, 'getAnnotationPipelines');
     component.ngOnInit();
     expect(getPipelinesSpy).not.toHaveBeenCalledWith();
 
@@ -856,7 +860,7 @@ describe('AnnotationPipelineComponent', () => {
     component.currentPipelineText = '';
 
     const initialPipelines = new Subject<Pipeline[]>();
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(initialPipelines.asObservable());
 
     component.ngOnInit();
@@ -903,11 +907,11 @@ describe('AnnotationPipelineComponent', () => {
     } {
     const notifications = new Subject<PipelineNotification>();
     const resubscribed = new Subject<PipelineNotification>();
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValueOnce(notifications.asObservable())
       .mockReturnValueOnce(resubscribed.asObservable());
     const reconnected = new Subject<void>();
-    jest.spyOn(socketNotificationsServiceMock, 'reopenConnection')
+    vi.spyOn(socketNotificationsServiceMock, 'reopenConnection')
       .mockReturnValueOnce(reconnected.asObservable());
     return {
       drop: () => notifications.error(new Event('network error')),
@@ -932,7 +936,7 @@ describe('AnnotationPipelineComponent', () => {
     component.ngOnInit();
     // A list loaded under another identity makes the refetch a server GET.
     pipelineStateService.loadedWhileLoggedIn.set(!component.isUserLoggedIn);
-    const getPipelinesSpy = jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockClear();
+    const getPipelinesSpy = vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockClear();
 
     drop();
     reconnected.next();
@@ -946,7 +950,7 @@ describe('AnnotationPipelineComponent', () => {
     component.ngOnInit();
     // A list loaded under another identity makes a refetch a server GET.
     pipelineStateService.loadedWhileLoggedIn.set(!component.isUserLoggedIn);
-    const getPipelinesSpy = jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockClear();
+    const getPipelinesSpy = vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockClear();
 
     socketNotificationsServiceMock.opened.next();
 
@@ -957,7 +961,7 @@ describe('AnnotationPipelineComponent', () => {
     const { drop, reconnected } = armReconnectSteps();
     component.ngOnInit();
     pipelineStateService.loadedWhileLoggedIn.set(!component.isUserLoggedIn);
-    const getPipelinesSpy = jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockClear();
+    const getPipelinesSpy = vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockClear();
 
     drop();
     reconnected.next();
@@ -969,13 +973,13 @@ describe('AnnotationPipelineComponent', () => {
 
   it('sends no catch-up request for a reconnect that drops before it opens', () => {
     const { drop, reconnected, resubscribed } = armReconnectSteps();
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValueOnce(NEVER);
-    jest.spyOn(socketNotificationsServiceMock, 'reopenConnection')
+    vi.spyOn(socketNotificationsServiceMock, 'reopenConnection')
       .mockReturnValueOnce(NEVER);
     component.ngOnInit();
     pipelineStateService.loadedWhileLoggedIn.set(!component.isUserLoggedIn);
-    const getPipelinesSpy = jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockClear();
+    const getPipelinesSpy = vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockClear();
 
     drop();
     reconnected.next();
@@ -992,7 +996,7 @@ describe('AnnotationPipelineComponent', () => {
     component.ngOnInit();
     pipelineStateService.loadedWhileLoggedIn.set(!component.isUserLoggedIn);
     let subscribedAtRefetch: boolean | undefined;
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockImplementationOnce(() => {
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockImplementationOnce(() => {
       subscribedAtRefetch = resubscribed.observed;
       return of(mockPipelines);
     });
@@ -1008,19 +1012,19 @@ describe('AnnotationPipelineComponent', () => {
     // Until monaco has loaded, the editor only stores the text it is given
     // and later loads it without reporting a change, so the clear must start
     // its own validation. The test bed's editor reports nothing either.
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       component.ngOnInit();
-      const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+      const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
 
       component.clearPipeline();
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
       expect(validateSpy).toHaveBeenCalledTimes(1);
       expect(validateSpy).toHaveBeenCalledWith('');
       expect(pipelineStateService.isConfigValid()).toBe(true);
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
@@ -1049,7 +1053,7 @@ describe('AnnotationPipelineComponent', () => {
     const reconnect = armReconnect();
     const initialLoad = new Subject<Pipeline[]>();
     const refetch = new Subject<Pipeline[]>();
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(initialLoad.asObservable())
       .mockReturnValueOnce(refetch.asObservable());
     const fresh = TestBed.createComponent(AnnotationPipelineComponent).componentInstance;
@@ -1074,7 +1078,7 @@ describe('AnnotationPipelineComponent', () => {
     // nothing was ever loaded, and the reconnect refetch is what recovers it.
     pipelineStateService.pipelines.set([]);
     const reconnect = armReconnect();
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(throwError(() => new Error('backend restarting')));
     const freshFixture = TestBed.createComponent(AnnotationPipelineComponent);
     const fresh = freshFixture.componentInstance;
@@ -1088,20 +1092,20 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('sends a validation suppressed during a pipeline-list reload once the reload completes (#693)', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const reconnect = armReconnect();
       component.ngOnInit();
       pipelineStateService.loadedWhileLoggedIn.set(!component.isUserLoggedIn);
       const reloaded = new Subject<Pipeline[]>();
-      jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+      vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
         .mockReturnValueOnce(reloaded.asObservable());
       reconnect();
-      const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+      const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
 
       component.currentPipelineText = 'typed during the reload';
       component.onConfigChanged();
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
       expect(validateSpy).not.toHaveBeenCalled();
       component.currentPipelineText = 'typed during the reload, then more';
       reloaded.next(mockPipelines);
@@ -1111,7 +1115,7 @@ describe('AnnotationPipelineComponent', () => {
       expect(validateSpy).toHaveBeenCalledWith('typed during the reload, then more');
       expect(pipelineStateService.isConfigValid()).toBe(true);
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
@@ -1122,18 +1126,18 @@ describe('AnnotationPipelineComponent', () => {
     component.ngOnInit();
     pipelineStateService.loadedWhileLoggedIn.set(!component.isUserLoggedIn);
     const reloaded = new Subject<Pipeline[]>();
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(reloaded.asObservable());
     reconnect();
     return reloaded;
   }
 
   it('marks the config not valid on a keystroke during a pipeline-list reload, before it completes (#1777)', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       startHeldReconnectRefetch();
       expect(pipelineStateService.isConfigValid()).toBe(true);
-      const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+      const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
 
       component.currentPipelineText = 'typed during the reload';
       component.onConfigChanged();
@@ -1142,27 +1146,27 @@ describe('AnnotationPipelineComponent', () => {
       expect(pipelineStateService.isConfigValid()).toBe(false);
       expect(pipelineStateService.currentPipelineText()).toBe('typed during the reload');
 
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
       expect(pipelineStateService.isConfigValid()).toBe(false);
       expect(validateSpy).not.toHaveBeenCalled();
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
   it('validates the latest text typed during a reload after it completes; an error stays not valid (#1777)', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const reloaded = startHeldReconnectRefetch();
-      const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig')
+      const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig')
         .mockReturnValueOnce(of('invalid: bad yaml'));
       component.currentPipelineText = 'typed during the reload';
       component.onConfigChanged();
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
       component.currentPipelineText = 'typed during the reload, then more';
       component.onConfigChanged();
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
       reloaded.next(mockPipelines);
       reloaded.complete();
@@ -1172,19 +1176,19 @@ describe('AnnotationPipelineComponent', () => {
       expect(pipelineStateService.isConfigValid()).toBe(false);
       expect(pipelineStateService.currentPipelineText()).toBe('typed during the reload, then more');
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
   it('validates the text typed during a reload after it completes; a valid answer marks it valid (#1777)', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const reloaded = startHeldReconnectRefetch();
-      const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig')
+      const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig')
         .mockReturnValueOnce(of(''));
       component.currentPipelineText = 'typed during the reload';
       component.onConfigChanged();
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
       expect(pipelineStateService.isConfigValid()).toBe(false);
 
       reloaded.next(mockPipelines);
@@ -1194,31 +1198,31 @@ describe('AnnotationPipelineComponent', () => {
       expect(validateSpy).toHaveBeenCalledWith('typed during the reload');
       expect(pipelineStateService.isConfigValid()).toBe(true);
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
   it('ignores a validation answer for older text that lands during a reload after a newer keystroke (#1777)', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const reconnect = armReconnect();
       component.ngOnInit();
       const olderAnswer = new Subject<string>();
-      const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig')
+      const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig')
         .mockReturnValueOnce(olderAnswer.asObservable());
-      const savePipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'savePipeline');
+      const savePipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'savePipeline');
       component.currentPipelineText = 'older valid text';
       component.onConfigChanged();
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
       expect(validateSpy).toHaveBeenCalledWith('older valid text');
       pipelineStateService.loadedWhileLoggedIn.set(!component.isUserLoggedIn);
       const reloaded = new Subject<Pipeline[]>();
-      jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+      vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
         .mockReturnValueOnce(reloaded.asObservable());
       reconnect();
       component.currentPipelineText = 'newer invalid text';
       component.onConfigChanged();
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
       olderAnswer.next('');
       olderAnswer.complete();
@@ -1227,20 +1231,20 @@ describe('AnnotationPipelineComponent', () => {
       expect(pipelineStateService.currentPipelineText()).toBe('newer invalid text');
       expect(savePipelineSpy).not.toHaveBeenCalled();
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
   it('keeps text typed during the initial load not valid when the load completes inside the debounce (#1777)', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       pipelineStateService.pipelines.set([]);
       component.currentPipelineText = '';
       const initialPipelines = new Subject<Pipeline[]>();
-      jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+      vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
         .mockReturnValueOnce(initialPipelines.asObservable());
       component.ngOnInit();
-      const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig')
+      const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig')
         .mockReturnValueOnce(of(''));
       component.currentPipelineText = 'typed during the initial load';
       component.onConfigChanged();
@@ -1251,29 +1255,29 @@ describe('AnnotationPipelineComponent', () => {
       expect(pipelineStateService.isConfigValid()).toBe(false);
       expect(validateSpy).not.toHaveBeenCalled();
 
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
       expect(validateSpy).toHaveBeenCalledTimes(1);
       expect(validateSpy).toHaveBeenCalledWith('typed during the initial load');
       expect(pipelineStateService.isConfigValid()).toBe(true);
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
   it('keeps text typed during the post-save-as fetch not valid when it completes inside the debounce (#1777)', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       component.ngOnInit();
-      jest.spyOn(mockMatRef, 'open').mockReturnValueOnce(mockMatDialogRef);
-      jest.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('My Pipeline'));
-      jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('4'));
+      vi.spyOn(mockMatRef, 'open').mockReturnValueOnce(mockMatDialogRef);
+      vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('My Pipeline'));
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('4'));
       const pipelinesAfterSave = new Subject<Pipeline[]>();
-      jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+      vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
         .mockReturnValueOnce(pipelinesAfterSave.asObservable());
       component.currentPipelineText = 'saved yaml';
       component.saveAs();
-      const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig')
+      const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig')
         .mockReturnValueOnce(of('invalid: bad yaml'));
       component.currentPipelineText = 'invalid: [yaml';
       component.onConfigChanged();
@@ -1287,26 +1291,26 @@ describe('AnnotationPipelineComponent', () => {
       expect(pipelineStateService.isConfigValid()).toBe(false);
       expect(validateSpy).not.toHaveBeenCalled();
 
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
       expect(validateSpy).toHaveBeenCalledTimes(1);
       expect(validateSpy).toHaveBeenCalledWith('invalid: [yaml');
       expect(pipelineStateService.isConfigValid()).toBe(false);
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
   it('marks the config valid after a save-as whose fetch returns the unchanged text (#1777)', () => {
     component.ngOnInit();
-    jest.spyOn(mockMatRef, 'open').mockReturnValueOnce(mockMatDialogRef);
-    jest.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('My Pipeline'));
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('4'));
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(of([
+    vi.spyOn(mockMatRef, 'open').mockReturnValueOnce(mockMatDialogRef);
+    vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('My Pipeline'));
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('4'));
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(of([
       ...mockPipelines,
       new Pipeline('4', 'My Pipeline', 'saved yaml', 'user', 'loaded'),
     ]));
-    const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+    const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
     component.currentPipelineText = 'saved yaml';
     pipelineStateService.isConfigValid.set(false);
 
@@ -1318,24 +1322,24 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('keeps text validated while a save was in flight valid after the post-save fetch (#1777)', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       component.ngOnInit();
       component.selectedPipeline = mockPipelines[2];
       component.currentPipelineText = 'saved yaml';
       const saveResponse = new Subject<string>();
-      jest.spyOn(annotationPipelineServiceMock, 'savePipeline')
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline')
         .mockReturnValueOnce(saveResponse.asObservable());
-      jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(of([
+      vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(of([
         mockPipelines[0],
         mockPipelines[1],
         new Pipeline('id3', 'name3', 'saved yaml', 'user', 'loaded'),
       ]));
       component.save();
-      jest.spyOn(jobsServiceMock, 'validatePipelineConfig').mockReturnValueOnce(of(''));
+      vi.spyOn(jobsServiceMock, 'validatePipelineConfig').mockReturnValueOnce(of(''));
       component.currentPipelineText = 'typed while saving';
       component.onConfigChanged();
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
       expect(pipelineStateService.isConfigValid()).toBe(true);
 
       saveResponse.next('id3');
@@ -1344,29 +1348,29 @@ describe('AnnotationPipelineComponent', () => {
       expect(component.selectedPipeline.content).toBe('saved yaml');
       expect(pipelineStateService.isConfigValid()).toBe(true);
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
   it('keeps the error for text found invalid while a save was in flight after the post-save fetch (#1777)', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       component.ngOnInit();
       component.selectedPipeline = mockPipelines[2];
       component.currentPipelineText = 'saved yaml';
       const saveResponse = new Subject<string>();
-      jest.spyOn(annotationPipelineServiceMock, 'savePipeline')
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline')
         .mockReturnValueOnce(saveResponse.asObservable());
-      jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(of([
+      vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(of([
         mockPipelines[0],
         mockPipelines[1],
         new Pipeline('id3', 'name3', 'saved yaml', 'user', 'loaded'),
       ]));
       component.save();
-      jest.spyOn(jobsServiceMock, 'validatePipelineConfig').mockReturnValueOnce(of('invalid: bad yaml'));
+      vi.spyOn(jobsServiceMock, 'validatePipelineConfig').mockReturnValueOnce(of('invalid: bad yaml'));
       component.currentPipelineText = 'typed while saving';
       component.onConfigChanged();
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
       expect(component.configError).toBe('invalid: bad yaml');
 
       saveResponse.next('id3');
@@ -1375,7 +1379,7 @@ describe('AnnotationPipelineComponent', () => {
       expect(pipelineStateService.isConfigValid()).toBe(false);
       expect(component.configError).toBe('invalid: bad yaml');
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
@@ -1404,51 +1408,51 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('validates the next edit after a reconnect-driven refetch fails (#1779)', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const reconnect = armReconnect();
       component.ngOnInit();
       pipelineStateService.loadedWhileLoggedIn.set(!component.isUserLoggedIn);
-      jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+      vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
         .mockReturnValueOnce(throwError(() => new Error('backend restarting')));
       reconnect();
-      const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+      const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
 
       component.currentPipelineText = 'typed after the failed refetch';
       component.onConfigChanged();
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
       expect(validateSpy).toHaveBeenCalledTimes(1);
       expect(validateSpy).toHaveBeenCalledWith('typed after the failed refetch');
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
   it('sends a validation suppressed during a failing pipeline-list refetch once the error lands (#1779)', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const reconnect = armReconnect();
       component.ngOnInit();
       pipelineStateService.loadedWhileLoggedIn.set(!component.isUserLoggedIn);
       const refetch = new Subject<Pipeline[]>();
-      jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+      vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
         .mockReturnValueOnce(refetch.asObservable());
       reconnect();
-      const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+      const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
       component.currentPipelineText = 'typed during the refetch';
       component.onConfigChanged();
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
       expect(validateSpy).not.toHaveBeenCalled();
       component.currentPipelineText = 'typed during the refetch, then more';
 
       refetch.error(new Error('backend restarting'));
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
       expect(validateSpy).toHaveBeenCalledTimes(1);
       expect(validateSpy).toHaveBeenCalledWith('typed during the refetch, then more');
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
@@ -1458,7 +1462,7 @@ describe('AnnotationPipelineComponent', () => {
     component.onPipelineClick(mockPipelines[1]);
     component.currentPipelineText = 'edited before the refetch';
     pipelineStateService.loadedWhileLoggedIn.set(!component.isUserLoggedIn);
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(throwError(() => new Error('backend restarting')));
 
     reconnect();
@@ -1469,23 +1473,23 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('a failed initial load does not mark the list loaded or validate the next edit (#1779)', () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       pipelineStateService.pipelines.set([]);
-      jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+      vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
         .mockReturnValueOnce(throwError(() => new Error('backend down')));
       const fresh = TestBed.createComponent(AnnotationPipelineComponent).componentInstance;
       fresh.ngOnInit();
-      const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+      const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
 
       fresh.currentPipelineText = 'typed after the failed initial load';
       fresh.onConfigChanged();
-      jest.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(VALIDATE_DEBOUNCE_MS);
 
       expect(validateSpy).not.toHaveBeenCalled();
       expect(fresh.pipelinesLoaded).toBe(false);
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
@@ -1493,9 +1497,9 @@ describe('AnnotationPipelineComponent', () => {
     pipelineStateService.pipelines.set([]);
     component.currentPipelineText = '';
     const initialPipelines = new Subject<Pipeline[]>();
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(initialPipelines.asObservable());
-    const validateSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+    const validateSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
     component.ngOnInit();
     component.isConfigValid();
 
@@ -1513,14 +1517,14 @@ describe('AnnotationPipelineComponent', () => {
     // reset currentPipelineText to the GET-response's pre-edit content,
     // dropping the user's edit (the * indicator never appears).
     // selectPipelineAfterSave deliberately preserves currentPipelineText.
-    jest.spyOn(mockMatRef, 'open').mockReturnValueOnce(mockMatDialogRef);
-    jest.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('My Pipeline'));
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('4'));
+    vi.spyOn(mockMatRef, 'open').mockReturnValueOnce(mockMatDialogRef);
+    vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('My Pipeline'));
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('4'));
 
     // Hold the post-save GET response so we can simulate the user editing
     // BEFORE the GET completes.
     const pipelinesAfterSave = new Subject<Pipeline[]>();
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(pipelinesAfterSave.asObservable());
 
     component.currentPipelineText = 'user typed yaml';
@@ -1570,8 +1574,8 @@ describe('AnnotationPipelineComponent', () => {
     pipelineStateService.pipelines.set(mockPipelines);
     pipelineStateService.selectedPipelineId.set('id3');
 
-    jest.spyOn(annotationPipelineServiceMock, 'deletePipeline').mockReturnValue(of({}));
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(of([
+    vi.spyOn(annotationPipelineServiceMock, 'deletePipeline').mockReturnValue(of({}));
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(of([
       new Pipeline('id1', 'name1', 'content1', 'default', 'loaded'),
       new Pipeline('id2', 'name2', 'content2', 'default', 'loaded'),
     ]));
@@ -1585,8 +1589,8 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should save pipeline and not update pipeline list when response is invalid', () => {
-    const savePipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(null));
-    const getAnnotationPipelinesSpy = jest.spyOn(jobsServiceMock, 'getAnnotationPipelines');
+    const savePipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(null));
+    const getAnnotationPipelinesSpy = vi.spyOn(jobsServiceMock, 'getAnnotationPipelines');
 
     component.selectedPipeline = mockPipelines[0];
     component.currentPipelineText = 'new content';
@@ -1597,7 +1601,7 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should not save pipeline when there are no changes', () => {
-    const savePipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(null));
+    const savePipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(null));
 
     component.selectedPipeline = mockPipelines[0];
     component.currentPipelineText = 'content1';
@@ -1607,7 +1611,7 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should auto save current pipeline when editing', () => {
-    const savePipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(null));
+    const savePipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(null));
 
     component.selectedPipeline = mockPipelines[2];
     component.currentPipelineText = 'new content';
@@ -1617,8 +1621,8 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should save annonymous pipeline', () => {
-    const savePipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(null));
-    const saveSpy = jest.spyOn(component, 'save');
+    const savePipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(null));
+    const saveSpy = vi.spyOn(component, 'save');
 
     component.currentTemporaryPipelineId = '';
     component.selectedPipeline = null;
@@ -1630,8 +1634,8 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should save edited public pipeline as annonymous', () => {
-    const savePipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(null));
-    const saveSpy = jest.spyOn(component, 'save');
+    const savePipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(null));
+    const saveSpy = vi.spyOn(component, 'save');
 
     component.currentTemporaryPipelineId = '';
     component.selectedPipeline = mockPipelines[0];
@@ -1644,11 +1648,11 @@ describe('AnnotationPipelineComponent', () => {
 
   it('should get pipeline editor config options on init', () => {
     component.pipelines = mockPipelines;
-    const editorInitSpy = jest.spyOn(component, 'onEditorInit');
+    const editorInitSpy = vi.spyOn(component, 'onEditorInit');
 
     const monacoEditor = fixture.debugElement.query(By.css('ngx-monaco-editor'));
 
-    const mockEditor = { getLayoutInfo: jest.fn().mockReturnValue({ width: 400 }) };
+    const mockEditor = { getLayoutInfo: vi.fn().mockReturnValue({ width: 400 }) };
     // Manually trigger (onInit) of editor
     monacoEditor.triggerEventHandler('onInit', mockEditor);
 
@@ -1674,12 +1678,12 @@ describe('AnnotationPipelineComponent', () => {
   it('should create theme on editor init', () => {
     component.pipelines = mockPipelines;
     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any
-    const defineThemeSpy = jest.spyOn((window as any).monaco.editor, 'defineTheme');
+    const defineThemeSpy = vi.spyOn((window as any).monaco.editor, 'defineTheme');
 
     const monacoEditor = fixture.debugElement.query(By.css('ngx-monaco-editor'));
 
     // Manually trigger (onInit) of editor
-    monacoEditor.triggerEventHandler('onInit', { getLayoutInfo: jest.fn().mockReturnValue({ width: 400 }) });
+    monacoEditor.triggerEventHandler('onInit', { getLayoutInfo: vi.fn().mockReturnValue({ width: 400 }) });
 
     fixture.detectChanges();
     expect(defineThemeSpy).toHaveBeenCalledWith('annotationPipelineTheme', {
@@ -1729,7 +1733,7 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should send id of the selected pipeline when opening new annotator modal', () => {
-    const openSpy = jest.spyOn(mockMatRef, 'open');
+    const openSpy = vi.spyOn(mockMatRef, 'open');
     component.selectedPipeline = mockPipelines[2];
     component.openAnnotatorFormModal();
 
@@ -1749,7 +1753,7 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should send temporary pipeline id when opening new annotator modal', () => {
-    const openSpy = jest.spyOn(mockMatRef, 'open');
+    const openSpy = vi.spyOn(mockMatRef, 'open');
     component.selectedPipeline = mockPipelines[2];
     component.currentTemporaryPipelineId = 'temp123';
     component.openAnnotatorFormModal();
@@ -1775,8 +1779,8 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should disable pipeline action buttons on save click', () => {
-    jest.spyOn(component, 'isPipelineChanged').mockReturnValue(true);
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(null));
+    vi.spyOn(component, 'isPipelineChanged').mockReturnValue(true);
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(null));
 
     component.save();
     expect(component.disableActions).toBe(true);
@@ -1790,13 +1794,13 @@ describe('AnnotationPipelineComponent', () => {
 
   it('should enable pipeline action buttons when canceling setting name to pipeline', () => {
     component.disableActions = true;
-    jest.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of(null));
+    vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of(null));
     component.saveAs();
     expect(component.disableActions).toBe(false);
   });
 
   it('should not validate config before pipelines are loaded', () => {
-    const configValidationSpy = jest.spyOn(jobsServiceMock, 'validatePipelineConfig');
+    const configValidationSpy = vi.spyOn(jobsServiceMock, 'validatePipelineConfig');
     component.pipelinesLoaded = false;
     component.isConfigValid();
     expect(configValidationSpy).not.toHaveBeenCalled();
@@ -1810,8 +1814,8 @@ describe('AnnotationPipelineComponent', () => {
 
   it('should reset pipelinesLoaded to false while reloading pipelines and restore it on completion', () => {
     const subject = new Subject<Pipeline[]>();
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(subject.asObservable());
-    jest.spyOn(annotationPipelineServiceMock, 'deletePipeline').mockReturnValue(of({}));
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(subject.asObservable());
+    vi.spyOn(annotationPipelineServiceMock, 'deletePipeline').mockReturnValue(of({}));
     component.selectedPipeline = mockPipelines[2];
 
     component.delete();
@@ -1824,7 +1828,7 @@ describe('AnnotationPipelineComponent', () => {
 
   it('should update temporary pipeline status in state when notification matches current temporary pipeline', () => {
     const notifications = new Subject<PipelineNotification>();
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValue(notifications.asObservable());
     component.ngOnInit();
 
@@ -1838,7 +1842,7 @@ describe('AnnotationPipelineComponent', () => {
 
   it('should also update temporary pipeline status in state when new id arrives from notification', () => {
     const notifications = new Subject<PipelineNotification>();
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValue(notifications.asObservable());
     component.currentTemporaryPipelineId = '';
     component.ngOnInit();
@@ -1851,7 +1855,7 @@ describe('AnnotationPipelineComponent', () => {
 
   it('should surface the reason as loadError for a failed temporary pipeline', () => {
     const notifications = new Subject<PipelineNotification>();
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValue(notifications.asObservable());
     component.ngOnInit();
 
@@ -1867,7 +1871,7 @@ describe('AnnotationPipelineComponent', () => {
 
   it('should clear loadError when a temporary pipeline recovers', () => {
     const notifications = new Subject<PipelineNotification>();
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValue(notifications.asObservable());
     component.ngOnInit();
 
@@ -1909,8 +1913,8 @@ describe('AnnotationPipelineComponent', () => {
 
   it('should surface the reason when a failed notification targets the selected pipeline', () => {
     const listed = new Pipeline('215', 'broken', 'content', 'user', 'loaded');
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValue(of([listed]));
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications').mockReturnValue(
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValue(of([listed]));
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications').mockReturnValue(
       of(new PipelineNotification('215', 'failed', 'Invalid configuration, reason: boom'))
     );
     component.ngOnInit();
@@ -1963,14 +1967,14 @@ describe('AnnotationPipelineComponent', () => {
 
   it('should set disableActions to false when pipelines fetch fails', () => {
     pipelineStateService.pipelines.set([]);
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(throwError(() => new Error('error')));
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(throwError(() => new Error('error')));
     component.disableActions = true;
     component['getPipelines']();
     expect(component.disableActions).toBe(false);
   });
 
   it('should set pipelineInfo to null when getPipelineInfo fails', () => {
-    jest.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
+    vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
       .mockReturnValueOnce(throwError(() => new Error('error')));
     component.selectedPipeline = mockPipelines[0];
     component['getPipelineInfo']();
@@ -1983,7 +1987,7 @@ describe('AnnotationPipelineComponent', () => {
     // request can still be in flight when the user clicks New pipeline. Its late
     // response must not repopulate the status bar that doClear() just zeroed.
     const info$ = new Subject<PipelineInfo>();
-    jest.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
+    vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
       .mockReturnValueOnce(info$.asObservable());
     pipelineStateService.currentTemporaryPipelineId.set('');
     pipelineStateService.selectedPipelineId.set('id1');
@@ -2012,7 +2016,7 @@ describe('AnnotationPipelineComponent', () => {
     // Selects the pipeline and lets the component's effect send the
     // pipeline_status request, which answers with `response$`.
     function requestPipelineInfo(id: string, response$: Observable<PipelineInfo>): void {
-      const getPipelineInfo = jest.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
+      const getPipelineInfo = vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
         .mockReturnValueOnce(response$);
       pipelineStateService.currentTemporaryPipelineId.set('');
       pipelineStateService.selectedPipelineId.set(id);
@@ -2077,16 +2081,16 @@ describe('AnnotationPipelineComponent', () => {
     ])('keeps the placeholder on an older %s for the same pipeline', (_kind, settleOlder) => {
       const older$ = new Subject<PipelineInfo>();
       const newer$ = new Subject<PipelineInfo>();
-      const getPipelineInfo = jest.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
+      const getPipelineInfo = vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
         .mockReturnValueOnce(older$)
         .mockReturnValueOnce(newer$);
       pipelineStateService.selectedPipelineId.set('');
       pipelineStateService.currentTemporaryPipelineId.set('tmpA');
       fixture.detectChanges();
       component.currentTemporaryPipelineStatus = 'loading';
-      jest.spyOn(jobsServiceMock, 'validatePipelineConfig').mockReturnValue(of(''));
-      jest.spyOn(component, 'isPipelineChanged').mockReturnValue(true);
-      jest.spyOn(component, 'autoSave').mockReturnValue(of('tmpA'));
+      vi.spyOn(jobsServiceMock, 'validatePipelineConfig').mockReturnValue(of(''));
+      vi.spyOn(component, 'isPipelineChanged').mockReturnValue(true);
+      vi.spyOn(component, 'autoSave').mockReturnValue(of('tmpA'));
       component.currentPipelineText = 'edited config';
       component.pipelinesLoaded = true;
       component.isConfigValid();
@@ -2115,7 +2119,7 @@ describe('AnnotationPipelineComponent', () => {
       // Select a pipeline first, so that the next change of the id re-runs
       // the effect inside this test, after the spy is installed.
       requestPipelineInfo('idA', of(new PipelineInfo(23, 13, ['a'], ['g'])));
-      const getPipelineInfo = jest.spyOn(annotationPipelineServiceMock, 'getPipelineInfo');
+      const getPipelineInfo = vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo');
       getPipelineInfo.mockClear();
       pipelineStateService.selectedPipelineId.set('');
 
@@ -2150,7 +2154,7 @@ describe('AnnotationPipelineComponent', () => {
     pipelineStateService.selectedPipelineId.set('');
     component.selectedPipeline = null;
     component.currentTemporaryPipelineStatus = 'loading';
-    jest.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
+    vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
       .mockReturnValueOnce(of(new PipelineInfo(20, 4, [], [])));
 
     component['getPipelineInfo']();
@@ -2162,7 +2166,7 @@ describe('AnnotationPipelineComponent', () => {
   it('should return early from clearPipeline when both text and pipeline are empty', () => {
     component.selectedPipeline = null;
     component.currentPipelineText = '';
-    const doClearSpy = jest.spyOn(component, 'doClear');
+    const doClearSpy = vi.spyOn(component, 'doClear');
     component.clearPipeline();
     expect(doClearSpy).not.toHaveBeenCalled();
   });
@@ -2179,8 +2183,8 @@ describe('AnnotationPipelineComponent', () => {
     component.configError = '';
     component.isUserLoggedIn = true;
     component.currentPipelineText = 'changed content';
-    const saveSpy = jest.spyOn(component, 'save').mockImplementation(() => {});
-    const mockEvent = { preventDefault: jest.fn() } as unknown as Event;
+    const saveSpy = vi.spyOn(component, 'save').mockImplementation(() => {});
+    const mockEvent = { preventDefault: vi.fn() } as unknown as Event;
     component.onKeydownHandler(mockEvent);
     expect(mockEvent.preventDefault).toHaveBeenCalledWith();
     expect(saveSpy).toHaveBeenCalledWith();
@@ -2190,22 +2194,22 @@ describe('AnnotationPipelineComponent', () => {
     component.selectedPipeline = mockPipelines[0]; // type 'default'
     component.configError = '';
     component.isUserLoggedIn = true;
-    const saveSpy = jest.spyOn(component, 'save').mockImplementation(() => {});
-    const mockEvent = { preventDefault: jest.fn() } as unknown as Event;
+    const saveSpy = vi.spyOn(component, 'save').mockImplementation(() => {});
+    const mockEvent = { preventDefault: vi.fn() } as unknown as Event;
     component.onKeydownHandler(mockEvent);
     expect(mockEvent.preventDefault).toHaveBeenCalledWith();
     expect(saveSpy).not.toHaveBeenCalled();
   });
 
   it('should shrink textarea when window width is at most 1200 on window resize', () => {
-    const shrinkSpy = jest.spyOn(component, 'shrinkTextarea');
+    const shrinkSpy = vi.spyOn(component, 'shrinkTextarea');
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1200 });
     component.onWindowResize();
     expect(shrinkSpy).toHaveBeenCalledWith();
   });
 
   it('should not shrink textarea when window width is above 1200 on window resize', () => {
-    const shrinkSpy = jest.spyOn(component, 'shrinkTextarea');
+    const shrinkSpy = vi.spyOn(component, 'shrinkTextarea');
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1201 });
     component.onWindowResize();
     expect(shrinkSpy).not.toHaveBeenCalled();
@@ -2214,13 +2218,13 @@ describe('AnnotationPipelineComponent', () => {
   it('should call shrinkTextarea in ResizeObserver callback when window is narrow', () => {
     let capturedCallback: ResizeObserverCallback;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-argument
-    jest.spyOn(global as any, 'ResizeObserver').mockImplementation((...args: unknown[]) => {
+    vi.spyOn(global as any, 'ResizeObserver').mockImplementation(function(...args: unknown[]) {
       capturedCallback = args[0] as ResizeObserverCallback;
-      return { observe: jest.fn(), unobserve: jest.fn(), disconnect: jest.fn() };
+      return { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
     });
 
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 800 });
-    const shrinkSpy = jest.spyOn(component, 'shrinkTextarea');
+    const shrinkSpy = vi.spyOn(component, 'shrinkTextarea');
     component.ngAfterViewInit();
     capturedCallback([], null);
     expect(shrinkSpy).toHaveBeenCalledWith();
@@ -2236,14 +2240,14 @@ describe('AnnotationPipelineComponent', () => {
   it('should call resolveComponentsVisibility in ResizeObserver callback when window is wide', () => {
     let capturedCallback: ResizeObserverCallback;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-argument
-    jest.spyOn(global as any, 'ResizeObserver').mockImplementation((...args: unknown[]) => {
+    vi.spyOn(global as any, 'ResizeObserver').mockImplementation(function(...args: unknown[]) {
       capturedCallback = args[0] as ResizeObserverCallback;
-      return { observe: jest.fn(), unobserve: jest.fn(), disconnect: jest.fn() };
+      return { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
     });
 
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1500 });
     // Wide window: shrinkTextarea not called, showParentComponents via resolveComponentsVisibility
-    const shrinkSpy = jest.spyOn(component, 'shrinkTextarea');
+    const shrinkSpy = vi.spyOn(component, 'shrinkTextarea');
     component.expandTextarea();
     component.ngAfterViewInit();
     capturedCallback([], null);
@@ -2281,7 +2285,7 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should use temporary pipeline id in download link after autosave', () => {
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('temp-999'));
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('temp-999'));
     component.currentTemporaryPipelineId = '';
     component.selectedPipeline = null;
     component.currentPipelineText = 'some yaml';
@@ -2292,11 +2296,11 @@ describe('AnnotationPipelineComponent', () => {
   });
 
   it('should not update download link on subsequent autosaves once temp id is set', () => {
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValue(of('temp-999'));
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValue(of('temp-999'));
     component.currentTemporaryPipelineId = 'temp-999';
     component.currentPipelineText = 'some yaml';
 
-    const spy = jest.spyOn(annotationPipelineServiceMock, 'getDownloadAnnotateDocumentationUrl');
+    const spy = vi.spyOn(annotationPipelineServiceMock, 'getDownloadAnnotateDocumentationUrl');
     component.autoSave().subscribe();
 
     expect(spy).not.toHaveBeenCalled();
@@ -2334,10 +2338,10 @@ describe('AnnotationPipelineComponent', () => {
   it('selects the new pipeline after a save-as whose reload fails, so Save targets it (#1783)', () => {
     startOnLoadedList('id3');
     component.currentPipelineText = 'saved as new';
-    jest.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('new name'));
-    const savePipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'savePipeline')
+    vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('new name'));
+    const savePipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'savePipeline')
       .mockReturnValueOnce(of('4'));
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(throwError(() => new Error('backend restarting')));
     component.saveAs();
 
@@ -2357,7 +2361,7 @@ describe('AnnotationPipelineComponent', () => {
 
   it('drops the deleted pipeline and selects the first one after a delete whose reload fails (#1783)', () => {
     startOnLoadedList('id3');
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(throwError(() => new Error('backend restarting')));
     component.delete();
 
@@ -2367,7 +2371,7 @@ describe('AnnotationPipelineComponent', () => {
     expect(pipelineStateService.pipelines().map(p => p.id)).toStrictEqual(['id1', 'id2']);
     expect(pipelineStateService.selectedPipelineId()).toBe('id1');
 
-    const savePipelineSpy = jest.spyOn(annotationPipelineServiceMock, 'savePipeline');
+    const savePipelineSpy = vi.spyOn(annotationPipelineServiceMock, 'savePipeline');
     component.currentPipelineText = 'edited after the delete';
     component.save();
     component.autoSave().subscribe();
@@ -2380,7 +2384,7 @@ describe('AnnotationPipelineComponent', () => {
     component.pipelines = [only];
     pipelineStateService.pipelines.set([only]);
     component.onPipelineClick(only);
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(throwError(() => new Error('backend restarting')));
 
     component.delete();
@@ -2395,8 +2399,8 @@ describe('AnnotationPipelineComponent', () => {
     startOnLoadedList('id3');
     component.currentPipelineText = 'saved content';
     component.onConfigChanged();
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('id3'));
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('id3'));
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(throwError(() => new Error('backend restarting')));
 
     component.save();
@@ -2411,10 +2415,10 @@ describe('AnnotationPipelineComponent', () => {
   it('keeps text typed before a failed post-save-as reload as an unsaved edit of the new pipeline (#1783)', () => {
     startOnLoadedList('id3');
     component.currentPipelineText = 'saved as new';
-    jest.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('new name'));
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('4'));
+    vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('new name'));
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('4'));
     const reload = new Subject<Pipeline[]>();
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(reload.asObservable());
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(reload.asObservable());
     component.saveAs();
     component.currentPipelineText = 'saved as new, then typed';
     component.onConfigChanged();
@@ -2431,7 +2435,7 @@ describe('AnnotationPipelineComponent', () => {
   /** Deliver pipeline_status frames through the returned subject after ngOnInit. */
   function startWithNotifications(): Subject<PipelineNotification> {
     const notifications = new Subject<PipelineNotification>();
-    jest.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
       .mockReturnValue(notifications.asObservable());
     component.ngOnInit();
     return notifications;
@@ -2444,9 +2448,9 @@ describe('AnnotationPipelineComponent', () => {
     pipelineStateService.pipelines.set([failed]);
     component.onPipelineClick(failed);
     component.currentPipelineText = 'fixed config';
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('id3'));
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('id3'));
     const reload = new Subject<Pipeline[]>();
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(reload.asObservable());
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(reload.asObservable());
     component.save();
 
     notifications.next(new PipelineNotification('id3', 'loaded', undefined));
@@ -2461,10 +2465,10 @@ describe('AnnotationPipelineComponent', () => {
   /** Start a save-as of `content` to id `newId` whose reload stays pending. */
   function startSaveAsWithPendingReload(newId: string, content: string): Subject<Pipeline[]> {
     component.currentPipelineText = content;
-    jest.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('new name'));
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(newId));
+    vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('new name'));
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of(newId));
     const reload = new Subject<Pipeline[]>();
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(reload.asObservable());
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(reload.asObservable());
     component.saveAs();
     return reload;
   }
@@ -2505,8 +2509,8 @@ describe('AnnotationPipelineComponent', () => {
     pipelineStateService.pipelines.set([failed]);
     component.onPipelineClick(failed);
     component.currentPipelineText = 'still bad config';
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('id3'));
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('id3'));
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(throwError(() => new Error('backend restarting')));
 
     component.save();
@@ -2564,9 +2568,9 @@ describe('AnnotationPipelineComponent', () => {
     component.ngOnInit();
     startOnLoadedList('id3');
     component.currentPipelineText = 'saved as new';
-    jest.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('new name'));
-    jest.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('4'));
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines')
+    vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('new name'));
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('4'));
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines')
       .mockReturnValueOnce(throwError(() => new Error('backend restarting')));
     component.saveAs();
     const serverPipelines = [
@@ -2576,7 +2580,7 @@ describe('AnnotationPipelineComponent', () => {
       new Pipeline('4', 'new name', 'saved as new', 'user', 'loaded'),
     ];
     pipelineStateService.loadedWhileLoggedIn.set(!component.isUserLoggedIn);
-    jest.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(of(serverPipelines));
+    vi.spyOn(jobsServiceMock, 'getAnnotationPipelines').mockReturnValueOnce(of(serverPipelines));
 
     reconnect();
 

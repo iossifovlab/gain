@@ -1,4 +1,4 @@
-import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { NewAnnotatorComponent } from './new-annotator.component';
 import { provideHttpClient } from '@angular/common/http';
@@ -250,29 +250,33 @@ describe('NewAnnotatorComponent', () => {
 
     Object.defineProperty(component, 'loadPageIndicator', {
       get: () => ({ nativeElement: {
-        closest: jest.fn().mockReturnValue(mockContainer)
+        closest: vi.fn().mockReturnValue(mockContainer)
       } }),
       set: () => {},
       configurable: true
     });
 
-    // eslint-disable-next-line jest/prefer-spy-on -- jsdom has no IntersectionObserver for jest.spyOn to wrap
-    window.IntersectionObserver = jest.fn();
+    // eslint-disable-next-line vitest/prefer-spy-on -- jsdom has no IntersectionObserver for vi.spyOn to wrap
+    window.IntersectionObserver = vi.fn();
 
-    jest.spyOn(window, 'IntersectionObserver').mockImplementation(() => {
+    vi.spyOn(window, 'IntersectionObserver').mockImplementation(function() {
       return {
-        observe: jest.fn(),
-        disconnect: jest.fn(),
-        unobserve: jest.fn(),
+        observe: vi.fn(),
+        disconnect: vi.fn(),
+        unobserve: vi.fn(),
         root: null,
         rootMargin: '',
         thresholds: [],
         scrollMargin: '',
-        takeRecords: jest.fn()
+        takeRecords: vi.fn()
       };
     });
 
     fixture.detectChanges(); //triggers ngAfterViewInit
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('should create', () => {
@@ -358,7 +362,7 @@ describe('NewAnnotatorComponent', () => {
   });
 
   it('should set default value of input gene list', () => {
-    jest.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig').mockReturnValueOnce(of(
+    vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig').mockReturnValueOnce(of(
       new AnnotatorConfig(
         'gene_score_annotator',
         'annotatorUrl',
@@ -397,7 +401,7 @@ describe('NewAnnotatorComponent', () => {
         ]
       )
     ));
-    jest.spyOn(pipelineEditorServiceMock, 'getPipelineAttributes').mockReturnValueOnce(of(['gene_list']));
+    vi.spyOn(pipelineEditorServiceMock, 'getPipelineAttributes').mockReturnValueOnce(of(['gene_list']));
     component.requestResources();
     expect(component.configurationStep.get('input_gene_list').value).toBe('gene_list');
   });
@@ -406,8 +410,8 @@ describe('NewAnnotatorComponent', () => {
     component.configurationStep.setControl('resource_id', new FormControl('gene_properties/gene_scores/RVIS'));
     component.configurationStep.setControl('input_annotatable', new FormControl(null));
     component.annotatorStep.setControl('annotator', new FormControl('gene_set_annotator'));
-    const getAttributesSpy = jest.spyOn(pipelineEditorServiceMock, 'getAttributes');
-    const nextStepSpy = jest.spyOn(component.stepper, 'next');
+    const getAttributesSpy = vi.spyOn(pipelineEditorServiceMock, 'getAttributes');
+    const nextStepSpy = vi.spyOn(component.stepper, 'next');
 
     component.requestAttributes();
     expect(getAttributesSpy).toHaveBeenCalledWith(
@@ -428,8 +432,8 @@ describe('NewAnnotatorComponent', () => {
     component.configurationStep.setControl('resource_id', new FormControl('gene_properties/gene_scores/RVIS'));
     component.configurationStep.setControl('input_annotatable', new FormControl(null));
     component.annotatorStep.setControl('annotator', new FormControl('gene_set_annotator'));
-    const getAnnotatorYmlSpy = jest.spyOn(pipelineEditorServiceMock, 'getAnnotatorYml');
-    const closeModalSpy = jest.spyOn(mockMatDialogRef, 'close');
+    const getAnnotatorYmlSpy = vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorYml');
+    const closeModalSpy = vi.spyOn(mockMatDialogRef, 'close');
     component.annotatorAttributes = [{
       source: 'mpc',
       name: 'mpc',
@@ -587,10 +591,11 @@ describe('NewAnnotatorComponent', () => {
     expect(component.filteredAttributes).toStrictEqual(attributesMock);
   });
 
-  it('should trigger search request for attributes', fakeAsync(() => {
+  it('should trigger search request for attributes', () => {
+    vi.useFakeTimers();
     component.configurationStep.setControl('gene_models', new FormControl('hg38/gene_models/GENCODE/48'));
     component.annotatorStep.setControl('annotator', new FormControl('effect_annotator'));
-    const getAttributesSpy = jest.spyOn(pipelineEditorServiceMock, 'getAttributes');
+    const getAttributesSpy = vi.spyOn(pipelineEditorServiceMock, 'getAttributes');
 
     component.requestAttributes();
 
@@ -619,7 +624,7 @@ describe('NewAnnotatorComponent', () => {
 
     component.attributeStep.get('attribute').setValue('UTR');
 
-    tick(400); // Wait for debounceTime
+    vi.advanceTimersByTime(400); // Wait for debounceTime
 
     expect(getAttributesSpy).toHaveBeenCalledWith(
       'pipelineId',
@@ -634,13 +639,13 @@ describe('NewAnnotatorComponent', () => {
       new AttributeData('3\'UTR_gene_list', 'object', '3\'UTR_gene_list', false, true, 'List of all 3\'UTR genes'),
       new AttributeData('5\'UTR_gene_list', 'object', '5\'UTR_gene_list', false, true, 'List of all 5\'UTR genes'),
     ]);
-  })
-  );
+    vi.useRealTimers();
+  });
 
   it('should clear attribute input and reset attributes', () => {
     component.configurationStep.setControl('gene_models', new FormControl('hg38/gene_models/GENCODE/48'));
     component.annotatorStep.setControl('annotator', new FormControl('effect_annotator'));
-    const getAttributesSpy = jest.spyOn(pipelineEditorServiceMock, 'getAttributes');
+    const getAttributesSpy = vi.spyOn(pipelineEditorServiceMock, 'getAttributes');
     component.requestAttributes();
 
     component.attributePage = new AttributePage(
@@ -682,7 +687,7 @@ describe('NewAnnotatorComponent', () => {
 
   it('should change name of a selected attribute', () => {
     const attribute = new AttributeData('name', 'str', 'source', true, false, 'desc');
-    jest.spyOn(component, 'clearAttributeInput').mockImplementation();
+    vi.spyOn(component, 'clearAttributeInput').mockImplementation(() => undefined);
     component.onSelectAttribute(attribute);
     component.onSelectAttribute(attribute);
     expect(component.selectedAttributes[0].name).toBe('name');
@@ -760,7 +765,7 @@ describe('NewAnnotatorComponent', () => {
       component.attributePage = new AttributePage(page1Attributes, 0, 2, 4);
       component.filteredAttributes = [...page1Attributes];
 
-      const getAttributesSpy = jest.spyOn(pipelineEditorServiceMock, 'getAttributes')
+      const getAttributesSpy = vi.spyOn(pipelineEditorServiceMock, 'getAttributes')
         .mockReturnValueOnce(of(page2Mock));
 
       component.selectAllAttributes();
@@ -790,7 +795,7 @@ describe('NewAnnotatorComponent', () => {
       component.attributePage = new AttributePage(page1Attributes, 0, 3, 5);
       component.filteredAttributes = [...page1Attributes];
 
-      const getAttributesSpy = jest.spyOn(pipelineEditorServiceMock, 'getAttributes')
+      const getAttributesSpy = vi.spyOn(pipelineEditorServiceMock, 'getAttributes')
         .mockReturnValueOnce(of(page2Mock))
         .mockReturnValueOnce(of(page3Mock));
       getAttributesSpy.mockClear();
@@ -852,7 +857,7 @@ describe('NewAnnotatorComponent', () => {
   });
 
   it('should set errorMessage when requestAttributes fails', () => {
-    jest.spyOn(pipelineEditorServiceMock, 'getAttributes').mockReturnValueOnce(
+    vi.spyOn(pipelineEditorServiceMock, 'getAttributes').mockReturnValueOnce(
       throwError(() => new Error('attr error'))
     );
     component.annotatorStep.setControl('annotator', new FormControl('gene_set_annotator'));
@@ -877,7 +882,7 @@ describe('NewAnnotatorComponent', () => {
     );
 
     const renderConfigurationStep = (): void => {
-      jest.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig').mockReturnValueOnce(of(fragmentScoreConfigMock));
+      vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig').mockReturnValueOnce(of(fragmentScoreConfigMock));
       // The stepper is linear: step 2 only renders once the annotator control
       // is valid, and validity needs a type the mocked getAnnotators() offers.
       component.annotatorStep.get('annotator').setValue('effect_annotator');
@@ -923,7 +928,7 @@ describe('NewAnnotatorComponent', () => {
   });
 
   it('should set errorMessage when getAnnotatorYml fails in onFinish', () => {
-    jest.spyOn(pipelineEditorServiceMock, 'getAnnotatorYml').mockReturnValueOnce(
+    vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorYml').mockReturnValueOnce(
       throwError(() => new Error('yml error'))
     );
     component.configurationStep.setControl('resource_id', new FormControl('gene_properties/gene_scores/RVIS'));
@@ -938,7 +943,7 @@ describe('NewAnnotatorComponent', () => {
     component.attributePage = new AttributePage(attributesMock, 0, 3, 9);
     component.filteredAttributes = [...attributesMock];
     const extraAttr = new AttributeData('extra', 'string', 'src', false, false, 'desc');
-    jest.spyOn(pipelineEditorServiceMock, 'getAttributes').mockReturnValueOnce(
+    vi.spyOn(pipelineEditorServiceMock, 'getAttributes').mockReturnValueOnce(
       of(new AttributePage([extraAttr], 1, 3, 9))
     );
     component['loadMoreAttributes']();
@@ -949,7 +954,7 @@ describe('NewAnnotatorComponent', () => {
   it('should set isAttributeLoading to false when loadMoreAttributes fails', () => {
     component.requestAttributes();
     component.attributePage = new AttributePage(attributesMock, 0, 3, 9);
-    jest.spyOn(pipelineEditorServiceMock, 'getAttributes').mockReturnValueOnce(
+    vi.spyOn(pipelineEditorServiceMock, 'getAttributes').mockReturnValueOnce(
       throwError(() => new Error('error'))
     );
     component.isAttributeLoading = true;
@@ -961,7 +966,7 @@ describe('NewAnnotatorComponent', () => {
     component.attributePage = new AttributePage(attributesMock, 0, 3, 9);
     component.isAttributeLoading = false;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const loadMoreSpy = jest.spyOn(component as any, 'loadMoreAttributes').mockImplementation(() => undefined);
+    const loadMoreSpy = vi.spyOn(component as any, 'loadMoreAttributes').mockImplementation(() => undefined);
     component['onAttributePanelScroll'](
       { scrollTop: 100, clientHeight: 100, scrollHeight: 200 } as HTMLElement
     );
@@ -972,7 +977,7 @@ describe('NewAnnotatorComponent', () => {
     component.attributePage = new AttributePage(attributesMock, 0, 3, 9);
     component.isAttributeLoading = false;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const loadMoreSpy = jest.spyOn(component as any, 'loadMoreAttributes').mockImplementation(() => undefined);
+    const loadMoreSpy = vi.spyOn(component as any, 'loadMoreAttributes').mockImplementation(() => undefined);
     component['onAttributePanelScroll'](
       { scrollTop: 0, clientHeight: 100, scrollHeight: 1000 } as HTMLElement
     );
@@ -980,7 +985,7 @@ describe('NewAnnotatorComponent', () => {
   });
 
   it('should detach the attribute-panel scroll handler', () => {
-    const removeEventListener = jest.fn();
+    const removeEventListener = vi.fn();
     component['attributePanelScrollHandler'] = (): void => undefined;
     component['attributePanel'] = { removeEventListener: removeEventListener } as unknown as HTMLElement;
     component['removeAttributePanelScrollHandler']();
@@ -999,7 +1004,7 @@ describe('NewAnnotatorComponent', () => {
     component.attributePage = attributePageMock;
     component.selectedAttributes = [attributesMock[0], attributesMock[1]];
 
-    jest.spyOn(pipelineEditorServiceMock, 'getAttributesAggregators').mockReturnValueOnce(
+    vi.spyOn(pipelineEditorServiceMock, 'getAttributesAggregators').mockReturnValueOnce(
       of([
         {
           source: 'mpc',
@@ -1099,26 +1104,26 @@ describe('Annotator created by resource', () => {
     const mockContainer = document.createElement('div');
     Object.defineProperty(component, 'loadPageIndicator', {
       get: () => ({ nativeElement: {
-        closest: jest.fn().mockReturnValue(mockContainer)
+        closest: vi.fn().mockReturnValue(mockContainer)
       } }),
       set: () => {},
       configurable: true
     });
 
-    // eslint-disable-next-line jest/prefer-spy-on -- jsdom has no IntersectionObserver for jest.spyOn to wrap
-    window.IntersectionObserver = jest.fn();
+    // eslint-disable-next-line vitest/prefer-spy-on -- jsdom has no IntersectionObserver for vi.spyOn to wrap
+    window.IntersectionObserver = vi.fn();
 
-    jest.spyOn(window, 'IntersectionObserver').mockImplementation((cb: IntersectionObserverCallback) => {
+    vi.spyOn(window, 'IntersectionObserver').mockImplementation(function(cb: IntersectionObserverCallback) {
       mockObserverCallback = cb;
       return {
-        observe: jest.fn(),
-        disconnect: jest.fn(),
-        unobserve: jest.fn(),
+        observe: vi.fn(),
+        disconnect: vi.fn(),
+        unobserve: vi.fn(),
         root: null,
         rootMargin: '',
         thresholds: [],
         scrollMargin: '',
-        takeRecords: jest.fn()
+        takeRecords: vi.fn()
       };
     });
 
@@ -1164,6 +1169,10 @@ describe('Annotator created by resource', () => {
     fixture.detectChanges(); //triggers ngAfterViewInit
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('should create', () => {
     expect(component).toBeTruthy();
   });
@@ -1174,7 +1183,7 @@ describe('Annotator created by resource', () => {
   });
 
   it('should trigger search on resource type change', () => {
-    const searchSpy = jest.spyOn(pipelineEditorServiceMock, 'getResourcesBySearch');
+    const searchSpy = vi.spyOn(pipelineEditorServiceMock, 'getResourcesBySearch');
     component.resourceStep.get('resourceId').setValue('hg', { emitEvent: true });
     component.resourceStep.get('resourceType').setValue('genome', { emitEvent: true });
 
@@ -1215,11 +1224,12 @@ describe('Annotator created by resource', () => {
     ]);
   });
 
-  it('should trigger search on resource input change', fakeAsync(() => {
-    const searchSpy = jest.spyOn(pipelineEditorServiceMock, 'getResourcesBySearch');
+  it('should trigger search on resource input change', () => {
+    vi.useFakeTimers();
+    const searchSpy = vi.spyOn(pipelineEditorServiceMock, 'getResourcesBySearch');
     component.resourceStep.get('resourceId').setValue('hg38  ', { emitEvent: true });
     component.selectedResourceType = 'gene_set_collection';
-    tick(400);
+    vi.advanceTimersByTime(400);
     expect(searchSpy).toHaveBeenCalledWith('hg38', 'gene_set_collection');
     expect(component.resourcePage.resources).toStrictEqual([
       new Resource('hg38/scores/phastCons100way',
@@ -1237,31 +1247,36 @@ describe('Annotator created by resource', () => {
         'phastCons20way summary'
       ),
     ]);
-  }));
+    vi.useRealTimers();
+  });
 
-  it('should selet resource and get annotators', fakeAsync(() => {
-    jest.clearAllMocks(); // clear search method calls from previous tests
-    const getAnnotatorsSpy = jest.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators');
+  it('should selet resource and get annotators', () => {
+    vi.useFakeTimers();
+    vi.clearAllMocks(); // clear search method calls from previous tests
+    const getAnnotatorsSpy = vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators');
     component.selectResource('hg38/scores/phastCons20way');
     expect(component.resourceStep.get('resourceId').value).toBe('hg38/scores/phastCons20way');
     expect(getAnnotatorsSpy).toHaveBeenCalledWith('hg38/scores/phastCons20way');
-  }));
+    vi.useRealTimers();
+  });
 
-  it('should not trigger resource search when the search value has not changed', fakeAsync(() => {
-    jest.clearAllMocks(); // clear search method calls from previous tests
-    const searchSpy = jest.spyOn(pipelineEditorServiceMock, 'getResourcesBySearch');
+  it('should not trigger resource search when the search value has not changed', () => {
+    vi.useFakeTimers();
+    vi.clearAllMocks(); // clear search method calls from previous tests
+    const searchSpy = vi.spyOn(pipelineEditorServiceMock, 'getResourcesBySearch');
     component.resourceStep.get('resourceId').setValue('hg38  ', { emitEvent: true });
-    tick(400);
+    vi.advanceTimersByTime(400);
     expect(searchSpy).toHaveBeenCalledTimes(1);
     component.resourceStep.get('resourceId').setValue('hg38', { emitEvent: true });
-    tick(400);
+    vi.advanceTimersByTime(400);
     expect(searchSpy).toHaveBeenCalledTimes(1);
-  }));
+    vi.useRealTimers();
+  });
 
   it('should set default annotator', () => {
-    jest.clearAllMocks(); // clear search method calls from previous tests
+    vi.clearAllMocks(); // clear search method calls from previous tests
     component.resourceStep.get('resourceId').setValue('gene_models');
-    jest.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators').mockReturnValueOnce(
+    vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators').mockReturnValueOnce(
       of(
         new ResourceAnnotatorConfigs(
           'simple_effect_annotator',
@@ -1277,9 +1292,9 @@ describe('Annotator created by resource', () => {
   });
 
   it('should set the only annotator as default', () => {
-    jest.clearAllMocks(); // clear search method calls from previous tests
+    vi.clearAllMocks(); // clear search method calls from previous tests
     component.resourceStep.get('resourceId').setValue('gene_models');
-    jest.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators').mockReturnValueOnce(
+    vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators').mockReturnValueOnce(
       of(
         new ResourceAnnotatorConfigs(
           null,
@@ -1294,7 +1309,7 @@ describe('Annotator created by resource', () => {
   });
 
   it('should not load resources when not intersecting', () => {
-    jest.spyOn(component, 'loadMore');
+    vi.spyOn(component, 'loadMore');
     component.ngAfterViewInit();
     component.isResourceTableInitialized = true;
 
@@ -1303,7 +1318,7 @@ describe('Annotator created by resource', () => {
   });
 
   it('should not load resources when already loading', () => {
-    jest.spyOn(component, 'loadMore');
+    vi.spyOn(component, 'loadMore');
     component.ngAfterViewInit();
     component.isResourceTableInitialized = true;
     component.isLoading = true;
@@ -1313,7 +1328,7 @@ describe('Annotator created by resource', () => {
   });
 
   it('should not load resources when no more pages', () => {
-    jest.spyOn(component, 'loadMore');
+    vi.spyOn(component, 'loadMore');
     component.ngAfterViewInit();
     component.isResourceTableInitialized = true;
     component.hasMore = false;
@@ -1326,7 +1341,7 @@ describe('Annotator created by resource', () => {
     component.nextPage = 1;
     component.totalPages = 300;
     component.isResourceTableInitialized = true;
-    jest.spyOn(component, 'loadMore');
+    vi.spyOn(component, 'loadMore');
     component.resources.set([
       new Resource(
         'mockFullId',
@@ -1337,7 +1352,7 @@ describe('Annotator created by resource', () => {
         ''
       )
     ]);
-    const getResourcesBySearchSpy = jest.spyOn(pipelineEditorServiceMock, 'getResourcesBySearch');
+    const getResourcesBySearchSpy = vi.spyOn(pipelineEditorServiceMock, 'getResourcesBySearch');
 
     // manually trigger the observer callback
     mockObserverCallback([{ isIntersecting: true }] as IntersectionObserverEntry[], null);
@@ -1391,7 +1406,7 @@ describe('Annotator created by resource', () => {
   });
 
   it('should set isLoading to false when loadMore fails', () => {
-    jest.spyOn(pipelineEditorServiceMock, 'getResourcesBySearch').mockReturnValueOnce(
+    vi.spyOn(pipelineEditorServiceMock, 'getResourcesBySearch').mockReturnValueOnce(
       throwError(() => new Error('load error'))
     );
     component.resourceStep.get('resourceId').setValue('');
@@ -1417,8 +1432,8 @@ describe('Annotator created by resource', () => {
   });
 
   it('should set searchError when resource search fails', () => {
-    jest.clearAllMocks();
-    jest.spyOn(pipelineEditorServiceMock, 'getResourcesBySearch').mockReturnValueOnce(
+    vi.clearAllMocks();
+    vi.spyOn(pipelineEditorServiceMock, 'getResourcesBySearch').mockReturnValueOnce(
       throwError(() => new Error('search failed'))
     );
     component.resourceStep.get('resourceType').setValue('genome', { emitEvent: true });
@@ -1434,7 +1449,7 @@ describe('Annotator created by resource', () => {
 
   it('should set errorMessage when configuration step is invalid with createWithDefaults', () => {
     // requestResources calls getAnnotatorConfig twice in resource workflow — mock both calls
-    jest.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig').mockReturnValue(of(
+    vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig').mockReturnValue(of(
       new AnnotatorConfig('effect_annotator', 'url', [
         new AnnotatorConfigResource('gene_models', 'resource', 'gene_models', '', [], false, '')
       ])
