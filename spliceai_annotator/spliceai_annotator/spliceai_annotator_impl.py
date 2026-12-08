@@ -33,6 +33,7 @@ shares them.
 import importlib
 import logging
 import os
+import threading
 from types import ModuleType
 from typing import cast
 
@@ -50,6 +51,9 @@ SPLICEAI_BACKENDS = {
 
 #: Backend name -> the models of that backend, loaded once for the process.
 _LOADED_MODELS: dict[str, list] = {}
+# Held across the check, the load and the store, so that annotators which
+# open at the same time on different threads load one set of models.
+_LOAD_LOCK = threading.Lock()
 
 
 def spliceai_backend_name(configured: str | None = None) -> str:
@@ -90,14 +94,17 @@ def load_spliceai_backend(name: str | None = None) -> ModuleType:
 def spliceai_models(name: str) -> list:
     """Return the models of the backend ``name``; load them on first use.
 
-    Every caller with the same backend name gets the same list.
+    Every caller with the same backend name gets the same list, also callers
+    on different threads.
     """
     name = spliceai_backend_name(name)
-    if name not in _LOADED_MODELS:
-        backend = load_spliceai_backend(name)
-        # Logged because it is otherwise invisible which runtime produced a
-        # set of annotations: the backends agree numerically, so the output
-        # cannot tell you.
-        logger.info("using the %s SpliceAI model runtime backend", name)
-        _LOADED_MODELS[name] = cast(list, backend.spliceai_load_models())
-    return _LOADED_MODELS[name]
+    with _LOAD_LOCK:
+        if name not in _LOADED_MODELS:
+            backend = load_spliceai_backend(name)
+            # Logged because it is otherwise invisible which runtime produced
+            # a set of annotations: the backends agree numerically, so the
+            # output cannot tell you.
+            logger.info("using the %s SpliceAI model runtime backend", name)
+            _LOADED_MODELS[name] = cast(
+                list, backend.spliceai_load_models())
+        return _LOADED_MODELS[name]

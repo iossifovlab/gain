@@ -4,7 +4,10 @@ import os
 import pathlib
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from types import ModuleType, SimpleNamespace
 from typing import cast
 
@@ -912,6 +915,37 @@ def test_the_close_of_one_annotator_leaves_the_other_able_to_annotate(
         second.close()
 
     assert result["ds_max_1"] == pytest.approx(expected, abs=1e-9)
+
+
+def test_concurrent_first_opens_of_one_backend_load_one_set_of_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The web API opens pipelines from several loader threads, so two
+    # annotators of one backend can ask for its models at the same time.
+    loads: list[list] = []
+
+    def slow_load() -> list:
+        models: list = [object()]
+        loads.append(models)
+        time.sleep(0.2)
+        return models
+
+    fake_backend = SimpleNamespace(spliceai_load_models=slow_load)
+    monkeypatch.setattr(impl, "_LOADED_MODELS", {})
+    monkeypatch.setattr(
+        impl, "load_spliceai_backend", lambda _name: fake_backend)
+    start = threading.Barrier(2)
+
+    def first_open() -> list:
+        start.wait(timeout=5)
+        return impl.spliceai_models("onnx")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(first_open) for _ in range(2)]
+        results = [future.result(timeout=10) for future in futures]
+
+    assert len(loads) == 1
+    assert results[0] is results[1] is loads[0]
 
 
 def test_the_session_guard_fails_an_open_that_ignores_the_environment(
