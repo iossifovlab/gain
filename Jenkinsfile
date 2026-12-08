@@ -822,15 +822,19 @@ pipeline {
                                                 # name jest.xml, which publishReports
                                                 # reads. The builder writes the coverage
                                                 # to coverage/frontend, so copy it.
+                                                # A missing coverage report fails the
+                                                # stage, so a moved report is seen.
                                                 npx ng test --watch=false \\
                                                     --coverage \\
                                                     --reporters=default \\
                                                     --reporters=junit \\
                                                     --output-file=/reports/jest.xml
                                                 vitest_exit=\$?
-                                                cp -R /app/coverage/frontend/. \\
-                                                    /reports/coverage/ \\
-                                                    2>/dev/null || true
+                                                if ! cp -R /app/coverage/frontend/. \\
+                                                    /reports/coverage/; then
+                                                    echo "web_ui: no coverage report in /app/coverage/frontend" >&2
+                                                    [ \$vitest_exit -ne 0 ] || vitest_exit=1
+                                                fi
                                                 # Rewrite container-absolute /app
                                                 # paths to web_ui/ so Jenkins coverage
                                                 # source mapping resolves files. This

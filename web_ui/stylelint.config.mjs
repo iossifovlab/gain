@@ -17,13 +17,4 @@ export default {
     // keeps word-break: break-word.
     'declaration-property-value-keyword-no-deprecated': null,
   },
-  overrides: [
-    {
-      // Off for this file only: stylelint 14 did not check the alpha and the
-      // hue of oklch(), stylelint 16 does. The file keeps its oklch() alpha
-      // 0.15 and its unitless oklch() hues. The other files keep both rules.
-      files: ['src/app/annotatables-table/annotatables-table.component.css'],
-      rules: { 'alpha-value-notation': null, 'hue-degree-notation': null },
-    },
-  ],
 };
