@@ -38,9 +38,12 @@ prune() {
 # is pinned, so a new conda-forge release does not run on the host
 # unreviewed. --force rebuilds repodata.json from every file: a rebuild of
 # one commit overwrites a .conda file under the same name, and an
-# incremental run would keep the old checksum of that file.
+# incremental run would keep the old checksum of that file. The empty
+# --entrypoint skips the entrypoint of the image: it activates the base
+# environment at MAMBA_ROOT_PREFIX, and /tmp/mamba does not exist yet.
 default_index() {
     docker run --rm \
+        --entrypoint "" \
         --user "$(id -u):$(id -g)" \
         -e HOME=/tmp \
         -e MAMBA_ROOT_PREFIX=/tmp/mamba \
