@@ -80,7 +80,7 @@ def annotate_corpus(
 
 def main() -> None:
     """Regenerate and write the committed baseline."""
-    require_tensorflow_backend()
+    require_tensorflow_backend(make_pipeline_yaml(distance=0))
     manifest = json.loads(MANIFEST_PATH.read_text())
     results = annotate_corpus(manifest)
     payload = json.dumps(results, sort_keys=True).encode()

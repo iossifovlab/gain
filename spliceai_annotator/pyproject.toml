@@ -22,8 +22,9 @@ dependencies = [
     "numpy>=2.2",
     # ONNX Runtime is the default model runtime (#299, ADR 0042), so it is
     # the one runtime every install carries. TensorFlow is the `tensorflow`
-    # extra below: SPLICEAI_BACKEND=tensorflow without it fails at import,
-    # naming the install (see spliceai_annotator_impl).
+    # extra below: an annotator that chooses the tensorflow backend, with its
+    # `backend:` key or with SPLICEAI_BACKEND, fails without it when it
+    # opens, naming the installs (see spliceai_annotator_impl).
     # >=1.26 is a floor, not a ceiling: the conda recipe installs this wheel
     # with `pip install --no-deps`, so whatever bound is written here is baked
     # into that conda env as a Requires-Dist that `pip check` and

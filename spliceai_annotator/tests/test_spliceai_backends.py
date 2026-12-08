@@ -1,16 +1,24 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613
 """Backend selection and ONNX Runtime backend behaviour (issue #297)."""
 import os
+import pathlib
 import subprocess
 import sys
 from collections.abc import Iterator
 from types import ModuleType, SimpleNamespace
+from typing import cast
 
 import numpy as np
 import pytest
+from gain.annotation.annotatable import VCFAllele
+from gain.annotation.annotation_config import AnnotationConfigurationError
+from gain.annotation.annotation_factory import load_pipeline_from_yaml
+from gain.annotation.annotation_pipeline import AnnotationPipeline
+from gain.genomic_resources.repository import GenomicResourceRepo
 from spliceai_annotator.utils import one_hot_encode
 
 from spliceai_annotator import spliceai_annotator_impl as impl
+from spliceai_annotator.spliceai_annotator import SpliceAIAnnotator
 from tests.tensorflow_gate import require_tensorflow
 
 # The narrowest window the CNN accepts: it crops 10000 positions, so
@@ -93,8 +101,8 @@ def any_single_thread_onnx_models(
 
 @pytest.fixture(scope="module")
 def tensorflow_backend() -> ModuleType:
-    # Loaded explicitly rather than through `impl.SPLICEAI_MODELS`, which
-    # holds whichever backend the *process* selected -- these tests compare
+    # Loaded by name rather than through an annotator, which runs whichever
+    # backend its config or SPLICEAI_BACKEND selects -- these tests compare
     # the two and must not collapse to one when the process runs ONNX.
     return load_tensorflow_backend()
 
@@ -125,8 +133,9 @@ def test_default_backend_is_onnx(
 def _fresh_process(code: str, **env: str) -> str:
     """Run ``code`` in a new interpreter with SPLICEAI_BACKEND unset.
 
-    The backend is chosen once, when `spliceai_annotator_impl` is imported,
-    so what an unset variable selects can only be seen in a new process.
+    The process keeps the models of each backend once loaded, and Python
+    keeps each imported module, so what an open imports can only be seen in
+    a new process.
     """
     environment = {
         key: value for key, value in os.environ.items()
@@ -139,41 +148,59 @@ def _fresh_process(code: str, **env: str) -> str:
     return completed.stdout.strip()
 
 
-def test_unset_backend_runs_the_annotator_models_on_onnx() -> None:
-    loaded = _fresh_process(
-        "from spliceai_annotator import spliceai_annotator_impl as impl;"
-        "print(impl.SPLICEAI_BACKEND_NAME,"
-        " {type(m).__module__ for m in impl.SPLICEAI_MODELS})")
-
-    assert loaded == (
-        "onnx {'onnxruntime.capi.onnxruntime_inference_collection'}")
+FIXTURES = pathlib.Path(__file__).parent.resolve() / "fixtures"
 
 
-@pytest.mark.parametrize("name", ONNX_BACKENDS)
-def test_the_onnx_backend_never_imports_tensorflow(name: str) -> None:
+def test_an_import_of_the_seam_imports_no_backend() -> None:
     imported = _fresh_process(
         "import sys;"
         "from spliceai_annotator import spliceai_annotator_impl;"
-        "print('tensorflow' in sys.modules)",
-        SPLICEAI_BACKEND=name)
+        "print(sorted(m for m in sys.modules"
+        " if m.startswith('spliceai_annotator.spliceai_backend')"
+        " or m in ('tensorflow', 'onnxruntime')))")
 
-    assert imported == "False"
+    assert imported == "[]"
 
 
-def test_selecting_a_missing_tensorflow_names_the_installs(
+@pytest.mark.parametrize("name", ONNX_BACKENDS)
+def test_an_open_onnx_annotator_never_imports_tensorflow(
+    name: str, tmp_path: pathlib.Path,
+) -> None:
+    imported = _fresh_process(
+        "import pathlib, sys;"
+        "from gain.annotation.annotation_factory import"
+        " load_pipeline_from_yaml;"
+        "from gain.genomic_resources.testing import"
+        " build_filesystem_test_repository;"
+        "grr = build_filesystem_test_repository("
+        f"pathlib.Path({str(FIXTURES)!r}));"
+        "pipeline = load_pipeline_from_yaml("
+        f"{a_spliceai_pipeline_yaml(name)!r}, grr,"
+        f" work_dir=pathlib.Path({str(tmp_path)!r}));"
+        "opened = pipeline.open();"
+        "print(opened.annotators[0].backend, 'tensorflow' in sys.modules)")
+
+    assert imported == f"{name} False"
+
+
+def test_opening_a_tensorflow_annotator_without_tensorflow_names_the_installs(
+    spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setitem(sys.modules, "tensorflow", None)
     monkeypatch.delitem(
         sys.modules, "spliceai_annotator.spliceai_backend_tensorflow",
         raising=False)
+    pipeline = a_spliceai_pipeline(spliceai_grr, tmp_path, "tensorflow")
+    (annotator,) = spliceai_annotators(pipeline)
 
     with pytest.raises(ImportError) as raised:
-        impl.load_spliceai_backend("tensorflow")
+        annotator.open()
 
+    assert "mamba install gain-spliceai-annotator-tensorflow" in str(
+        raised.value)
     assert "pip install gain-spliceai-annotator[tensorflow]" in str(
         raised.value)
-    assert "mamba install tensorflow" in str(raised.value)
 
 
 @pytest.mark.parametrize("value", ["onnx", "ONNX", " onnx "])
@@ -187,8 +214,8 @@ def test_env_selects_the_onnx_backend(
 def test_unknown_backend_is_rejected_by_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(impl.SPLICEAI_BACKEND_ENV, "torch")
-    with pytest.raises(ValueError, match="torch"):
+    monkeypatch.setenv(impl.SPLICEAI_BACKEND_ENV, "theano")
+    with pytest.raises(ValueError, match="theano"):
         impl.spliceai_backend_name()
 
 
@@ -704,3 +731,192 @@ def test_tensorflow_chunking_does_not_change_results(
 
     assert chunked.shape == unchunked.shape == (5, 1, 3)
     np.testing.assert_allclose(chunked, unchunked, atol=1e-7)
+
+
+# The `backend:` key of the annotator config (#2608).
+
+
+def a_spliceai_pipeline_yaml(*backends: str | None) -> str:
+    """One annotator for each entry; ``None`` leaves the key out.
+
+    Each annotator names its `DS_MAX` after its position, so that two
+    annotators fit in one pipeline.
+    """
+    annotators = []
+    for index, backend in enumerate(backends):
+        key = "" if backend is None else f"    backend: {backend}\n"
+        annotators.append(
+            "- spliceai_annotator:\n"
+            "    genome: hg19/genome_10\n"
+            "    gene_models: hg19/gene_models_small\n"
+            f"{key}"
+            "    attributes:\n"
+            "    - source: DS_MAX\n"
+            f"      name: ds_max_{index}\n")
+    return "".join(annotators)
+
+
+def a_spliceai_pipeline(
+    grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+    *backends: str | None,
+) -> AnnotationPipeline:
+    return load_pipeline_from_yaml(
+        a_spliceai_pipeline_yaml(*backends), grr, work_dir=tmp_path)
+
+
+def spliceai_annotators(
+    pipeline: AnnotationPipeline,
+) -> list[SpliceAIAnnotator]:
+    return [
+        cast(SpliceAIAnnotator, annotator)
+        for annotator in pipeline.annotators]
+
+
+def test_the_backend_key_wins_over_the_environment(
+    spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(impl.SPLICEAI_BACKEND_ENV, "onnx")
+
+    pipeline = a_spliceai_pipeline(spliceai_grr, tmp_path, "onnx-fused")
+
+    (annotator,) = spliceai_annotators(pipeline)
+    assert annotator.backend == "onnx-fused"
+
+
+def test_an_annotator_without_the_key_uses_the_environment(
+    spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(impl.SPLICEAI_BACKEND_ENV, "onnx-fused")
+
+    pipeline = a_spliceai_pipeline(spliceai_grr, tmp_path, None)
+
+    (annotator,) = spliceai_annotators(pipeline)
+    assert annotator.backend == "onnx-fused"
+
+
+def test_an_annotator_without_the_key_or_the_environment_runs_onnx(
+    spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(impl.SPLICEAI_BACKEND_ENV, raising=False)
+
+    pipeline = a_spliceai_pipeline(spliceai_grr, tmp_path, None)
+
+    (annotator,) = spliceai_annotators(pipeline)
+    assert annotator.backend == "onnx"
+
+
+def test_an_unknown_backend_key_is_rejected_when_the_annotator_is_built(
+    spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+) -> None:
+    # The pipeline wraps the `ValueError` of the annotator in its own error.
+    with pytest.raises(AnnotationConfigurationError) as raised:
+        a_spliceai_pipeline(spliceai_grr, tmp_path, "theano")
+
+    error = raised.value.__cause__
+    assert isinstance(error, ValueError)
+    assert "'theano'" in str(error)
+    assert "['onnx', 'onnx-fused', 'tensorflow']" in str(error)
+
+
+# An acceptor variant of TUBB8 in the fixture GRR, with a DS_MAX far from 0.
+ACCEPTOR_VARIANT = VCFAllele("10", 94077, "A", "C")
+
+
+def ds_max_of(
+    grr: GenomicResourceRepo, tmp_path: pathlib.Path, backend: str,
+) -> float:
+    """The DS_MAX of `ACCEPTOR_VARIANT` from a one-annotator pipeline."""
+    pipeline = a_spliceai_pipeline(grr, tmp_path / backend, backend)
+    with pipeline.open() as opened:
+        result = opened.annotate(ACCEPTOR_VARIANT)
+    return cast(float, result["ds_max_0"])
+
+
+def test_two_backends_run_in_one_pipeline(
+    spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+) -> None:
+    pipeline = a_spliceai_pipeline(
+        spliceai_grr, tmp_path / "both", "onnx", "onnx-fused")
+
+    with pipeline.open() as opened:
+        result = opened.annotate(ACCEPTOR_VARIANT)
+        five_sessions, fused = spliceai_annotators(opened)
+        assert len(five_sessions._models or []) == 5
+        assert len(fused._models or []) == 1
+
+    assert result["ds_max_0"] == pytest.approx(
+        ds_max_of(spliceai_grr, tmp_path, "onnx"), abs=1e-9)
+    assert result["ds_max_1"] == pytest.approx(
+        ds_max_of(spliceai_grr, tmp_path, "onnx-fused"), abs=1e-9)
+    assert result["ds_max_0"] > 0.1
+
+
+def test_annotators_of_one_backend_share_one_set_of_models(
+    spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+) -> None:
+    pipeline = a_spliceai_pipeline(
+        spliceai_grr, tmp_path, "onnx-fused", "onnx-fused")
+    first, second = spliceai_annotators(pipeline)
+
+    first.open()
+    second.open()
+    try:
+        assert first._models is not None
+        assert first._models is second._models
+    finally:
+        first.close()
+        second.close()
+
+
+def test_the_close_of_one_annotator_leaves_the_other_able_to_annotate(
+    spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+) -> None:
+    expected = ds_max_of(spliceai_grr, tmp_path, "onnx-fused")
+    pipeline = a_spliceai_pipeline(
+        spliceai_grr, tmp_path / "pair", "onnx-fused", "onnx-fused")
+    first, second = spliceai_annotators(pipeline)
+    first.open()
+    second.open()
+
+    first.close()
+    try:
+        result = second.annotate(ACCEPTOR_VARIANT, {})
+    finally:
+        second.close()
+
+    assert result["ds_max_1"] == pytest.approx(expected, abs=1e-9)
+
+
+def test_the_session_guard_fails_an_open_that_ignores_the_environment(
+    spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The annotator resolves its backend when it is built, so a variable that
+    # changes before the open leaves it on another backend than requested.
+    monkeypatch.setenv(impl.SPLICEAI_BACKEND_ENV, "onnx")
+    pipeline = a_spliceai_pipeline(spliceai_grr, tmp_path, None)
+    (annotator,) = spliceai_annotators(pipeline)
+    monkeypatch.setenv(impl.SPLICEAI_BACKEND_ENV, "onnx-fused")
+
+    with pytest.raises(AssertionError, match="SPLICEAI_BACKEND='onnx-fused'"):
+        annotator.open()
+
+    assert not annotator.is_open()
+
+
+def test_the_session_guard_passes_an_annotator_with_the_key(
+    spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(impl.SPLICEAI_BACKEND_ENV, "onnx")
+    pipeline = a_spliceai_pipeline(spliceai_grr, tmp_path, "onnx-fused")
+    (annotator,) = spliceai_annotators(pipeline)
+
+    annotator.open()
+    try:
+        assert annotator.backend == "onnx-fused"
+    finally:
+        annotator.close()

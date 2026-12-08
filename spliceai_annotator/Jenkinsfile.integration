@@ -267,9 +267,10 @@ pipeline {
                 // a dev box, but must never skip on the agent).
                 //
                 // Run the whole harness once per model runtime backend
-                // (#297, #300). SPLICEAI_BACKEND is read at import time, so
-                // the three backends are three *processes*, not a
-                // parametrization; this is where "the corpus reproduces under
+                // (#297, #300). The corpus pipeline has no `backend:` key, so
+                // SPLICEAI_BACKEND chooses the backend of each annotator, and
+                // the three backends are three *runs* of the same harness,
+                // not a parametrization; this is where "the corpus reproduces under
                 // ONNX too" is actually proven, since the fast tier's golden
                 // assertions are far coarser than the 16 tiered attributes
                 // pinned here. Every tier runs even if an earlier one fails --
@@ -280,8 +281,9 @@ pipeline {
                 //
                 // The TensorFlow tier names its backend: ONNX is the default
                 // (ADR 0042), so without SPLICEAI_BACKEND=tensorflow this tier
-                // would run ONNX twice. tests/conftest.py fails the run if
-                // the requested backend is not the one loaded.
+                // would run ONNX twice. tests/conftest.py fails the run if an
+                // annotator without a `backend:` key opens with another
+                // backend than the requested one.
                 catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
                     sh '''
                         set +e

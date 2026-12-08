@@ -1056,6 +1056,13 @@ The configuration fields are:
        annotator logs a warning and falls back to ``0``.
 
        Default: ``false``.
+   * - ``backend``
+     - The SpliceAI backend that runs the models: ``onnx``, ``onnx-fused`` or ``tensorflow``.
+       The backends are described below.
+
+       Optional. If omitted, the ``SPLICEAI_BACKEND`` environment variable applies, and when
+       the variable is not set either, the backend is ``onnx``. An unknown name fails the
+       creation of the annotator.
 
 Not every variant can be scored. The annotator skips the records below, logging a warning for
 each and leaving them unannotated rather than failing the run:
@@ -1068,26 +1075,35 @@ each and leaving them unannotated rather than failing the run:
 * an insertion whose alternative allele is longer than ``max_insertion_length``.
 
 
-The SpliceAI models can be executed by one of three backends. The runtime is a
-process-wide choice, made with the ``SPLICEAI_BACKEND`` environment variable
-rather than in the pipeline configuration:
+The SpliceAI models can be executed by one of three backends. Each annotator chooses its
+backend in this order:
+
+1. The ``backend:`` key of the annotator configuration.
+2. The ``SPLICEAI_BACKEND`` environment variable, when the annotator has no ``backend:`` key.
+3. ``onnx``, when neither is set.
+
+.. code:: yaml
+
+    - spliceai_annotator:
+        genome: hg38/genomes/GRCh38-hg38
+        gene_models: hg38/gene_models/refSeq_v20200330
+        backend: onnx-fused
 
 .. list-table::
    :header-rows: 1
    :widths: 25 75
 
-   * - ``SPLICEAI_BACKEND``
+   * - Backend
      - Description
    * - ``onnx``
      - ONNX Runtime, running the ``spliceai{1..5}.onnx`` models converted from
-       the ``spliceai{1..5}.h5`` files. The default, used when
-       ``SPLICEAI_BACKEND`` is unset. Does not need TensorFlow.
+       the ``spliceai{1..5}.h5`` files. The default. Does not need TensorFlow.
    * - ``tensorflow``
      - TensorFlow/Keras, running the ``.h5`` models. TensorFlow is an optional
-       dependency: install it with ``pip install gain-spliceai-annotator[tensorflow]``
-       or, in a conda environment, ``mamba install tensorflow``. Without it,
-       selecting this backend fails with an ``ImportError`` that names those
-       commands.
+       dependency: install it with ``mamba install gain-spliceai-annotator-tensorflow``
+       in a conda environment, or with ``pip install gain-spliceai-annotator[tensorflow]``.
+       Without it, an annotator with this backend fails when it opens, with an
+       ``ImportError`` that names those commands.
    * - ``onnx-fused``
      - ONNX Runtime, running ``spliceai_fused.onnx``: the five ``.onnx``
        models and their mean in one graph and one session. Opt-in, with the
@@ -1101,12 +1117,14 @@ and runs on Python 3.14, which TensorFlow does not support.
 The ``onnx`` and ``tensorflow`` backends produce the same annotations: they agree
 to about ``2.4e-7`` at every window the annotator builds, against delta scores
 reported at two decimal places. The ``onnx-fused`` backend agrees with ``onnx``
-to within ``1e-5``, the tolerance its tests pin. An unrecognized value is an
-error rather than a silent fallback.
+to within ``1e-5``, the tolerance its tests pin. An unknown backend name, in the
+``backend:`` key or in ``SPLICEAI_BACKEND``, is an error rather than a silent fallback.
 
-``SPLICEAI_BACKEND`` is read once, when the plugin is imported. Set it in the environment before
-starting the annotation; changing it afterwards from inside the same process has no effect and is
-not reported.
+An annotator reads ``SPLICEAI_BACKEND`` when the pipeline creates it. One pipeline can hold
+annotators with different backends, and they run in one process. The models of a backend load
+when the first annotator of that backend opens. Annotators with the same backend share one set
+of models, and the set stays loaded until the process ends. A process that runs only the
+``onnx`` and ``onnx-fused`` backends never imports TensorFlow.
 
 
 The annotator can produce the attributes below, along with their default aggregators for

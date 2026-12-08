@@ -7,7 +7,8 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Any, ClassVar
+from types import ModuleType
+from typing import Any, ClassVar, cast
 
 import numpy as np
 from gain.annotation.annotatable import Annotatable, VCFAllele
@@ -32,6 +33,7 @@ from gain.genomic_resources.gene_models import (
     TranscriptModel,
 )
 
+from spliceai_annotator import spliceai_annotator_impl as impl
 from spliceai_annotator.utils import one_hot_encode
 
 logger = logging.getLogger(__name__)
@@ -173,7 +175,15 @@ models to predict splice site variant effects.
                 self.DEFAULT_MAX_INSERTION_LENGTH,
             )
             self._max_insertion_length = self.DEFAULT_MAX_INSERTION_LENGTH
+        self._backend = impl.spliceai_backend_name(
+            info.parameters.get("backend"))
+        self._backend_module: ModuleType | None = None
         self._models: list | None = None
+
+    @property
+    def backend(self) -> str:
+        """The name of the SpliceAI backend that this annotator runs."""
+        return self._backend
 
     _ATTR_DEFAULTS: ClassVar[dict[str, dict[str, Any]]] = {
         "gene":         {"aggregator": "join(,)"},
@@ -297,11 +307,11 @@ models to predict splice site variant effects.
 
         self.genome.close()
         self.gene_models.close()
+        # Drops only this annotator's reference: the process keeps the models
+        # of the backend for any other annotator that shares them.
         self._models = None
-
-        # pylint: disable=import-outside-toplevel
-        from . import spliceai_annotator_impl as impl
-        impl.spliceai_close()
+        if self._backend_module is not None:
+            self._backend_module.spliceai_close()
 
         super().close()
 
@@ -309,10 +319,14 @@ models to predict splice site variant effects.
         self.genome.open()
         self.gene_models.load()
 
-        # pylint: disable=import-outside-toplevel
-        from . import spliceai_annotator_impl as impl
-        self._models = impl.SPLICEAI_MODELS
+        self._backend_module = impl.load_spliceai_backend(self._backend)
+        self._models = impl.spliceai_models(self._backend)
         return super().open()
+
+    def _spliceai_predict(self, models: list, x: np.ndarray) -> np.ndarray:
+        assert self._backend_module is not None
+        return cast(
+            np.ndarray, self._backend_module.spliceai_predict(models, x))
 
     @cached_property
     def _width(self) -> int:
@@ -585,13 +599,11 @@ models to predict splice site variant effects.
     ) -> _AnnotationResult:
 
         assert self._models is not None
-        # pylint: disable=import-outside-toplevel
-        from . import spliceai_annotator_impl as impl
 
-        y_ref = impl.spliceai_predict(
+        y_ref = self._spliceai_predict(
             self._models, req.x_ref,
         )
-        y_alt = impl.spliceai_predict(
+        y_alt = self._spliceai_predict(
             self._models, req.x_alt,
         )
 
@@ -709,12 +721,10 @@ models to predict splice site variant effects.
         )
 
         assert self._models is not None
-        # pylint: disable=import-outside-toplevel
-        from . import spliceai_annotator_impl as impl
-        y_ref_batch = impl.spliceai_predict(
+        y_ref_batch = self._spliceai_predict(
             self._models, x_ref_batch,
         )
-        y_alt_batch = impl.spliceai_predict(
+        y_alt_batch = self._spliceai_predict(
             self._models, x_alt_batch,
         )
 

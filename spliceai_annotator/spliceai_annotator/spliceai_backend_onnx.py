@@ -3,7 +3,8 @@
 Runs the five committed ``models/spliceai{1..5}.onnx`` artifacts -- derived
 offline from the ``.h5`` source of truth by ``scripts/convert_models_to_onnx``
 and pinned to it by ``tests/test_onnx_equivalence.py``. The default backend
-(ADR 0042): selected unless ``SPLICEAI_BACKEND=tensorflow`` is set -- see
+(ADR 0047): an annotator runs it unless its ``backend:`` key, or
+``SPLICEAI_BACKEND`` when the key is not set, names another backend -- see
 ``spliceai_annotator_impl``. It never imports TensorFlow, so it runs where
 TensorFlow is not installed.
 """

@@ -48,7 +48,8 @@ requirements:
     # would build and publish green and fail only for whoever installed it.
     - onnxruntime >=1.26
   # TensorFlow is optional: `mamba install tensorflow` next to this package
-  # enables SPLICEAI_BACKEND=tensorflow. The constraint keeps a TensorFlow
+  # enables the tensorflow backend, which an annotator chooses with its
+  # `backend:` key or with SPLICEAI_BACKEND. The constraint keeps a TensorFlow
   # that is installed at the version the backend supports.
   run_constraints:
     - tensorflow >=2.18

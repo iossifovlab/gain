@@ -18,10 +18,12 @@ runtime never needs TensorFlow to load the ensemble (see issue #296). If the
 two ever disagree, the `.h5` files win: regenerate the `.onnx` from them, never
 the reverse.
 
-Which serialization actually runs is a per-process choice: `SPLICEAI_BACKEND`
-selects `onnx` (these `.onnx` files, under ONNX Runtime — the default since
-#299) or `tensorflow` (the `.h5` files; needs the optional `tensorflow` extra).
-ADR 0042 records the choice.
+Which serialization runs is a choice of each annotator. The `backend:` key of
+the annotator config chooses it. When the key is not set, `SPLICEAI_BACKEND`
+chooses, and when neither is set, the backend is `onnx`. The `onnx` backend
+runs these `.onnx` files under ONNX Runtime. The `tensorflow` backend runs the
+`.h5` files and needs the optional `tensorflow` extra. ADR 0047 records the
+choice.
 
 ## Regenerating the `.onnx` files
 
@@ -50,7 +52,9 @@ width) is pinned by `tests/test_onnx_equivalence.py`.
 
 `spliceai_fused.onnx` holds the five `.onnx` members side by side and an ONNX
 `Mean` node that averages their outputs, so ONNX Runtime runs the ensemble as
-one session. `SPLICEAI_BACKEND=onnx-fused` selects it. The backend is opt-in:
+one session. `backend: onnx-fused` in the annotator config, or
+`SPLICEAI_BACKEND=onnx-fused` when the config has no `backend:` key, selects
+it. The backend is opt-in:
 the default stays the five-session `onnx` backend.
 
 It derives from the five `.onnx` files, not from the `.h5` files. Regenerate
