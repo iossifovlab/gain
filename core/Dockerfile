@@ -53,8 +53,24 @@ ENV UV_LINK_MODE=copy \
 # uv.lock does not list). mutator imports crapper from that environment
 # for its namespace and function names, so the image holds one crapper.
 # `--with-executables-from` also puts the `crapper` command on PATH.
-# The layer sits before every COPY of the workspace sources, so a source
-# change keeps it cached.
+# The constraints file is the only workspace input before the layer, so
+# a change of the workspace sources keeps the layer cached.
+# core/ci-tool-constraints.txt pins the tree-sitter packages exactly.
+# To refresh the pins:
+# 1. Use the same Python as the image. Install both tools at the
+#    revisions below in a separate tool environment: set UV_TOOL_DIR and
+#    UV_TOOL_BIN_DIR to new directories.
+# 2. Omit --constraints and pass --with 'tree-sitter-language-pack<2'.
+#    The pinned crapper imports `download` and `get_parser`, and version
+#    2.0.0 of the pack has neither (iossifovlab/gpf#1579).
+# 3. Run the Python grammar download below with the Python of that
+#    tool environment.
+# 4. Run the crapper of that tool environment on a Python file. Check
+#    that its output has function rows.
+# 5. Record the resolved versions of both packages in the constraints
+#    file.
+# 6. Check the new pins on each Python version of
+#    Jenkinsfile.python-matrix.
 # crapper downloads its tree-sitter grammar on first use, so the build
 # fetches the Python grammar here and the CI run needs no download. The
 # grammar lives in the tool environment, so its Python fetches it.
@@ -76,19 +92,15 @@ ENV UV_LINK_MODE=copy \
 # A docs-only build then has no core wheel for gpf to fetch. The image
 # build fails on purpose: the same build already needs the network for
 # apt and PyPI, so a failed install is not a new kind of fault.
-# The `--with "tree-sitter-language-pack<2"` cap keeps a 1.x pack in the
-# tool environment. Version 2.0.0 has no `download` and no `get_parser`,
-# and the pinned crapper and the grammar fetch import them
-# (iossifovlab/gpf#1579). Remove the cap when crapper supports the 2.x
-# API of tree-sitter-language-pack.
 ARG CRAPPER_REV=6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d
 ARG MUTATOR_REV=a5a0cb803b66e0cdb8bf471b3b08af701d424a41
 ENV UV_TOOL_DIR=/opt/uv-tools \
     UV_TOOL_BIN_DIR=/usr/local/bin
+COPY core/ci-tool-constraints.txt /opt/ci-tool-constraints.txt
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv tool install "mutator @ git+https://github.com/unclebob/mutator@${MUTATOR_REV}" \
         --with-executables-from "crapper @ git+https://github.com/unclebob/crapper@${CRAPPER_REV}" \
-        --with "tree-sitter-language-pack<2" \
+        --constraints /opt/ci-tool-constraints.txt \
     && command -v mutator && command -v crapper \
     && /opt/uv-tools/mutator/bin/python -c \
         "from tree_sitter_language_pack import download; download(['python'])"
