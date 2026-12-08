@@ -25,7 +25,7 @@
 }
 
 .grid-cell {
-  border-top: 1px solid oklch(90% 0.012 220deg);
+  border-top: 1px solid oklch(90% 0.012 220);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -92,8 +92,8 @@
   width: 100%;
   font-size: 0.875rem;
   font-family: inherit;
-  color: oklch(25% 0.03 220deg);
-  border: 1px solid oklch(70% 0.06 230deg);
+  color: oklch(25% 0.03 220);
+  border: 1px solid oklch(70% 0.06 230);
   border-radius: 4px;
   padding: 3px 7px;
   outline: none;
@@ -102,8 +102,8 @@
 }
 
 .note-input:focus {
-  border-color: oklch(50% 0.1 230deg);
-  box-shadow: 0 0 0 2px oklch(50% 0.1 230deg / 15%);
+  border-color: oklch(50% 0.1 230);
+  box-shadow: 0 0 0 2px oklch(50% 0.1 230 / 0.15);
 }
 
 /* Action buttons */
@@ -134,7 +134,7 @@
 #note {
   font-style: italic;
   font-size: 0.78rem;
-  color: oklch(56% 0.03 220deg);
+  color: oklch(56% 0.03 220);
   margin-top: 6px;
   display: block;
   text-align: center;

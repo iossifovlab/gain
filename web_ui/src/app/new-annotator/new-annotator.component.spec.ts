@@ -275,6 +275,10 @@ describe('NewAnnotatorComponent', () => {
     fixture.detectChanges(); //triggers ngAfterViewInit
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('should create', () => {
     expect(component).toBeTruthy();
   });
@@ -1163,6 +1167,10 @@ describe('Annotator created by resource', () => {
       100
     );
     fixture.detectChanges(); //triggers ngAfterViewInit
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('should create', () => {

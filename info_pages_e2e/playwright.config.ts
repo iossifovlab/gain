@@ -20,8 +20,8 @@ import { defineConfig, devices } from '@playwright/test';
  * baked in behind `process.env.CI`: `CI` is set by many shells, editors
  * and other people's CI, and a config that wrote to an absolute
  * `/reports` on that signal alone fails with EACCES before running a
- * single test. Same split as `web_ui`, which takes its report directory
- * from `JEST_JUNIT_OUTPUT_DIR` for the same reason.
+ * single test. Same split as `web_ui`, whose Jenkins stage passes its
+ * report path to `ng test` with `--output-file` for the same reason.
  */
 const reportDir = process.env.PLAYWRIGHT_REPORT_DIR;
 
