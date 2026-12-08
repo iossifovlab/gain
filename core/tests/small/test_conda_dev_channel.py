@@ -331,6 +331,29 @@ def publish_calls(jenkinsfile: pathlib.Path) -> dict[str, tuple[str, str]]:
     return calls
 
 
+def stage_text(path: pathlib.Path, stage: str) -> str:
+    """Return the text of a pipeline file from ``stage`` to the next stage."""
+    text = pipeline_text(path)
+    start = text.index(f"stage('{stage}')")
+    end = text.find("stage('", start + 1)
+    return text[start:] if end == -1 else text[start:end]
+
+
+def parameters_block(path: pathlib.Path) -> str:
+    """Return the text of the ``parameters {}`` block of a pipeline file."""
+    text = pipeline_text(path)
+    start = text.index("parameters {")
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:index + 1]
+    raise AssertionError(f"{path}: the parameters block does not close")
+
+
 @pytest.fixture
 def jenkinsfile_calls() -> dict[str, tuple[str, str]]:
     return publish_calls(JENKINSFILE)
@@ -438,21 +461,6 @@ def test_spliceai_publishes_in_the_steps_after_the_package_build(
     assert "SUCCESS" not in guard
 
 
-def parameters_block(path: pathlib.Path) -> str:
-    """Return the text of the ``parameters {}`` block of a pipeline file."""
-    text = pipeline_text(path)
-    start = text.index("parameters {")
-    depth = 0
-    for index in range(start, len(text)):
-        if text[index] == "{":
-            depth += 1
-        elif text[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return text[start:index + 1]
-    raise AssertionError(f"{path}: the parameters block does not close")
-
-
 def test_spliceai_declares_publish_dev_channel_off_by_default() -> None:
     block = parameters_block(SPLICEAI_JENKINSFILE)
 
@@ -467,14 +475,6 @@ def test_spliceai_job_dsl_declares_publish_dev_channel_off_by_default(
 
     assert re.search(
         r"booleanParam\(\s*'PUBLISH_DEV_CHANNEL',\s*false,", block)
-
-
-def stage_text(path: pathlib.Path, stage: str) -> str:
-    """Return the text of a pipeline file from ``stage`` to the next stage."""
-    text = pipeline_text(path)
-    start = text.index(f"stage('{stage}')")
-    end = text.find("stage('", start + 1)
-    return text[start:] if end == -1 else text[start:end]
 
 
 def test_root_build_asks_spliceai_to_publish_to_the_dev_channel() -> None:
