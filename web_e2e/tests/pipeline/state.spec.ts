@@ -21,7 +21,6 @@ async function readEditorContent(page: Page): Promise<string> {
     undefined,
     { timeout: 120000 },
   );
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-return
   return page.evaluate(() => (window as any).monaco.editor.getModels()[0].getValue());
   /* eslint-enable */
 }
