@@ -59,8 +59,8 @@ describe('LoginComponent', () => {
   it('should successfully login user and navigate to jobs table page', () => {
     emailInput.value = 'mockEmail@email.com';
     passwordInput.value = 'mockPassword';
-    const loginSpy = jest.spyOn(usersServiceMock, 'loginUser');
-    const navigateSpy = jest.spyOn(router, 'navigate');
+    const loginSpy = vi.spyOn(usersServiceMock, 'loginUser');
+    const navigateSpy = vi.spyOn(router, 'navigate');
 
     component.login();
     expect(loginSpy).toHaveBeenCalledWith('mockEmail@email.com', 'mockPassword');
@@ -81,7 +81,7 @@ describe('LoginComponent', () => {
     passwordInput.value = 'mockPassword';
 
     const errorMock = new HttpErrorResponse({error: {error: 'Invalid email or password!'}});
-    jest.spyOn(usersServiceMock, 'loginUser')
+    vi.spyOn(usersServiceMock, 'loginUser')
       .mockReturnValue(throwError(() => errorMock));
 
     component.login();
@@ -93,7 +93,7 @@ describe('LoginComponent', () => {
     passwordInput.value = 'mockPassword';
 
     const errorMock = new HttpErrorResponse({error: {}});
-    jest.spyOn(usersServiceMock, 'loginUser')
+    vi.spyOn(usersServiceMock, 'loginUser')
       .mockReturnValue(throwError(() => errorMock));
 
     component.login();
@@ -103,7 +103,7 @@ describe('LoginComponent', () => {
   it('should not clear input data when fail to login', () => {
     emailInput.value = 'mockEmail@email.com';
     passwordInput.value = 'mockPassword';
-    jest.spyOn(usersServiceMock, 'loginUser')
+    vi.spyOn(usersServiceMock, 'loginUser')
       .mockReturnValue(throwError(() => new Error()));
 
     component.login();
@@ -113,14 +113,14 @@ describe('LoginComponent', () => {
 
   it('should set activationStatus to empty string when activation_successful param is absent', () => {
     const activatedRoute = TestBed.inject(ActivatedRoute);
-    jest.spyOn(activatedRoute, 'queryParamMap', 'get').mockReturnValue(of(convertToParamMap({})));
+    vi.spyOn(activatedRoute, 'queryParamMap', 'get').mockReturnValue(of(convertToParamMap({})));
     component.ngOnInit();
     expect(component.activationStatus).toBe('');
   });
 
   it('should set activationStatus to successful when activation_successful is True', () => {
     const activatedRoute = TestBed.inject(ActivatedRoute);
-    jest.spyOn(activatedRoute, 'queryParamMap', 'get')
+    vi.spyOn(activatedRoute, 'queryParamMap', 'get')
       // eslint-disable-next-line camelcase
       .mockReturnValue(of(convertToParamMap({ activation_successful: 'True' })));
     component.ngOnInit();
@@ -129,7 +129,7 @@ describe('LoginComponent', () => {
 
   it('should set activationStatus to failed when activation_successful is not True', () => {
     const activatedRoute = TestBed.inject(ActivatedRoute);
-    jest.spyOn(activatedRoute, 'queryParamMap', 'get')
+    vi.spyOn(activatedRoute, 'queryParamMap', 'get')
       // eslint-disable-next-line camelcase
       .mockReturnValue(of(convertToParamMap({ activation_successful: 'False' })));
     component.ngOnInit();

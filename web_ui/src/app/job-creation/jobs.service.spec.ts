@@ -39,7 +39,7 @@ describe('JobsService', () => {
       ]
     });
     service = TestBed.inject(JobsService);
-    jest.clearAllMocks();
+    vi.clearAllMocks();
   });
 
   it('should be created', () => {
@@ -47,7 +47,7 @@ describe('JobsService', () => {
   });
 
   it('should create job with config chosen from pipeline list by user', async() => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     // eslint-disable-next-line camelcase
     httpPostSpy.mockReturnValue(of({job_id: 12}));
 
@@ -60,7 +60,7 @@ describe('JobsService', () => {
   });
 
   it('should create job with non vcf file uploaded', () => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of({}));
 
     const mockInputFile = new File(['mockData'], 'mockInput.tsv');
@@ -104,7 +104,7 @@ describe('JobsService', () => {
 
   it('should catch error 403 for daily quota limit when creating job', async() => {
     const httpError = new HttpErrorResponse({status: 403, error: {reason: 'Daily quota limit reached!'}});
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(throwError(() => httpError));
 
     const mockInputFile = new File(['mockData'], 'mockInput.vcf');
@@ -117,7 +117,7 @@ describe('JobsService', () => {
 
   it('should catch error 413 for upload limit when creating job', async() => {
     const httpError = new HttpErrorResponse({status: 413});
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(throwError(() => httpError));
 
     const mockInputFile = new File(['mockData'], 'mockInput.vcf');
@@ -130,7 +130,7 @@ describe('JobsService', () => {
 
   it('should catch error 400 for invalid pipeline configuration file when creating job', async() => {
     const httpError = new HttpErrorResponse({status: 400, error: {reason: 'Invalid pipeline configuration file!'}});
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(throwError(() => httpError));
 
     const mockInputFile = new File(['mockData'], 'mockInput.vcf');
@@ -143,7 +143,7 @@ describe('JobsService', () => {
 
   it('should throw default message for other error cases when creating job', async() => {
     const httpError = new HttpErrorResponse({status: 422});
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(throwError(() => httpError));
 
     const mockInputFile = new File(['mockData'], 'mockInput.vcf');
@@ -155,7 +155,7 @@ describe('JobsService', () => {
   });
 
   it('should check if create query has correct parameters when config is chosen by user', () => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(new HttpResponse({status: 204})));
 
     const mockInputFile = new File(['mockData'], 'mockInput.vcf');
@@ -182,7 +182,7 @@ describe('JobsService', () => {
   });
 
   it('should check if csrf token is get from cookies and sent in create query', () => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(new HttpResponse({status: 204})));
 
     const mockInputFile = new File(['mockData'], 'mockInput.vcf');
@@ -211,7 +211,7 @@ describe('JobsService', () => {
   });
 
   it('should check parameters of get jobs query', () => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
 
     const mockCookie = 'csrftoken=EYZbFmv1i1Ie7cmT3OFHgxdv3kOR7rIt';
     document.cookie = mockCookie;
@@ -231,7 +231,7 @@ describe('JobsService', () => {
   });
 
   it('should get users jobs and create list with job objects from response', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of(jobsMockJson));
 
     const jobsMockResult = [
@@ -248,7 +248,7 @@ describe('JobsService', () => {
   });
 
   it('should return undefined when converting invalid response into array of jobs', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of(null));
 
     const getResponse = service.getJobs();
@@ -258,7 +258,7 @@ describe('JobsService', () => {
   });
 
   it('should return undefined when converting array with invalid data into array of jobs', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of([null]));
 
     const getResponse = service.getJobs();
@@ -268,7 +268,7 @@ describe('JobsService', () => {
   });
 
   it('should get details of a job', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of(
       {
         id: 16,
@@ -330,7 +330,7 @@ describe('JobsService', () => {
   });
 
   it('should get pipeline list', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of([
       { id: '1', name: 'pipeline1', content: '', type: 'default', status: 'loaded' },
       { id: '2', name: 'pipeline2', content: '', type: 'default', status: 'loaded' },
@@ -352,7 +352,7 @@ describe('JobsService', () => {
   });
 
   it('should return undefined if json is invalid when getting pipelines', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of(null));
 
     const getResponse = service.getAnnotationPipelines();
@@ -366,7 +366,7 @@ describe('JobsService', () => {
   });
 
   it('should return undefined for each invalid pipeline from response array', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of([
       { id: '1', name: 'pipeline1', content: '', type: 'default', status: 'loaded' },
       null
@@ -386,7 +386,7 @@ describe('JobsService', () => {
   });
 
   it('should delete job', () => {
-    const httpDeleteSpy = jest.spyOn(HttpClient.prototype, 'delete');
+    const httpDeleteSpy = vi.spyOn(HttpClient.prototype, 'delete');
     httpDeleteSpy.mockReturnValue(of({}));
 
     const mockCookie = 'csrftoken=mockToken';
@@ -418,7 +418,7 @@ describe('JobsService', () => {
         }
       ]
     };
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockPreview));
 
     const postResult = service.createFilePreview(new File(['mockData'], 'mockInput.tsv'));
@@ -430,7 +430,7 @@ describe('JobsService', () => {
 
   it('should catch error 403 when creating non-vcf job', async() => {
     const httpError = new HttpErrorResponse({status: 403, error: {reason: 'Daily quota limit reached!'}});
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(throwError(() => httpError));
 
     const mockInputFile = new File(['mockData'], 'mockInput.tsv');
@@ -442,7 +442,7 @@ describe('JobsService', () => {
 
   it('should catch error 413 for upload limit when creating non-vcf job', async() => {
     const httpError = new HttpErrorResponse({status: 413});
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(throwError(() => httpError));
 
     const mockInputFile = new File(['mockData'], 'mockInput.tsv');
@@ -454,7 +454,7 @@ describe('JobsService', () => {
 
   it('should catch error 400 for invalid config when creating non-vcf job', async() => {
     const httpError = new HttpErrorResponse({status: 400, error: {reason: 'Invalid pipeline configuration!'}});
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(throwError(() => httpError));
 
     const mockInputFile = new File(['mockData'], 'mockInput.tsv');
@@ -466,7 +466,7 @@ describe('JobsService', () => {
 
   it('should throw default error for other error cases when creating non-vcf job', async() => {
     const httpError = new HttpErrorResponse({status: 422});
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(throwError(() => httpError));
 
     const mockInputFile = new File(['mockData'], 'mockInput.tsv');
@@ -489,7 +489,7 @@ describe('JobsService', () => {
         }
       ]
     };
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(mockPreview));
 
     const postResult = service.submitSeparator(new File(['mockData'], 'mockInput.tsv'), ';');
@@ -500,7 +500,7 @@ describe('JobsService', () => {
   });
 
   it('should include separator in form data when submitting separator', () => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of({}));
 
     document.cookie = 'csrftoken=separatorToken';
@@ -520,10 +520,10 @@ describe('JobsService', () => {
 
   it('should get file data by job id', async() => {
     const mockFileContent = new FileContent('\t', ['CHROM', 'POS'], [['chr1', '100']]);
-    const fromJsonSpy = jest.spyOn(FileContent, 'fromJson').mockReturnValue(mockFileContent);
+    const fromJsonSpy = vi.spyOn(FileContent, 'fromJson').mockReturnValue(mockFileContent);
 
     document.cookie = 'csrftoken=fileDataToken';
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({
       id: 5,
       columns: ['CHROM', 'POS'],
@@ -546,7 +546,7 @@ describe('JobsService', () => {
 
   it('should validate pipeline config and return errors string', async() => {
     document.cookie = 'csrftoken=validateToken';
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of({errors: ''}));
 
     const res = await lastValueFrom(service.validatePipelineConfig('- position_score:').pipe(take(1)));
@@ -565,7 +565,7 @@ describe('JobsService', () => {
   // that says "your pipeline is wrong".
   it('should catch error 503 when the server sheds a validation', async() => {
     const httpError = new HttpErrorResponse({status: 503});
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(throwError(() => httpError));
 
     const postResult = service.validatePipelineConfig('- position_score:');
@@ -576,7 +576,7 @@ describe('JobsService', () => {
 
   it('should throw default message for other validation error cases', async() => {
     const httpError = new HttpErrorResponse({status: 500});
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(throwError(() => httpError));
 
     const postResult = service.validatePipelineConfig('- position_score:');
@@ -587,7 +587,7 @@ describe('JobsService', () => {
 
   it('should validate column specification and return annotatable type and errors', async() => {
     document.cookie = 'csrftoken=validateToken';
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     /* eslint-disable camelcase */
     httpPostSpy.mockReturnValue(of({annotatable: 'snv', errors: ''}));
 

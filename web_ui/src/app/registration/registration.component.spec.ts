@@ -52,7 +52,7 @@ describe('RegistrationComponent', () => {
   it('should successfully register user', () => {
     emailInput.value = 'mockEmail@email.com';
     passwordInput.value = 'mockPassword';
-    const registerSpy = jest.spyOn(usersServiceMock, 'registerUser');
+    const registerSpy = vi.spyOn(usersServiceMock, 'registerUser');
 
     component.register();
     expect(registerSpy).toHaveBeenCalledWith('mockEmail@email.com', 'mockPassword');
@@ -68,7 +68,7 @@ describe('RegistrationComponent', () => {
     passwordInput.value = 'mockPassword';
 
     const errorMock = new HttpErrorResponse({error: {error: 'Unble to register user'}});
-    const registerSpy = jest.spyOn(usersServiceMock, 'registerUser')
+    const registerSpy = vi.spyOn(usersServiceMock, 'registerUser')
       .mockReturnValue(throwError(() => errorMock));
 
     component.register();
@@ -83,7 +83,7 @@ describe('RegistrationComponent', () => {
     passwordInput.value = 'mockPassword';
 
     const errorMock = new HttpErrorResponse({error: {}});
-    jest.spyOn(usersServiceMock, 'registerUser')
+    vi.spyOn(usersServiceMock, 'registerUser')
       .mockReturnValue(throwError(() => errorMock));
 
     component.register();
@@ -92,7 +92,7 @@ describe('RegistrationComponent', () => {
 
   it('should show error message when email is in invalid', () => {
     emailInput.value = 'mockInvalidEmail';
-    const registerSpy = jest.spyOn(usersServiceMock, 'registerUser');
+    const registerSpy = vi.spyOn(usersServiceMock, 'registerUser');
 
     component.register();
     expect(registerSpy).not.toHaveBeenCalledWith();
@@ -103,7 +103,7 @@ describe('RegistrationComponent', () => {
   it('should accept an email with a long top-level domain', () => {
     emailInput.value = 'user@example.info';
     passwordInput.value = 'mockPassword';
-    const registerSpy = jest.spyOn(usersServiceMock, 'registerUser');
+    const registerSpy = vi.spyOn(usersServiceMock, 'registerUser');
 
     component.register();
     expect(component.validationMessage).toBe('');
@@ -114,7 +114,7 @@ describe('RegistrationComponent', () => {
     const adversarialEmail = 'a@' + 'a'.repeat(5000) + '!';
     emailInput.value = adversarialEmail;
     passwordInput.value = 'mockPassword';
-    const registerSpy = jest.spyOn(usersServiceMock, 'registerUser');
+    const registerSpy = vi.spyOn(usersServiceMock, 'registerUser');
     registerSpy.mockClear();
 
     component.register();
@@ -129,7 +129,7 @@ describe('RegistrationComponent', () => {
   it('should show error message when password is in invalid', () => {
     emailInput.value = 'mockEmail@email.com';
     passwordInput.value = '12';
-    const registerSpy = jest.spyOn(usersServiceMock, 'registerUser');
+    const registerSpy = vi.spyOn(usersServiceMock, 'registerUser');
 
     component.register();
     expect(registerSpy).not.toHaveBeenCalledWith();
@@ -140,7 +140,7 @@ describe('RegistrationComponent', () => {
 
   it('should focus email input when trying to create user without email', () => {
     emailInput.value = '';
-    const registerSpy = jest.spyOn(usersServiceMock, 'registerUser');
+    const registerSpy = vi.spyOn(usersServiceMock, 'registerUser');
 
     component.register();
     expect(registerSpy).not.toHaveBeenCalledWith();
@@ -152,7 +152,7 @@ describe('RegistrationComponent', () => {
   it('should focus password input when trying to create user without password', () => {
     emailInput.value = 'mockEmail@email.com';
     passwordInput.value = '';
-    const registerSpy = jest.spyOn(usersServiceMock, 'registerUser');
+    const registerSpy = vi.spyOn(usersServiceMock, 'registerUser');
 
     component.register();
     expect(registerSpy).not.toHaveBeenCalledWith();

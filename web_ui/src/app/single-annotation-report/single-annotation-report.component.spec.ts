@@ -194,7 +194,7 @@ describe('SingleAnnotationReportComponent', () => {
   });
 
   it('should save report as file', async() => {
-    const saveAsSpy = jest.spyOn(FileSaver, 'saveAs').mockImplementation(() => null);
+    const saveAsSpy = vi.spyOn(FileSaver, 'saveAs').mockImplementation(() => null);
 
     const report = new SingleAnnotationReport(
       new Annotatable('chr14', 204000100, 'A', 'AA', 'ins', null, null),
@@ -232,7 +232,7 @@ describe('SingleAnnotationReportComponent', () => {
 
   it('should open dialog with desktop dimensions when not on mobile', () => {
     const dialog = TestBed.inject(MatDialog);
-    const openSpy = jest.spyOn(dialog, 'open').mockImplementation(jest.fn());
+    const openSpy = vi.spyOn(dialog, 'open').mockImplementation(vi.fn());
     TestBed.inject(ViewportService).isMobile.set(false);
 
     const mockAnnotator = new Annotator(
@@ -254,7 +254,7 @@ describe('SingleAnnotationReportComponent', () => {
 
   it('should open dialog with mobile dimensions when on mobile', () => {
     const dialog = TestBed.inject(MatDialog);
-    const openSpy = jest.spyOn(dialog, 'open').mockImplementation(jest.fn());
+    const openSpy = vi.spyOn(dialog, 'open').mockImplementation(vi.fn());
     TestBed.inject(ViewportService).isMobile.set(true);
 
     component.showInfo(new Annotator(new AnnotatorDetails('score', 'desc', []), []));
@@ -279,7 +279,7 @@ describe('SingleAnnotationReportComponent', () => {
   });
 
   it('should serialize array attribute value as JSON in saved report', async() => {
-    const saveAsSpy = jest.spyOn(FileSaver, 'saveAs').mockImplementation(() => null);
+    const saveAsSpy = vi.spyOn(FileSaver, 'saveAs').mockImplementation(() => null);
     saveAsSpy.mockClear();
     const report = new SingleAnnotationReport(
       new Annotatable('chr1', 100, 'A', 'T', 'snv', null, null),
@@ -299,7 +299,7 @@ describe('SingleAnnotationReportComponent', () => {
   });
 
   it('should write empty string for null attribute value in saved report', async() => {
-    const saveAsSpy = jest.spyOn(FileSaver, 'saveAs').mockImplementation(() => null);
+    const saveAsSpy = vi.spyOn(FileSaver, 'saveAs').mockImplementation(() => null);
     saveAsSpy.mockClear();
     const report = new SingleAnnotationReport(
       new Annotatable('chr1', 100, 'A', 'T', 'snv', null, null),

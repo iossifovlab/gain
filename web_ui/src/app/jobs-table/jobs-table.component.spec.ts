@@ -109,15 +109,15 @@ describe('JobsTableComponent', () => {
   });
 
   it('should call delete job from service and get list of jobs after deletion is ready', () => {
-    const deleteSpy = jest.spyOn(jobsServiceMock, 'deleteJob');
-    const getJobsSpy = jest.spyOn(jobsServiceMock, 'getJobs');
+    const deleteSpy = vi.spyOn(jobsServiceMock, 'deleteJob');
+    const getJobsSpy = vi.spyOn(jobsServiceMock, 'getJobs');
     component.onDelete(12);
     expect(deleteSpy).toHaveBeenCalledWith(12);
     expect(getJobsSpy).toHaveBeenCalledWith();
   });
 
   it('should refresh table when delete a job from modal', () => {
-    const refreshTableSpy = jest.spyOn(component, 'refreshTable');
+    const refreshTableSpy = vi.spyOn(component, 'refreshTable');
     component.openDetailsModal(2);
     expect(refreshTableSpy).toHaveBeenCalledWith();
   });

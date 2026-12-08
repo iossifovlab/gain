@@ -281,7 +281,7 @@ describe('SingleAnnotationComponent', () => {
 
   it('should get report when clicking go button and input is valid', () => {
     component.annotatableInput.setValue('chr1 11796321 G GT');
-    const getReportSpy = jest.spyOn(mockSingleAnnotationService, 'getReport');
+    const getReportSpy = vi.spyOn(mockSingleAnnotationService, 'getReport');
 
     component.annotate();
     expect(component.report).toBe(mockReport);
@@ -304,7 +304,7 @@ describe('SingleAnnotationComponent', () => {
 
   it('should trigger update table in parent after getting the report', () => {
     component.annotatableInput.setValue('chr1 11796321 G GT');
-    const emitSpy = jest.spyOn(component.annotatableUpdateEmit, 'emit');
+    const emitSpy = vi.spyOn(component.annotatableUpdateEmit, 'emit');
 
     component.annotate();
     expect(emitSpy).toHaveBeenCalledWith();
@@ -312,7 +312,7 @@ describe('SingleAnnotationComponent', () => {
 
   it('should not trigger update table in parent after getting the report when user is anonymous', () => {
     component.annotatableInput.setValue('chr1 11796321 G GT');
-    const emitSpy = jest.spyOn(component.annotatableUpdateEmit, 'emit');
+    const emitSpy = vi.spyOn(component.annotatableUpdateEmit, 'emit');
 
     mockUsersService.userData = null;
 
@@ -346,13 +346,13 @@ describe('SingleAnnotationComponent', () => {
   });
 
   it('should emit autoSaveTrigger when triggering pipeline auto save', () => {
-    const emitSpy = jest.spyOn(component.autoSaveTrigger, 'emit');
+    const emitSpy = vi.spyOn(component.autoSaveTrigger, 'emit');
     component.triggerPipelineAutoSave();
     expect(emitSpy).toHaveBeenCalledWith();
   });
 
   it('should set loading to false and keep report null when annotation fails', () => {
-    jest.spyOn(mockSingleAnnotationService, 'getReport').mockReturnValueOnce(throwError(new Error('error')));
+    vi.spyOn(mockSingleAnnotationService, 'getReport').mockReturnValueOnce(throwError(new Error('error')));
     component.annotatableInput.setValue('chr1 11796321 G A');
     component.annotate();
     expect(component.loading).toBe(false);
@@ -360,7 +360,7 @@ describe('SingleAnnotationComponent', () => {
   });
 
   it('should surface the error message when annotation fails', () => {
-    jest.spyOn(mockSingleAnnotationService, 'getReport')
+    vi.spyOn(mockSingleAnnotationService, 'getReport')
       .mockReturnValueOnce(throwError(new Error('Bad Gateway')));
     component.annotatableInput.setValue('chr1 11796321 G A');
     component.annotate();
@@ -368,7 +368,7 @@ describe('SingleAnnotationComponent', () => {
   });
 
   it('should clear a previous annotation error when a new annotation starts', () => {
-    jest.spyOn(mockSingleAnnotationService, 'getReport')
+    vi.spyOn(mockSingleAnnotationService, 'getReport')
       .mockReturnValueOnce(throwError(new Error('Bad Gateway')));
     component.annotatableInput.setValue('chr1 11796321 G A');
     component.annotate();

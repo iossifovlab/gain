@@ -81,7 +81,7 @@ describe('PipelineEditorService', () => {
       ]
     });
     service = TestBed.inject(PipelineEditorService);
-    jest.clearAllMocks();
+    vi.clearAllMocks();
   });
 
   it('should be created', () => {
@@ -89,7 +89,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get list of annotators', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of([
       'gene_set_annotator',
       'liftover_annotator',
@@ -110,7 +110,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get annotator config', async() => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(
       /* eslint-disable camelcase */
       {
@@ -130,7 +130,7 @@ describe('PipelineEditorService', () => {
       /* eslint-enable */
     ));
 
-    jest.spyOn(service, 'getResources').mockReturnValue(of([
+    vi.spyOn(service, 'getResources').mockReturnValue(of([
       'hg19/scores/FitCons-i6-merged',
       'hg19/scores/FitCons2_E035',
       'hg19/scores/FitCons2_E067',
@@ -165,7 +165,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get annotator config without resource of type resource', async() => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(
       /* eslint-disable camelcase */
       {
@@ -205,7 +205,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get resources of annotator type', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of([
       'hg19/scores/FitCons-i6-merged',
       'hg19/scores/FitCons2_E035',
@@ -227,7 +227,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get attributes of annotator type', async() => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of({
       attributes: [{
         name: 'fitcons_i6_merged',
@@ -286,7 +286,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get attributes of pipeline', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of(['normalized_allele', 'hg19_annotatable']));
 
     const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
@@ -333,7 +333,7 @@ describe('PipelineEditorService', () => {
     'source_genome: hg38/genomes/GRCh38-hg38\n    ' +
     'target_genome: hg19/genomes/GATK_ResourceBundle_5777_b37_phiX174\n';
 
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(yml));
 
     const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
@@ -358,7 +358,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should include aggregator in yml request when attribute has selectedAggregator', () => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of('yml'));
 
     const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
@@ -392,7 +392,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should include aggregator and parameter in yml request for parametrized aggregator', () => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of('yml'));
 
     const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
@@ -427,7 +427,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should omit aggregator in yml request for non-aggregatable attribute', () => {
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of('yml'));
 
     const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
@@ -456,7 +456,7 @@ describe('PipelineEditorService', () => {
 
   it('should catch error 400 when requesting yml', async() => {
     const httpError = new HttpErrorResponse({status: 400, error: {error: 'Invalid annotator configuration!'}});
-    jest.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
+    vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
 
     const postResult = service.getAnnotatorYml(
       'pipelineId', 'liftover_annotator', liftoverResources, [liftoverAttribute]
@@ -468,7 +468,7 @@ describe('PipelineEditorService', () => {
 
   it('should return default error message when requesting yml fails', async() => {
     const httpError = new HttpErrorResponse({status: 415});
-    jest.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
+    vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
 
     const postResult = service.getAnnotatorYml(
       'pipelineId', 'liftover_annotator', liftoverResources, [liftoverAttribute]
@@ -486,7 +486,7 @@ describe('PipelineEditorService', () => {
       { aggregator_type: 'join', parametrized: true, default_parameter_value: ',' },
     ];
     /* eslint-enable*/
-    jest.spyOn(HttpClient.prototype, 'get').mockReturnValue(of(aggregators));
+    vi.spyOn(HttpClient.prototype, 'get').mockReturnValue(of(aggregators));
     const res = await lastValueFrom(service.getAggregators().pipe(take(1)));
     expect(res).toStrictEqual(
       [
@@ -505,7 +505,7 @@ describe('PipelineEditorService', () => {
       pLI_rank_null: null
     };
     /* eslint-enable */
-    jest.spyOn(HttpClient.prototype, 'post').mockReturnValue(of(mock));
+    vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(of(mock));
     const res = await lastValueFrom(
       service.getAttributesAggregators('gene_score_annotator', 'pipelineId', {}, ['pLI', 'pLI_rank', 'pLI_rank_null'])
         .pipe(take(1))
@@ -535,7 +535,7 @@ describe('PipelineEditorService', () => {
       pLI_rank_null: null
     };
 
-    const postSpy = jest.spyOn(HttpClient.prototype, 'post').mockReturnValue(of(mock));
+    const postSpy = vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(of(mock));
 
     const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
 
@@ -561,7 +561,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get resource types', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of([
       'gene_models',
       'position_score',
@@ -582,7 +582,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get resources by search value', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({
       page: 1,
       pages: 10,
@@ -614,7 +614,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get resources by type', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({
       page: 1,
       pages: 10,
@@ -647,7 +647,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get all resources', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of(
       {
         page: 1,
@@ -685,7 +685,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get annotators of a resource', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({
       default: 'allele_score',
       configs: {
@@ -709,7 +709,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get all attribute names of a pipeline', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     // eslint-disable-next-line camelcase
     httpGetSpy.mockReturnValue(of(
       [
@@ -738,7 +738,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should get attribute names of a pipeline with specific attribute type', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     // eslint-disable-next-line camelcase
     httpGetSpy.mockReturnValue(of(['cadd_phred', 'cadd_raw']));
 
@@ -754,7 +754,7 @@ describe('PipelineEditorService', () => {
 
   it('should include parsed resource fields in request body when resourcesJsonString is provided', () => {
     document.cookie = 'csrftoken=editorToken';
-    const httpPostSpy = jest.spyOn(HttpClient.prototype, 'post');
+    const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
     httpPostSpy.mockReturnValue(of(
       /* eslint-disable camelcase */
       {
@@ -779,7 +779,7 @@ describe('PipelineEditorService', () => {
 
   it('should catch error 400 when requesting annotator attributes', async() => {
     const httpError = new HttpErrorResponse({status: 400, error: {error: 'Invalid annotator configuration!'}});
-    jest.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
+    vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
 
     // eslint-disable-next-line camelcase
     const result = service.getAttributes('pipelineId', 'position_score', {resource_id: 'res1'});
@@ -790,7 +790,7 @@ describe('PipelineEditorService', () => {
 
   it('should throw default error for other errors when requesting attributes', async() => {
     const httpError = new HttpErrorResponse({status: 415});
-    jest.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
+    vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(throwError(() => httpError));
 
     // eslint-disable-next-line camelcase
     const result = service.getAttributes('pipelineId', 'position_score', {resource_id: 'res1'});
@@ -800,7 +800,7 @@ describe('PipelineEditorService', () => {
   });
 
   it('should include page parameter in search request when page is provided', () => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({
       // eslint-disable-next-line camelcase
       page: 2, pages: 5, resources: [], total_resources: 50
@@ -817,7 +817,7 @@ describe('PipelineEditorService', () => {
 
   it('should throw invalid search value error for 400 status when searching resources', async() => {
     const httpError = new HttpErrorResponse({status: 400});
-    jest.spyOn(HttpClient.prototype, 'get').mockReturnValue(throwError(() => httpError));
+    vi.spyOn(HttpClient.prototype, 'get').mockReturnValue(throwError(() => httpError));
 
     const result = service.getResourcesBySearch('cadd', 'allele_score');
 
@@ -831,7 +831,7 @@ describe('PipelineEditorService', () => {
     // the user their search is invalid would send them to fix the one thing
     // that is not broken.
     const httpError = new HttpErrorResponse({status: 500});
-    jest.spyOn(HttpClient.prototype, 'get').mockReturnValue(throwError(() => httpError));
+    vi.spyOn(HttpClient.prototype, 'get').mockReturnValue(throwError(() => httpError));
 
     const result = service.getResourcesBySearch('cadd', 'allele_score');
 
@@ -841,7 +841,7 @@ describe('PipelineEditorService', () => {
 
   it('should throw default error for other errors when searching resources', async() => {
     const httpError = new HttpErrorResponse({status: 404});
-    jest.spyOn(HttpClient.prototype, 'get').mockReturnValue(throwError(() => httpError));
+    vi.spyOn(HttpClient.prototype, 'get').mockReturnValue(throwError(() => httpError));
 
     const result = service.getResourcesBySearch('cadd', 'allele_score');
 

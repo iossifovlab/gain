@@ -1,34 +1,44 @@
 
+import { TestBed } from '@angular/core/testing';
 import { Observable, Subject, firstValueFrom } from 'rxjs';
-import { webSocket } from 'rxjs/webSocket';
-import { SocketNotificationsService, resubscribeThenAwaitOpen } from './socket-notifications.service';
+import {
+  SocketNotificationsService,
+  WEB_SOCKET_FACTORY,
+  resubscribeThenAwaitOpen,
+} from './socket-notifications.service';
 import { JobNotification, PipelineNotification } from './socket-notifications';
 
-jest.mock('rxjs/webSocket', () => ({
-  webSocket: jest.fn()
-}));
+// The fake of the `webSocket()` of rxjs that each service of this spec calls.
+const webSocket = vi.fn();
+
+function createService(): SocketNotificationsService {
+  return TestBed.runInInjectionContext(() => new SocketNotificationsService());
+}
 
 describe('SocketNotificationsService', () => {
   let subject: Subject<object>;
   let service: SocketNotificationsService;
 
   beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [{ provide: WEB_SOCKET_FACTORY, useValue: webSocket }],
+    });
     subject = new Subject<object>();
-    (webSocket as unknown as jest.Mock).mockReturnValue(subject);
-    service = new SocketNotificationsService();
+    webSocket.mockReturnValue(subject);
+    service = createService();
     service.ensureConnected();
   });
 
   afterEach(() => {
-    jest.resetAllMocks();
-    jest.useRealTimers();
+    vi.resetAllMocks();
+    vi.useRealTimers();
   });
 
   it('should get job failed notification', async() => {
     // eslint-disable-next-line camelcase
     const payloadJobFail = { type: 'job_status', job_id: 123, status: 4 };
     const convertedFail = new JobNotification(123, 'failed');
-    const spy = jest.spyOn(JobNotification, 'fromJson').mockReturnValue(convertedFail);
+    const spy = vi.spyOn(JobNotification, 'fromJson').mockReturnValue(convertedFail);
 
     const resultPromise = firstValueFrom(service.getJobNotifications());
     subject.next(payloadJobFail);
@@ -45,7 +55,7 @@ describe('SocketNotificationsService', () => {
     const payloadJobSuccess = { type: 'job_status', job_id: 122, status: 3 };
 
     const convertedSuccess = new JobNotification(122, 'success');
-    const spy = jest.spyOn(JobNotification, 'fromJson').mockReturnValue(convertedSuccess);
+    const spy = vi.spyOn(JobNotification, 'fromJson').mockReturnValue(convertedSuccess);
 
     const resultPromise = firstValueFrom(service.getJobNotifications());
 
@@ -65,7 +75,7 @@ describe('SocketNotificationsService', () => {
     const payloadPipeline = { type: 'pipeline_status', status: 'loading', pipeline_id: 'p1' };
 
     const converted = new PipelineNotification('p1', 'loading');
-    const spy = jest.spyOn(PipelineNotification, 'fromJson').mockReturnValue(converted);
+    const spy = vi.spyOn(PipelineNotification, 'fromJson').mockReturnValue(converted);
 
     const resultPromise = firstValueFrom(service.getPipelineNotifications());
 
@@ -101,24 +111,24 @@ describe('SocketNotificationsService', () => {
         const sub = s.subscribe(subscriber);
         return (): void => sub.unsubscribe();
       });
-      (webSocket as unknown as jest.Mock).mockReturnValue(mockWs);
-      service = new SocketNotificationsService();
+      webSocket.mockReturnValue(mockWs);
+      service = createService();
       service.ensureConnected();
       return { subjects: subjects };
     }
 
-    const calls = (): number => (webSocket as unknown as jest.Mock).mock.calls.length;
+    const calls = (): number => webSocket.mock.calls.length;
 
     function connectWithFakeTimers(): void {
-      jest.useFakeTimers();
-      (webSocket as unknown as jest.Mock).mockReturnValue(new Subject<object>());
-      service = new SocketNotificationsService();
+      vi.useFakeTimers();
+      webSocket.mockReturnValue(new Subject<object>());
+      service = createService();
       service.ensureConnected();
     }
 
     it('should propagate CloseEvent for job notifications', () => {
       const { subjects } = makeMultiSubscriptionWs();
-      const errorSpy = jest.fn();
+      const errorSpy = vi.fn();
 
       service.getJobNotifications().subscribe({ error: errorSpy });
       const closeEvent = new CloseEvent('close');
@@ -129,7 +139,7 @@ describe('SocketNotificationsService', () => {
 
     it('should propagate CloseEvent for pipeline notifications', () => {
       const { subjects } = makeMultiSubscriptionWs();
-      const errorSpy = jest.fn();
+      const errorSpy = vi.fn();
 
       service.getPipelineNotifications().subscribe({ error: errorSpy });
       const closeEvent = new CloseEvent('close');
@@ -140,7 +150,7 @@ describe('SocketNotificationsService', () => {
 
     it('propagates an Event error to the consumer instead of retrying internally', () => {
       const { subjects } = makeMultiSubscriptionWs();
-      const errorSpy = jest.fn();
+      const errorSpy = vi.fn();
 
       service.getJobNotifications().subscribe({ error: errorSpy });
       const event = new Event('error');
@@ -155,10 +165,10 @@ describe('SocketNotificationsService', () => {
 
     it('turns a clean socket completion into a reconnect trigger', () => {
       const { subjects } = makeMultiSubscriptionWs();
-      jest.spyOn(JobNotification, 'fromJson')
+      vi.spyOn(JobNotification, 'fromJson')
         .mockReturnValue(new JobNotification(1, 'success'));
-      const nextSpy = jest.fn();
-      const errorSpy = jest.fn();
+      const nextSpy = vi.fn();
+      const errorSpy = vi.fn();
 
       service.getJobNotifications().subscribe({ next: nextSpy, error: errorSpy });
 
@@ -176,7 +186,7 @@ describe('SocketNotificationsService', () => {
 
     it('does not treat a consumer unsubscribe as a reconnect trigger', () => {
       const { subjects } = makeMultiSubscriptionWs();
-      const errorSpy = jest.fn();
+      const errorSpy = vi.fn();
 
       const sub = service.getJobNotifications().subscribe({ error: errorSpy });
       sub.unsubscribe();
@@ -187,15 +197,15 @@ describe('SocketNotificationsService', () => {
     });
 
     it('recovers on its own once the server returns after exceeding the cap', () => {
-      jest.useFakeTimers();
+      vi.useFakeTimers();
       // Server down: every socket subscription drops with a CloseEvent.
       const serverDown = (): Observable<object> =>
         new Observable<object>(subscriber => subscriber.error(new CloseEvent('close')));
       // Server up: a subscription confirms a real open (resets the backoff).
       const serverBack = (config: { openObserver: { next: () => void } }): Observable<object> =>
         new Observable<object>(() => config.openObserver.next());
-      (webSocket as unknown as jest.Mock).mockImplementation(serverDown);
-      service = new SocketNotificationsService();
+      webSocket.mockImplementation(serverDown);
+      service = createService();
 
       // A consumer that reconnects on every close, exactly like the real
       // components -- no manual openObserver call anywhere.
@@ -209,27 +219,27 @@ describe('SocketNotificationsService', () => {
       resubscribe();
 
       // Server stays down long past maxReconnectionAttempts.
-      jest.advanceTimersByTime(200000);
+      vi.advanceTimersByTime(200000);
 
       // Server returns: the next scheduled reconnect opens a live socket.
-      (webSocket as unknown as jest.Mock).mockImplementation(serverBack);
-      jest.advanceTimersByTime(60000);
+      webSocket.mockImplementation(serverBack);
+      vi.advanceTimersByTime(60000);
 
       // A confirmed open reset the backoff: the next reconnect uses the 200ms
       // fast path again -- the system recovered without a page reload and
       // without ever manually invoking openObserver.
-      const before = (webSocket as unknown as jest.Mock).mock.calls.length;
+      const before = webSocket.mock.calls.length;
       service.reopenConnection().subscribe();
-      jest.advanceTimersByTime(199);
-      expect((webSocket as unknown as jest.Mock).mock.calls).toHaveLength(before);
-      jest.advanceTimersByTime(1);
-      expect((webSocket as unknown as jest.Mock).mock.calls).toHaveLength(before + 1);
+      vi.advanceTimersByTime(199);
+      expect(webSocket.mock.calls).toHaveLength(before);
+      vi.advanceTimersByTime(1);
+      expect(webSocket.mock.calls).toHaveLength(before + 1);
     });
 
     it('uses increasing backoff delays across reconnect attempts without a successful open', () => {
-      jest.useFakeTimers();
-      (webSocket as unknown as jest.Mock).mockReturnValue(new Subject<object>());
-      service = new SocketNotificationsService();
+      vi.useFakeTimers();
+      webSocket.mockReturnValue(new Subject<object>());
+      service = createService();
       service.ensureConnected();
 
       // 200ms first (fast retry for CI session sync), then exponential
@@ -237,99 +247,99 @@ describe('SocketNotificationsService', () => {
       for (const delayMs of [200, 1000, 2000, 4000, 8000, 30000]) {
         service.reopenConnection().subscribe();
         const before = calls();
-        jest.advanceTimersByTime(delayMs - 1);
+        vi.advanceTimersByTime(delayMs - 1);
         expect(calls()).toBe(before);
-        jest.advanceTimersByTime(1);
+        vi.advanceTimersByTime(1);
         expect(calls()).toBe(before + 1);
       }
     });
 
     it('keeps retrying at a capped cooldown after the cap instead of refusing', () => {
-      jest.useFakeTimers();
-      (webSocket as unknown as jest.Mock).mockReturnValue(new Subject<object>());
-      service = new SocketNotificationsService();
+      vi.useFakeTimers();
+      webSocket.mockReturnValue(new Subject<object>());
+      service = createService();
       service.ensureConnected();
 
       for (let i = 0; i < 5; i++) {
         service.reopenConnection().subscribe({ error: () => { /* ignore */ } });
-        jest.advanceTimersByTime(30000);
+        vi.advanceTimersByTime(30000);
       }
 
       // Past the cap the service must NOT permanently refuse (old behavior:
       // throwError). It keeps retrying on a longer cooldown so a real open can
       // still reset the backoff. The next reconnect fires after the cooldown.
-      const errorSpy = jest.fn();
-      const before = (webSocket as unknown as jest.Mock).mock.calls.length;
+      const errorSpy = vi.fn();
+      const before = webSocket.mock.calls.length;
       service.reopenConnection().subscribe({ error: errorSpy });
-      jest.advanceTimersByTime(30000);
+      vi.advanceTimersByTime(30000);
       expect(errorSpy).not.toHaveBeenCalled();
-      expect((webSocket as unknown as jest.Mock).mock.calls).toHaveLength(before + 1);
+      expect(webSocket.mock.calls).toHaveLength(before + 1);
     });
 
     it('shares a single reconnection across concurrent callers', () => {
-      jest.useFakeTimers();
-      (webSocket as unknown as jest.Mock).mockReturnValue(new Subject<object>());
-      service = new SocketNotificationsService();
+      vi.useFakeTimers();
+      webSocket.mockReturnValue(new Subject<object>());
+      service = createService();
       service.ensureConnected();
 
-      const before = (webSocket as unknown as jest.Mock).mock.calls.length;
+      const before = webSocket.mock.calls.length;
       const obs1 = service.reopenConnection();
       const obs2 = service.reopenConnection();
 
       obs1.subscribe();
       obs2.subscribe();
-      jest.advanceTimersByTime(200);
+      vi.advanceTimersByTime(200);
 
       // Only one socket recreation despite two concurrent callers.
-      expect((webSocket as unknown as jest.Mock).mock.calls).toHaveLength(before + 1);
+      expect(webSocket.mock.calls).toHaveLength(before + 1);
     });
 
     it('resets the backoff to the 200ms branch once a socket confirms open', () => {
-      jest.useFakeTimers();
+      vi.useFakeTimers();
       let openObserver: { next: () => void } = { next: () => { /* replaced on socket creation */ } };
-      (webSocket as unknown as jest.Mock).mockImplementation(
+      webSocket.mockImplementation(
         (config: { openObserver: { next: () => void } }) => {
           openObserver = config.openObserver;
           return new Subject<object>();
         }
       );
-      service = new SocketNotificationsService();
+      service = createService();
       service.ensureConnected();
 
       // A few failed attempts advance the backoff off the 200ms branch.
       for (let i = 0; i < 3; i++) {
         service.reopenConnection().subscribe();
-        jest.advanceTimersByTime(10000);
+        vi.advanceTimersByTime(10000);
       }
 
       // Server comes back: the live socket confirms it has opened.
       openObserver.next();
 
       // Reconnection works again from the 200ms branch.
-      const before = (webSocket as unknown as jest.Mock).mock.calls.length;
+      const before = webSocket.mock.calls.length;
       service.reopenConnection().subscribe();
-      jest.advanceTimersByTime(199);
-      expect((webSocket as unknown as jest.Mock).mock.calls).toHaveLength(before);
-      jest.advanceTimersByTime(1);
-      expect((webSocket as unknown as jest.Mock).mock.calls).toHaveLength(before + 1);
+      vi.advanceTimersByTime(199);
+      expect(webSocket.mock.calls).toHaveLength(before);
+      vi.advanceTimersByTime(1);
+      expect(webSocket.mock.calls).toHaveLength(before + 1);
     });
 
     it('signals a confirmed open, not the elapsed reconnect timer', () => {
-      jest.useFakeTimers();
+      vi.useFakeTimers();
       let openObserver!: { next: () => void };
-      (webSocket as unknown as jest.Mock).mockImplementation(
+      webSocket.mockImplementation(
         (config: { openObserver: { next: () => void } }) => {
           openObserver = config.openObserver;
           return new Subject<object>();
         }
       );
-      service = new SocketNotificationsService();
+      service = createService();
       service.ensureConnected();
-      const openedSpy = jest.fn();
+      const openedSpy = vi.fn();
       service.connectionOpened$.subscribe(openedSpy);
 
       service.reopenConnection().subscribe();
-      jest.advanceTimersByTime(200);
+      vi.advanceTimersByTime(200);
       expect(openedSpy).not.toHaveBeenCalled();
 
       openObserver.next();
@@ -337,40 +347,40 @@ describe('SocketNotificationsService', () => {
     });
 
     it('ignores a late open of a socket that a reconnect replaced', () => {
-      jest.useFakeTimers();
+      vi.useFakeTimers();
       const openObservers: { next: () => void }[] = [];
-      (webSocket as unknown as jest.Mock).mockImplementation(
+      webSocket.mockImplementation(
         (config: { openObserver: { next: () => void } }) => {
           openObservers.push(config.openObserver);
           return new Subject<object>();
         }
       );
-      service = new SocketNotificationsService();
+      service = createService();
       service.ensureConnected();
-      const openedSpy = jest.fn();
+      const openedSpy = vi.fn();
       service.connectionOpened$.subscribe(openedSpy);
 
       service.reopenConnection().subscribe();
-      jest.advanceTimersByTime(200);
+      vi.advanceTimersByTime(200);
       openObservers[0].next();
 
       expect(openedSpy).not.toHaveBeenCalled();
     });
 
     it('picks the reconnect delay when subscribed, not when called', () => {
-      jest.useFakeTimers();
+      vi.useFakeTimers();
       let openObserver!: { next: () => void };
-      (webSocket as unknown as jest.Mock).mockImplementation(
+      webSocket.mockImplementation(
         (config: { openObserver: { next: () => void } }) => {
           openObserver = config.openObserver;
           return new Subject<object>();
         }
       );
-      service = new SocketNotificationsService();
+      service = createService();
       service.ensureConnected();
       for (let i = 0; i < 3; i++) {
         service.reopenConnection().subscribe();
-        jest.advanceTimersByTime(10000);
+        vi.advanceTimersByTime(10000);
       }
 
       // Called while backed off, never subscribed; then the server confirms
@@ -381,27 +391,27 @@ describe('SocketNotificationsService', () => {
       // The next subscribed reconnect uses the fresh 200ms first attempt.
       const before = calls();
       service.reopenConnection().subscribe();
-      jest.advanceTimersByTime(199);
+      vi.advanceTimersByTime(199);
       expect(calls()).toBe(before);
-      jest.advanceTimersByTime(1);
+      vi.advanceTimersByTime(1);
       expect(calls()).toBe(before + 1);
     });
 
     it('backs off to the next delay after a failed attempt', () => {
       connectWithFakeTimers();
-      (webSocket as unknown as jest.Mock).mockImplementationOnce(() => {
+      webSocket.mockImplementationOnce(() => {
         throw new Error('socket creation failed');
       });
-      const errorSpy = jest.fn();
+      const errorSpy = vi.fn();
       service.reopenConnection().subscribe({ error: errorSpy });
-      jest.advanceTimersByTime(200);
+      vi.advanceTimersByTime(200);
       expect(errorSpy).toHaveBeenCalledWith(new Error('socket creation failed'));
 
       const before = calls();
       service.reopenConnection().subscribe({ error: () => { /* ignore */ } });
-      jest.advanceTimersByTime(999);
+      vi.advanceTimersByTime(999);
       expect(calls()).toBe(before);
-      jest.advanceTimersByTime(1);
+      vi.advanceTimersByTime(1);
       expect(calls()).toBe(before + 1);
     });
 
@@ -410,14 +420,14 @@ describe('SocketNotificationsService', () => {
       const before = calls();
 
       service.reopenConnection();
-      jest.advanceTimersByTime(60000);
+      vi.advanceTimersByTime(60000);
       expect(calls()).toBe(before);
 
       // The next subscribed attempt is still the 200ms first attempt.
       service.reopenConnection().subscribe();
-      jest.advanceTimersByTime(199);
+      vi.advanceTimersByTime(199);
       expect(calls()).toBe(before);
-      jest.advanceTimersByTime(1);
+      vi.advanceTimersByTime(1);
       expect(calls()).toBe(before + 1);
     });
 
@@ -426,22 +436,22 @@ describe('SocketNotificationsService', () => {
       const before = calls();
 
       service.reopenConnection().subscribe(() => service.reopenConnection().subscribe());
-      jest.advanceTimersByTime(200);
+      vi.advanceTimersByTime(200);
       expect(calls()).toBe(before + 1);
-      jest.advanceTimersByTime(999);
+      vi.advanceTimersByTime(999);
       expect(calls()).toBe(before + 1);
-      jest.advanceTimersByTime(1);
+      vi.advanceTimersByTime(1);
       expect(calls()).toBe(before + 2);
     });
 
     it('should allow manual reconnection after CloseEvent', () => {
       const { subjects } = makeMultiSubscriptionWs();
       const job1 = new JobNotification(1, 'success');
-      jest.spyOn(JobNotification, 'fromJson')
+      vi.spyOn(JobNotification, 'fromJson')
         .mockReturnValueOnce(job1);
 
       const values: JobNotification[] = [];
-      const errorSpy = jest.fn();
+      const errorSpy = vi.fn();
       service.getJobNotifications().subscribe({
         next: v => values.push(v),
         error: errorSpy
@@ -461,7 +471,7 @@ describe('SocketNotificationsService', () => {
 describe('resubscribeThenAwaitOpen', () => {
   it('catches an open that fires while resubscribe() runs', () => {
     const opened$ = new Subject<void>();
-    const emitted = jest.fn();
+    const emitted = vi.fn();
 
     resubscribeThenAwaitOpen(opened$, () => opened$.next()).subscribe(emitted);
 
@@ -470,7 +480,7 @@ describe('resubscribeThenAwaitOpen', () => {
 
   it('emits only once for several opens', () => {
     const opened$ = new Subject<void>();
-    const emitted = jest.fn();
+    const emitted = vi.fn();
 
     resubscribeThenAwaitOpen(opened$, () => { /* no synchronous open */ }).subscribe(emitted);
     opened$.next();
@@ -481,7 +491,7 @@ describe('resubscribeThenAwaitOpen', () => {
 
   it('does not emit for an open after the caller unsubscribes', () => {
     const opened$ = new Subject<void>();
-    const emitted = jest.fn();
+    const emitted = vi.fn();
 
     const subscription = resubscribeThenAwaitOpen(opened$, () => { /* no synchronous open */ })
       .subscribe(emitted);
@@ -494,7 +504,7 @@ describe('resubscribeThenAwaitOpen', () => {
 
 describe('JobNotification', () => {
   beforeAll(() => {
-    jest.restoreAllMocks();
+    vi.restoreAllMocks();
   });
 
   it('should return undefined when fromJson is called with null', () => {
@@ -510,7 +520,7 @@ describe('JobNotification', () => {
 
 describe('PipelineNotification', () => {
   beforeAll(() => {
-    jest.restoreAllMocks();
+    vi.restoreAllMocks();
   });
 
   it('should return undefined when fromJson is called with null', () => {

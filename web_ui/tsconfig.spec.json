@@ -5,12 +5,13 @@
   "compilerOptions": {
     "outDir": "./out-tsc/spec",
     "types": [
-      "jest",
+      "vitest/globals",
       "node"
     ]
   },
   "include": [
     "src/**/*.spec.ts",
+    "src/test-setup.ts",
     "src/**/*.d.ts"
   ]
 }

@@ -12,7 +12,6 @@ out-tsc
 # Testing & Coverage
 # ================================
 coverage
-jest
 cypress
 cypress/screenshots
 cypress/videos

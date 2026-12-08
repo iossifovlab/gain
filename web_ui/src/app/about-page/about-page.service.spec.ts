@@ -23,7 +23,7 @@ describe('AboutPageService', () => {
   });
 
   it('should get about page markdown content', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of('# About page content'));
     const getResponse = service.getContent();
 
@@ -33,7 +33,7 @@ describe('AboutPageService', () => {
   });
 
   it('should get version', async() => {
-    const httpGetSpy = jest.spyOn(HttpClient.prototype, 'get');
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({version: '1.0.0'}));
     const getResponse = service.getVersion();
 

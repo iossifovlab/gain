@@ -68,7 +68,7 @@ describe('ColumnSpecifyingComponent', () => {
   });
 
   it('should map column to new name and emit the change to parent', () => {
-    const columnsEmitterSpy = jest.spyOn(component.emitColumns, 'emit');
+    const columnsEmitterSpy = vi.spyOn(component.emitColumns, 'emit');
 
     component.onSelectName('pos', 'position');
     expect(component.mappedColumns).toStrictEqual(new Map([
@@ -78,7 +78,7 @@ describe('ColumnSpecifyingComponent', () => {
   });
 
   it('should map two columns to \'pos\' and emit to parent', () => {
-    const columnsEmitterSpy = jest.spyOn(component.emitColumns, 'emit');
+    const columnsEmitterSpy = vi.spyOn(component.emitColumns, 'emit');
     component.mappedColumns = new Map([
       ['pos', 'alternative']
     ]);
@@ -99,7 +99,7 @@ describe('ColumnSpecifyingComponent', () => {
   });
 
   it('should remove selected column name for file column by selecting None option and emit to parent', () => {
-    const columnsEmitterSpy = jest.spyOn(component.emitColumns, 'emit');
+    const columnsEmitterSpy = vi.spyOn(component.emitColumns, 'emit');
     component.mappedColumns = new Map([
       ['pos', 'alternative'],
       ['chrom', 'chr'],

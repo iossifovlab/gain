@@ -20,4 +20,4 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 
 COPY web_ui/ ./
 
-CMD ["npx", "jest", "--ci"]
+CMD ["npx", "ng", "test", "--watch=false"]

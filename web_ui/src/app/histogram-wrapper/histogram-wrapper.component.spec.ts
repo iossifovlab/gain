@@ -63,7 +63,7 @@ describe('HistogramWrapperComponent', () => {
   });
 
   it('should not request histogram when the link is missing', () => {
-    const getHistogramSpy = jest.spyOn(singleAnnotationServiceMock, 'getHistogram');
+    const getHistogramSpy = vi.spyOn(singleAnnotationServiceMock, 'getHistogram');
     component.ngOnInit();
     expect(getHistogramSpy).not.toHaveBeenCalledWith();
     expect(component.histogram).toBeNull();

@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { inject, Injectable, InjectionToken } from '@angular/core';
 import {
   BehaviorSubject,
   concatWith,
@@ -17,6 +17,15 @@ import {
 import { webSocket, WebSocketSubject } from 'rxjs/webSocket';
 import { environment } from '../../../environments/environment';
 import { JobNotification, PipelineNotification } from './socket-notifications';
+
+/**
+ * Creates the socket of `SocketNotificationsService`. The default is the
+ * `webSocket()` of rxjs. A spec provides a fake factory in its place.
+ */
+export const WEB_SOCKET_FACTORY = new InjectionToken<typeof webSocket>('WEB_SOCKET_FACTORY', {
+  providedIn: 'root',
+  factory: (): typeof webSocket => webSocket,
+});
 
 /**
  * Run `resubscribe` and emit once, on the next signal of `opened$`.
@@ -46,6 +55,7 @@ export function resubscribeThenAwaitOpen(
 export class SocketNotificationsService {
   public constructor() { }
 
+  private readonly webSocketFactory = inject(WEB_SOCKET_FACTORY);
   private readonly socketNotificationsUrl = `${environment.socketPath}/notifications`;
   private socketNotifications: WebSocketSubject<object> | null = null;
   private readonly socket$ = new BehaviorSubject<WebSocketSubject<object> | null>(null);
@@ -70,7 +80,7 @@ export class SocketNotificationsService {
 
   public ensureConnected(): void {
     if (!this.socketNotifications) {
-      const socket: WebSocketSubject<object> = webSocket({
+      const socket: WebSocketSubject<object> = this.webSocketFactory({
         url: this.socketNotificationsUrl,
         openObserver: {
           // Only a confirmed connection resets the backoff counter.
