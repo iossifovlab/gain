@@ -431,6 +431,14 @@ pipeline {
                         ${CONDA_BUILDER_TAG} \
                         bash conda-builder/annotator_package.sh spliceai_annotator
                 '''
+                // Archive the packages before the publish: a failed
+                // publish makes the stage UNSTABLE, and a post success
+                // block would then skip the archive. A failed package
+                // build stops the steps above, so nothing is archived.
+                archiveArtifacts(
+                    artifacts: 'conda/spliceai_annotator/noarch/*.conda',
+                    fingerprint: true,
+                )
                 // Publish every .conda file of the spliceai output to the
                 // dev conda channel (#2604). Only a run that the root
                 // master build triggers sets PUBLISH_DEV_CHANNEL: workspace
@@ -452,14 +460,6 @@ pipeline {
                             }
                         }
                     }
-                }
-            }
-            post {
-                success {
-                    archiveArtifacts(
-                        artifacts: 'conda/spliceai_annotator/noarch/*.conda',
-                        fingerprint: true,
-                    )
                 }
             }
         }

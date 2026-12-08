@@ -461,6 +461,23 @@ def test_spliceai_publishes_in_the_steps_after_the_package_build(
     assert "SUCCESS" not in guard
 
 
+def test_spliceai_archives_the_packages_before_the_publish() -> None:
+    # A failed publish makes the stage UNSTABLE, and a `post { success }`
+    # block then does not run. The archive is in the steps, after the
+    # build of the package and before the publish, so the archive runs
+    # only for a good package and a failed publish cannot skip it.
+    stage = stage_text(SPLICEAI_JENKINSFILE, "Conda package")
+    build = stage.index("annotator_package.sh spliceai_annotator")
+    publish = stage.index("conda_dev_channel_publish.sh")
+    archive = stage.find("archiveArtifacts(", build)
+
+    assert build < archive < publish
+    assert "success {" not in stage
+    assert (
+        "artifacts: 'conda/spliceai_annotator/noarch/*.conda'"
+        in stage[archive:publish])
+
+
 def test_spliceai_declares_publish_dev_channel_off_by_default() -> None:
     block = parameters_block(SPLICEAI_JENKINSFILE)
 
