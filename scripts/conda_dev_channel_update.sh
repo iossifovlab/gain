@@ -8,7 +8,6 @@
 set -euo pipefail
 
 channel=${1:?usage: conda_dev_channel_update.sh <channel-dir> [<index-command>]}
-noarch="$channel/noarch"
 max_age_days=30
 
 # Delete each .conda file in noarch/ that is older than max_age_days,
@@ -52,7 +51,7 @@ default_index() {
             && /tmp/ri/bin/rattler-index fs --force /work'
 }
 
-mkdir -p "$noarch"
+mkdir -p "$channel/noarch"
 channel=$(cd "$channel" && pwd -P)
 noarch="$channel/noarch"
 
