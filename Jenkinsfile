@@ -1027,6 +1027,21 @@ pipeline {
                                     -c conda-forge -c bioconda
                             cp conda/core/noarch/*.conda dist/conda/
                         '''
+                        // Publish gain-core to the dev conda channel, as
+                        // 'Conda packages' does (#2602).
+                        script {
+                            if (env.BRANCH_NAME == 'master') {
+                                catchError(
+                                    buildResult: 'UNSTABLE',
+                                    stageResult: 'UNSTABLE',
+                                    message: 'dev conda channel publish failed',
+                                ) {
+                                    sshagent(credentials: ['wheels-seqpipe-ssh-key']) {
+                                        sh 'bash scripts/conda_dev_channel_publish.sh dist/conda/gain-core-*.conda'
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1363,6 +1378,29 @@ pipeline {
                                 bash conda-builder/verify_packages.sh \
                                     core demo_annotator
                         '''
+                        // Publish to the dev conda channel
+                        // https://wheels.seqpipe.org/conda-dev (#2602).
+                        // The step runs only when the build above passed,
+                        // and it does not test the build result: a build
+                        // that a lint finding marks UNSTABLE publishes too,
+                        // because gpf copies the gain wheel of
+                        // lastSuccessful(), which includes UNSTABLE builds.
+                        // A failed publish marks the build UNSTABLE: the
+                        // channel is for dev use, so a host problem must
+                        // not make a good build red.
+                        script {
+                            if (env.BRANCH_NAME == 'master') {
+                                catchError(
+                                    buildResult: 'UNSTABLE',
+                                    stageResult: 'UNSTABLE',
+                                    message: 'dev conda channel publish failed',
+                                ) {
+                                    sshagent(credentials: ['wheels-seqpipe-ssh-key']) {
+                                        sh 'bash scripts/conda_dev_channel_publish.sh dist/conda/gain-core-*.conda dist/conda/gain-demo-annotator-*.conda'
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
         
