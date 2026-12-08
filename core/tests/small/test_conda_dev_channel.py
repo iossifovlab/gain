@@ -40,6 +40,24 @@ def make_file(path: pathlib.Path, age_days: float) -> pathlib.Path:
     return path
 
 
+def has_update_tools() -> bool:
+    """Tell if the host has the GNU find and the flock of the update script.
+
+    macOS has a BSD find without ``-printf`` and no ``flock``.
+    """
+    find = shutil.which("find")
+    if shutil.which("flock") is None or find is None:
+        return False
+    version = subprocess.run(
+        [find, "--version"], capture_output=True, text=True, check=False)
+    return version.returncode == 0 and "GNU" in version.stdout
+
+
+needs_update_tools = pytest.mark.skipif(
+    not has_update_tools(),
+    reason="the update script needs GNU find and flock")
+
+
 @pytest.fixture
 def channel(tmp_path: pathlib.Path) -> pathlib.Path:
     result = tmp_path / "conda-dev"
@@ -62,12 +80,13 @@ def noarch_names(channel: pathlib.Path) -> set[str]:
     return {p.name for p in (channel / "noarch").iterdir()}
 
 
+@needs_update_tools
 def test_update_deletes_conda_files_older_than_30_days(
     channel: pathlib.Path, tmp_path: pathlib.Path,
 ) -> None:
     noarch = channel / "noarch"
-    make_file(noarch / "gain-demo-annotator-2026.10.1-py_0.conda", 40)
-    make_file(noarch / "gain-demo-annotator-2026.11.1-py_0.conda", 20)
+    make_file(noarch / "gain-demo-annotator-2026.10.1-py_0.conda", 31)
+    make_file(noarch / "gain-demo-annotator-2026.11.1-py_0.conda", 29)
     make_file(noarch / "gain-demo-annotator-2026.12.1-py_0.conda", 1)
 
     result = run_update(channel, tmp_path / "index.log")
@@ -79,6 +98,7 @@ def test_update_deletes_conda_files_older_than_30_days(
     }
 
 
+@needs_update_tools
 def test_update_keeps_the_newest_file_of_each_package_name(
     channel: pathlib.Path, tmp_path: pathlib.Path,
 ) -> None:
@@ -97,6 +117,28 @@ def test_update_keeps_the_newest_file_of_each_package_name(
     }
 
 
+@needs_update_tools
+def test_update_keeps_the_file_with_the_newest_mtime_not_the_last_name(
+    channel: pathlib.Path, tmp_path: pathlib.Path,
+) -> None:
+    # A rebuild of an older version has the newest mtime, and the dev
+    # versions .dev9 and .dev10 sort the wrong way as text.
+    noarch = channel / "noarch"
+    make_file(noarch / "gain-core-2026.12.1.dev10-py_0.conda", 50)
+    make_file(noarch / "gain-core-2026.12.1.dev9-py_0.conda", 40)
+    make_file(noarch / "gain-demo-annotator-2026.12.1-py_0.conda", 45)
+    make_file(noarch / "gain-demo-annotator-2026.10.1-py_0.conda", 35)
+
+    result = run_update(channel, tmp_path / "index.log")
+
+    assert result.returncode == 0, result.stderr
+    assert noarch_names(channel) == {
+        "gain-core-2026.12.1.dev9-py_0.conda",
+        "gain-demo-annotator-2026.10.1-py_0.conda",
+    }
+
+
+@needs_update_tools
 def test_update_deletes_only_conda_files_in_noarch(
     channel: pathlib.Path, tmp_path: pathlib.Path,
 ) -> None:
@@ -122,6 +164,7 @@ def test_update_deletes_only_conda_files_in_noarch(
     assert all(path.exists() for path in outside)
 
 
+@needs_update_tools
 def test_update_creates_the_lock_file(
     channel: pathlib.Path, tmp_path: pathlib.Path,
 ) -> None:
@@ -131,6 +174,7 @@ def test_update_creates_the_lock_file(
     assert (channel / ".lock").is_file()
 
 
+@needs_update_tools
 def test_update_runs_the_index_command_one_time(
     channel: pathlib.Path, tmp_path: pathlib.Path,
 ) -> None:

@@ -35,7 +35,11 @@ prune() {
 # the wheel host has docker and no conda tooling. The stock micromamba
 # image has no rattler-index, so the command installs it first. The tag
 # is the one of conda-builder/Dockerfile. The container runs as the ssh
-# user, so the index files belong to that user.
+# user, so the index files belong to that user. The rattler-index version
+# is pinned, so a new conda-forge release does not run on the host
+# unreviewed. --force rebuilds repodata.json from every file: a rebuild of
+# one commit overwrites a .conda file under the same name, and an
+# incremental run would keep the old checksum of that file.
 default_index() {
     docker run --rm \
         --user "$(id -u):$(id -g)" \
@@ -43,8 +47,9 @@ default_index() {
         -e MAMBA_ROOT_PREFIX=/tmp/mamba \
         -v "$1":/work \
         mambaorg/micromamba:2.3.2 \
-        sh -c 'micromamba create -y -p /tmp/ri -c conda-forge rattler-index \
-            && /tmp/ri/bin/rattler-index fs /work'
+        sh -c 'micromamba create -y -p /tmp/ri -c conda-forge \
+                "rattler-index==0.34.12" \
+            && /tmp/ri/bin/rattler-index fs --force /work'
 }
 
 mkdir -p "$noarch"
