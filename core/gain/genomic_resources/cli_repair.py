@@ -1,0 +1,292 @@
+"""The narrowed repair of ``grr_manage repo-repair``.
+
+In a git work tree a repair checks only the resources that changed since
+the repair baseline. The repair baseline is a JSON file in the ``.grr``
+directory at the root of the GRR. It holds the HEAD commit, the gain
+version and the templates digest of the last successful repair, and the
+resources that the repair could not build because their DVC payload was
+not in the checkout.
+
+A narrowed repair picks three groups of resources:
+
+* each resource that holds a path that git reports as changed: the diff
+  from the baseline commit to HEAD, and the uncommitted and the untracked
+  files of the work tree;
+* each resource whose ``reference_genome`` label names a picked genome;
+* each unbuilt resource of the baseline.
+
+A path inside a ``.grr`` directory is not a change, and a path that no
+resource holds picks nothing. A narrowed repair trusts git: a data edit
+that git cannot see needs ``--full``.
+
+The repair is full with ``--full``, ``--force`` or ``--without-dvc``,
+outside a git work tree, when ``git`` is not on ``PATH`` and when no
+baseline can be used.
+"""
+import dataclasses
+import json
+import pathlib
+import shutil
+import subprocess
+from collections.abc import Iterable, Sequence
+
+from gain import __version__, logging
+from gain.genomic_resources.fsspec_errors import GRR_INTERNAL_DIR
+from gain.genomic_resources.fsspec_protocol import FsspecReadWriteProtocol
+from gain.genomic_resources.repository import (
+    GenomicResource,
+    ReadWriteRepositoryProtocol,
+)
+from gain.genomic_resources.utils import read_resource_id_label
+from gain.templates import templates_digest
+
+logger = logging.getLogger("grr_manage")
+
+REPAIR_BASELINE_FILE_NAME = "repair_baseline.json"
+
+
+@dataclasses.dataclass(frozen=True)
+class RepairBaseline:
+    """What the last successful repair of a GRR in a git work tree saw.
+
+    Attributes
+    ----------
+    commit
+        The HEAD commit of the work tree when the repair started.
+    gain_version
+        The version of gain that ran the repair.
+    templates_digest
+        The digest of the page templates, see ``templates_digest``.
+    unbuilt
+        The ids of the resources that the repair could not build, because
+        their DVC payload was not in the checkout.
+    """
+
+    commit: str
+    gain_version: str
+    templates_digest: str
+    unbuilt: tuple[str, ...] = ()
+
+
+def baseline_path(root: pathlib.Path) -> pathlib.Path:
+    """Return the path of the repair baseline of the GRR at ``root``."""
+    return root / GRR_INTERNAL_DIR / REPAIR_BASELINE_FILE_NAME
+
+
+def read_baseline(root: pathlib.Path) -> RepairBaseline | None:
+    """Read the repair baseline of the GRR at ``root``.
+
+    Return ``None`` when there is no baseline. Raise ``ValueError`` when
+    the file cannot be read as a baseline.
+    """
+    path = baseline_path(root)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return RepairBaseline(
+            commit=str(data["commit"]),
+            gain_version=str(data["gain_version"]),
+            templates_digest=str(data["templates_digest"]),
+            unbuilt=tuple(str(item) for item in data["unbuilt"]))
+    except (OSError, TypeError, KeyError, json.JSONDecodeError) as err:
+        raise ValueError(f"cannot read {path}: {err}") from err
+
+
+def write_baseline(root: pathlib.Path, baseline: RepairBaseline) -> None:
+    """Write ``baseline`` as the repair baseline of the GRR at ``root``."""
+    path = baseline_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f"{path.name}.tmp")
+    temp.write_text(
+        json.dumps(dataclasses.asdict(baseline), indent=2) + "\n",
+        encoding="utf-8")
+    temp.replace(path)
+
+
+@dataclasses.dataclass(frozen=True)
+class RepairPlan:
+    """The resources that a repair checks, and where it saves its baseline.
+
+    Attributes
+    ----------
+    resources
+        The picked resources, in the order of the scan of the GRR.
+    root
+        The root directory of a GRR in a git work tree, or ``None``: then
+        the repair writes no baseline.
+    head
+        The HEAD commit of the work tree when the repair started.
+    """
+
+    resources: Sequence[GenomicResource]
+    root: pathlib.Path | None = None
+    head: str | None = None
+
+    def save_baseline(self, unbuilt: Iterable[str]) -> None:
+        """Save the baseline of a repair that ended consistent."""
+        if self.root is None or self.head is None:
+            return
+        write_baseline(self.root, RepairBaseline(
+            commit=self.head,
+            gain_version=__version__,
+            templates_digest=templates_digest(),
+            unbuilt=tuple(sorted(set(unbuilt)))))
+
+
+class _GitError(Exception):
+    """A git command failed."""
+
+
+def _git(git: str, root: pathlib.Path, *args: str) -> str:
+    result = subprocess.run(
+        [git, "-C", str(root), *args],
+        capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise _GitError(
+            f"git {' '.join(args)} exited with {result.returncode}: "
+            f"{result.stderr.strip()}")
+    return result.stdout
+
+
+def _is_ancestor(git: str, root: pathlib.Path, commit: str) -> bool:
+    result = subprocess.run(
+        [git, "-C", str(root), "merge-base", "--is-ancestor", commit, "HEAD"],
+        capture_output=True, text=True, check=False)
+    return result.returncode == 0
+
+
+def _changed_paths(
+    git: str, root: pathlib.Path, commit: str,
+) -> set[str]:
+    """Return the changed paths under ``root``, relative to ``root``."""
+    outputs = [
+        _git(git, root, "diff", "--name-only", "-z", "--no-renames",
+             "--relative", commit, "HEAD"),
+        _git(git, root, "diff", "--name-only", "-z", "--no-renames",
+             "--relative", "HEAD"),
+        _git(git, root, "ls-files", "--others", "--exclude-standard", "-z"),
+    ]
+    return {
+        path for output in outputs for path in output.split("\0") if path}
+
+
+def _resources_of_paths(
+    paths: Iterable[str], resources: Sequence[GenomicResource],
+) -> set[str]:
+    """Return the full ids of the resources that hold ``paths``."""
+    by_dir = {res.get_full_id(): res for res in resources}
+    picked: set[str] = set()
+    for path in paths:
+        parts = path.split("/")
+        if GRR_INTERNAL_DIR in parts:
+            continue
+        for end in range(len(parts) - 1, 0, -1):
+            res_dir = "/".join(parts[:end])
+            if res_dir in by_dir:
+                picked.add(res_dir)
+                break
+    return picked
+
+
+def _genome_dependents(
+    picked: set[str], resources: Sequence[GenomicResource],
+) -> set[str]:
+    """Return the resources whose ``reference_genome`` names a picked
+    genome."""
+    genomes = {
+        res.resource_id for res in resources
+        if res.get_full_id() in picked and res.get_type() == "genome"}
+    if not genomes:
+        return set()
+    return {
+        res.get_full_id() for res in resources
+        if read_resource_id_label(res, "reference_genome") in genomes}
+
+
+def _local_root(proto: ReadWriteRepositoryProtocol) -> pathlib.Path | None:
+    if isinstance(proto, FsspecReadWriteProtocol) and proto.scheme == "file":
+        return pathlib.Path(proto.root_path)
+    return None
+
+
+def _full(
+    resources: Sequence[GenomicResource], reason: str,
+    root: pathlib.Path | None = None, head: str | None = None,
+) -> RepairPlan:
+    logger.info("repair mode: full (%s)", reason)
+    return RepairPlan(resources, root, head)
+
+
+def plan_repair(
+    proto: ReadWriteRepositoryProtocol,
+    resources: Sequence[GenomicResource], *,
+    full_reason: str | None,
+) -> RepairPlan:
+    """Pick the resources that ``repo-repair`` checks.
+
+    ``resources`` are all the resources of the GRR. ``full_reason`` names
+    the option that asks for a full repair, or is ``None``.
+    """
+    root = _local_root(proto)
+    if root is None:
+        return _full(resources, "the GRR is not a local directory")
+    git = shutil.which("git")
+    if git is None:
+        return _full(resources, "git is not on PATH")
+    try:
+        if _git(git, root, "rev-parse", "--is-inside-work-tree").strip() \
+                != "true":
+            return _full(resources, "the GRR is not in a git work tree")
+    except _GitError:
+        return _full(resources, "the GRR is not in a git work tree")
+    try:
+        head = _git(git, root, "rev-parse", "--verify", "HEAD").strip()
+    except _GitError:
+        return _full(resources, "the git work tree has no commit")
+    if full_reason is not None:
+        return _full(resources, full_reason, root, head)
+    try:
+        baseline = read_baseline(root)
+    except ValueError as err:
+        logger.warning("%s", err)
+        return _full(resources, "the repair baseline cannot be read",
+                     root, head)
+    if baseline is None:
+        return _full(resources, "no repair baseline", root, head)
+    reason = _baseline_mismatch(git, root, baseline)
+    if reason is not None:
+        return _full(resources, reason, root, head)
+    try:
+        paths = _changed_paths(git, root, baseline.commit)
+    except _GitError as err:
+        logger.warning("%s", err)
+        return _full(resources, "git cannot list the changed files",
+                     root, head)
+
+    picked = _resources_of_paths(paths, resources)
+    picked |= _genome_dependents(picked, resources)
+    unbuilt = set(baseline.unbuilt)
+    selected = [
+        res for res in resources
+        if res.get_full_id() in picked or res.resource_id in unbuilt]
+    logger.info(
+        "repair mode: narrowed against %s, picked %d of %d resources",
+        baseline.commit, len(selected), len(resources))
+    logger.debug(
+        "picked resources: %s",
+        ", ".join(res.get_full_id() for res in selected))
+    return RepairPlan(selected, root, head)
+
+
+def _baseline_mismatch(
+    git: str, root: pathlib.Path, baseline: RepairBaseline,
+) -> str | None:
+    """Return why ``baseline`` cannot narrow a repair, or ``None``."""
+    if not _is_ancestor(git, root, baseline.commit):
+        return "the baseline commit is not an ancestor of HEAD"
+    if baseline.gain_version != __version__:
+        return "the gain version differs from the baseline"
+    if baseline.templates_digest != templates_digest():
+        return "the templates digest differs from the baseline"
+    return None

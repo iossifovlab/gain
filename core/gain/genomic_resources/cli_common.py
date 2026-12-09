@@ -67,12 +67,19 @@ class CommandResult:
     not reported by the protocol, so a new write site on a
     resource-scoped path must set it, or the note silently stops firing
     for that write.
+
+    ``unbuilt`` is not an outcome either: the ids of the resources whose
+    derived files are out of date and whose DVC payload is not in the
+    checkout (``DerivedFilesState.PAYLOAD_ABSENT``). A real run leaves
+    them as they are and does not fail on them. ``repo-repair`` keeps
+    them in its repair baseline, so the next repair checks them again.
     """
 
     needs_update: int = 0
     failed: frozenset[str] = frozenset()
     repo_failed: bool = False
     wrote: bool = False
+    unbuilt: frozenset[str] = frozenset()
 
     @property
     def has_failures(self) -> bool:

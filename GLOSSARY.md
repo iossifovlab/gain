@@ -113,8 +113,24 @@ pages again only when the fingerprint differs or `--force` is given. The
 `repo-info` and `resource-info` commands ignore the fingerprint and always
 render the pages. A new version of gain does not change the fingerprint by
 itself: if the new code changes what the pages show, the operator renders
-them again with `--force` or `repo-info`.
+them again with `--force` or `repo-info`. A **narrowed repair** checks the
+fingerprint only of the resources that it picks.
 _Avoid_: info hash, page hash
+
+**Narrowed repair**:
+A repair that checks only three groups of resources. The first group is the
+resources that git reports as changed since the **repair baseline**. The
+second group is the resources whose info pages read a changed resource. The
+third group is the resources that the last run could not build.
+_Avoid_: incremental repair, git repair, fast repair
+
+**Full repair**:
+A repair that checks every resource. It runs with `--full`, `--force` or
+`--without-dvc`, outside a git work tree, or when no baseline can be used.
+
+**Repair baseline**:
+The commit, the gain version, the templates digest and the unbuilt resources
+that the last successful repair saved in `.grr/`.
 
 **Column vocabulary**:
 The set of column names one GRR's **search index** publishes. It is

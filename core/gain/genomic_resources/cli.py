@@ -38,6 +38,7 @@ from gain.genomic_resources.cli_manifest import (
     _run_repo_manifest_command,
     _run_resource_manifest_command,
 )
+from gain.genomic_resources.cli_repair import plan_repair
 from gain.genomic_resources.cli_stats import (
     _run_repo_stats_command,
     _run_resource_stats_command,
@@ -156,7 +157,9 @@ _STATS_INFO_REPAIR_COMMANDS: dict[str, tuple[str, bool]] = {
     "resource-info": (
         "Build the index.html for the specific resource", True),
     "repo-repair": (
-        "Update/rebuild manifest and histograms whole GRR", False),
+        ("Update/rebuild manifest and histograms whole GRR. In a git work "
+         "tree, check only the resources that changed since the last "
+         "repair; --full checks every resource"), False),
     "resource-repair": (
         "Update/rebuild manifest and histograms for a resource", True),
 }
@@ -172,6 +175,15 @@ def _configure_stats_info_repair_subparser(
     _add_dry_run_and_force_parameters_group(parser)
     _add_dvc_parameters_group(parser)
     _add_hist_parameters_group(parser)
+    if name == "repo-repair":
+        parser.add_argument(
+            "--full", default=False, action="store_true",
+            help="check every resource of the GRR. Without it, a repair "
+            "of a GRR in a git work tree checks only the resources that "
+            "git reports as changed since the last successful repair, "
+            "the scores whose reference genome changed and the resources "
+            "that the last repair could not build. A data edit that git "
+            "cannot see needs --full")
     VerbosityConfiguration.set_arguments(parser)
 
     TaskGraphCli.add_arguments(
@@ -298,10 +310,30 @@ def cli_manage(cli_args: list[str] | None = None) -> None:
             f"{proto.proto_id} ({proto.scheme}) is read only")
 
     resources = _resolve_resources(command, proto, repo_url, args)
+    plan = None
+    if command == "repo-repair":
+        plan = plan_repair(
+            proto, resources, full_reason=_full_repair_reason(args))
+        resources = plan.resources
 
-    _exit_with(
-        _run_management_command(repo, proto, resources, repo_url, **vars(args)),
-        repo_url)
+    result = _run_management_command(
+        repo, proto, resources, repo_url, **vars(args))
+    _exit_with(result, repo_url)
+    # Only a run that ended consistent gets here: _exit_with exits on any
+    # failure and on a dry run that found work to do.
+    if plan is not None and not args.dry_run:
+        plan.save_baseline(result.unbuilt)
+
+
+def _full_repair_reason(args: argparse.Namespace) -> str | None:
+    """Name the option that asks ``repo-repair`` to check every resource."""
+    if args.full:
+        return "--full"
+    if args.force:
+        return "--force"
+    if not args.use_dvc:
+        return "--without-dvc"
+    return None
 
 
 def _run_management_command(
