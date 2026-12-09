@@ -23,9 +23,10 @@ A narrowed repair picks four groups of resources:
 
 A changed ``.gitignore`` picks each resource under its directory, and a
 changed ``.gitignore`` above the root of the GRR picks each resource. A path
-inside a ``.grr`` directory is not a change, and another path that no
-resource holds picks nothing. A narrowed repair trusts git: a data edit
-that git cannot see needs ``--full``.
+inside a ``.grr`` directory is not a change. Another path that no
+resource holds picks nothing, unless the path is gone from the work tree:
+a gone path can name a deleted resource. A narrowed repair trusts git: a
+data edit that git cannot see needs ``--full``.
 
 The repair is full with ``--full``, ``--force`` or ``--without-dvc``,
 outside a git work tree, when git ignores the GRR, when ``git`` is not on
@@ -297,19 +298,22 @@ def _resources_of_paths(
 
 
 def _missing_resource_ids(
-    paths: Iterable[str], resources: Sequence[GenomicResource],
+    root: pathlib.Path, paths: Iterable[str],
+    resources: Sequence[GenomicResource],
 ) -> set[tuple[str, tuple[int, ...]]]:
-    """Return the ids that a path held by no current resource can name.
+    """Return the ids that a gone path held by no current resource can
+    name.
 
-    A deleted or a moved resource leaves such paths. Each parent directory
-    of the path is a candidate: an id and a version, ``(0,)`` for a
-    directory without a version suffix.
+    A deleted or a moved resource leaves such paths. A path that is still
+    in the work tree under ``root`` names no deleted resource. Each parent
+    directory of a gone path is a candidate: an id and a version, ``(0,)``
+    for a directory without a version suffix.
     """
     full_ids = {res.get_full_id() for res in resources}
     candidates: set[tuple[str, tuple[int, ...]]] = set()
     for path in paths:
         parts = path.split("/")
-        if GRR_INTERNAL_DIR in parts:
+        if GRR_INTERNAL_DIR in parts or os.path.lexists(root / path):
             continue
         dirs = ["/".join(parts[:end]) for end in range(len(parts))]
         if any(res_dir in full_ids for res_dir in dirs):
@@ -360,8 +364,16 @@ def _genome_dependents(
 
 
 def _has_page_fingerprint(res: GenomicResource) -> bool:
-    """Tell if the info pages of ``res`` follow a page fingerprint."""
-    builder = get_resource_implementation_builder(res.get_type())
+    """Tell if the info pages of ``res`` follow a page fingerprint.
+
+    A resource whose type has no implementation that the lookup can find
+    gets ``False``: the repair then picks it with any change, and the
+    repair of the resource reports the failure.
+    """
+    try:
+        builder = get_resource_implementation_builder(res.get_type())
+    except Exception:  # ruff: ignore[blind-except] -- a bad type in a config
+        return False
     return bool(getattr(builder, "page_fingerprint_enabled", True))
 
 
@@ -435,7 +447,7 @@ def plan_repair(
 
     paths.update(baseline.uncommitted)
     picked = _resources_of_paths(paths, resources)
-    gone = _missing_resource_ids(paths, resources)
+    gone = _missing_resource_ids(root, paths, resources)
     picked |= _genome_dependents(picked, gone, resources)
     picked.update(
         res.get_full_id() for res in resources

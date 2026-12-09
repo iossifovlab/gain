@@ -45,7 +45,9 @@ them.
   label with a version, for example `genome(1.0)`, names only that version. A
   label without a version names each version of the genome.
 - A deleted resource is a change: a changed path that no current resource
-  holds names a deleted or a moved resource.
+  holds and that is gone from the work tree names a deleted or a moved
+  resource. A changed path that is still in the work tree, for example
+  `docs/readme.md`, names no resource.
 - A kind can set `page_fingerprint_enabled = False`, for example an
   annotation pipeline. The repair picks each resource of such a kind when it
   picks a resource, or when a changed path belonged to a deleted resource.

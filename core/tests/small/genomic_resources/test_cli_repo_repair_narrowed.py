@@ -731,3 +731,50 @@ def test_a_genome_that_changes_its_type_picks_the_scores_that_name_it(
     mode_of_any_exit(repaired_grr, caplog)
 
     assert picked_ids(caplog) == ["g1", "s1"]
+
+
+def a_grr_with_a_pipeline(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Build the fixture GRR plus a pipeline, which has no page
+    fingerprint."""
+    root = build_grr(tmp_path / "grr")
+    (
+        a_grr()
+        .with_resource(
+            "pipeline",
+            an_annotation_pipeline().with_annotator("position_score", "s1"))
+        .build_repo(tmp_path / "second")
+    )
+    shutil.copytree(tmp_path / "second" / "pipeline", root / "pipeline")
+    return root
+
+
+def test_an_edit_of_a_file_in_a_directory_of_no_resource_picks_nothing(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    root = a_grr_with_a_pipeline(tmp_path)
+    readme = root / "docs" / "readme.md"
+    readme.parent.mkdir()
+    readme.write_text("first\n")
+    settled_grr(root, caplog)
+    settled = repair(root, caplog)
+    readme.write_text("second\n")
+
+    mode = repair(root, caplog)
+
+    assert picked(settled) == 0
+    assert picked(mode) == 0
+
+
+def test_a_config_with_an_unhashable_type_still_repairs_the_others(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    score = repaired_grr / "s1" / "genomic_resource.yaml"
+    score.write_text(
+        score.read_text().replace(
+            "meta:\n", "meta:\n  summary: edited score\n"))
+    config = repaired_grr / "basic" / "genomic_resource.yaml"
+    config.write_text("type: [position_score]\n")
+
+    mode_of_any_exit(repaired_grr, caplog)
+
+    assert picked_ids(caplog) == ["basic", "s1"]
