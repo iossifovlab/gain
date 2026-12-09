@@ -177,31 +177,46 @@ def _git(git: str, root: pathlib.Path, *args: str) -> str:
     return result.stdout
 
 
-def _is_ancestor(git: str, root: pathlib.Path, commit: str) -> bool:
+def _git_succeeds(git: str, root: pathlib.Path, *args: str) -> bool:
     result = subprocess.run(
-        [git, "-C", str(root), "merge-base", "--is-ancestor", commit, "HEAD"],
+        [git, "-C", str(root), *args],
         capture_output=True, text=True, check=False)
     return result.returncode == 0
+
+
+def _is_ancestor(git: str, root: pathlib.Path, commit: str) -> bool:
+    return _git_succeeds(
+        git, root, "merge-base", "--is-ancestor", commit, "HEAD")
 
 
 def _is_ignored(git: str, root: pathlib.Path) -> bool:
-    result = subprocess.run(
-        [git, "-C", str(root), "check-ignore", "-q", "."],
-        capture_output=True, text=True, check=False)
-    return result.returncode == 0
+    return _git_succeeds(git, root, "check-ignore", "-q", ".")
+
+
+def _git_changes(
+    git: str, root: pathlib.Path, commit: str, *diff_options: str,
+    specs: Sequence[str] = (),
+) -> list[str]:
+    """Return the NUL-separated outputs of the three git change queries.
+
+    They are the diff from ``commit`` to HEAD, the uncommitted changes and
+    the untracked files, each limited to the pathspecs ``specs``.
+    """
+    tail = ("--", *specs) if specs else ()
+    diff = ("diff", "--name-only", "-z", "--no-renames", *diff_options)
+    return [
+        _git(git, root, *diff, commit, "HEAD", *tail),
+        _git(git, root, *diff, "HEAD", *tail),
+        _git(git, root, "ls-files", "--others", "--exclude-standard", "-z",
+             *tail),
+    ]
 
 
 def _changed_paths(
     git: str, root: pathlib.Path, commit: str,
 ) -> set[str]:
     """Return the changed paths under ``root``, relative to ``root``."""
-    outputs = [
-        _git(git, root, "diff", "--name-only", "-z", "--no-renames",
-             "--relative", commit, "HEAD"),
-        _git(git, root, "diff", "--name-only", "-z", "--no-renames",
-             "--relative", "HEAD"),
-        _git(git, root, "ls-files", "--others", "--exclude-standard", "-z"),
-    ]
+    outputs = _git_changes(git, root, commit, "--relative")
     paths = {
         path for output in outputs for path in output.split("\0") if path}
     if _ancestor_gitignore_changed(git, root, commit):
@@ -221,15 +236,8 @@ def _ancestor_gitignore_changed(
         for end in range(len(parts))]
     if not specs:
         return False
-    outputs = [
-        _git(git, root, "diff", "--name-only", "--no-renames",
-             commit, "HEAD", "--", *specs),
-        _git(git, root, "diff", "--name-only", "--no-renames",
-             "HEAD", "--", *specs),
-        _git(git, root, "ls-files", "--others", "--exclude-standard",
-             "--", *specs),
-    ]
-    return any(output.strip() for output in outputs)
+    outputs = _git_changes(git, root, commit, specs=specs)
+    return any(output.strip("\0\n") for output in outputs)
 
 
 def _resources_of_paths(
