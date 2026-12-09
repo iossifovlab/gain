@@ -8,13 +8,20 @@
 # installed), so build time and image size are proportionally large there.
 # TensorFlow has no Python 3.14 wheels, so the 3.14 matrix cell builds with
 #     --build-arg PYTHON_IMAGE=python:3.14-slim --build-arg TENSORFLOW=0
-# and runs the ONNX-only suite.
+# and runs the suite without the TensorFlow checks.
+#
+# TORCH (default 1) adds the `torch` extra, the PyTorch backend (ADR 0047),
+# as a CPU build from the PyTorch CPU index. PyTorch has Python 3.14 wheels,
+# so every cell builds with it. An image built with --build-arg TORCH=0 sets
+# SPLICEAI_EXPECT_NO_TORCH=1, so its PyTorch checks skip rather than fail.
 
 # syntax=docker/dockerfile:1.7
 ARG PYTHON_IMAGE=python:3.13-slim
-FROM ${PYTHON_IMAGE}
+ARG TORCH=1
+FROM ${PYTHON_IMAGE} AS build
 
 ARG TENSORFLOW=1
+ARG TORCH
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.3 /uv /uvx /usr/local/bin/
 
@@ -58,15 +65,26 @@ COPY core/gain/ ./core/gain/
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --package gain-spliceai-annotator --group dev --frozen --no-install-project \
-        $([ "$TENSORFLOW" = 1 ] && echo --extra tensorflow)
+        $([ "$TENSORFLOW" = 1 ] && echo --extra tensorflow) \
+        $([ "$TORCH" = 1 ] && echo --extra torch)
 
 COPY spliceai_annotator/ ./spliceai_annotator/
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --package gain-spliceai-annotator --group dev --frozen \
-        $([ "$TENSORFLOW" = 1 ] && echo --extra tensorflow)
+        $([ "$TENSORFLOW" = 1 ] && echo --extra tensorflow) \
+        $([ "$TORCH" = 1 ] && echo --extra torch)
 
 ENV PATH="/workspace/.venv/bin:$PATH"
 WORKDIR /workspace/spliceai_annotator
 
 CMD ["pytest", "-v", "tests/"]
+
+# The final stage follows TORCH. An ENV cannot depend on the value of a
+# build argument, so the stage of TORCH=0 sets the flag of the PyTorch gate.
+FROM build AS torch-1
+
+FROM build AS torch-0
+ENV SPLICEAI_EXPECT_NO_TORCH=1
+
+FROM torch-${TORCH}

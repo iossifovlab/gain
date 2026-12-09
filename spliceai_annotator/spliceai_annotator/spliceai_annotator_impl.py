@@ -7,18 +7,22 @@ from `spliceai_models`. It then predicts and closes through the module of its
 own backend. This module is the only place that maps a backend name to a
 runtime.
 
-Three backends ship:
+Four backends ship:
 
 * ``onnx`` (default) -- the five converted ``.onnx`` artifacts under ONNX
   Runtime, a required dependency;
 * ``onnx-fused`` (opt-in) -- one ONNX Runtime session of
   ``models/spliceai_fused.onnx``, which holds the same five members and
-  their mean in one graph; and
+  their mean in one graph;
 * ``tensorflow`` -- the five ``.h5`` files, unchanged. TensorFlow is an
   optional install (``mamba install gain-spliceai-annotator-tensorflow`` or
   ``pip install gain-spliceai-annotator[tensorflow]``). An annotator that
   chooses this backend without TensorFlow raises ``ImportError`` naming those
-  installs when it opens, never a silent fallback to ONNX.
+  installs when it opens, never a silent fallback to ONNX;
+* ``torch`` -- the five ``.pt`` files under PyTorch, on the CPU. PyTorch is
+  an optional install (``mamba install gain-spliceai-annotator-torch`` or
+  ``pip install gain-spliceai-annotator[torch]``), with the same
+  ``ImportError`` rule as ``tensorflow``.
 
 The ``backend:`` key of the annotator config chooses the backend. When the key
 is not set, the ``SPLICEAI_BACKEND`` environment variable applies, and when
@@ -47,6 +51,7 @@ SPLICEAI_BACKENDS = {
     "tensorflow": ".spliceai_backend_tensorflow",
     "onnx": ".spliceai_backend_onnx",
     "onnx-fused": ".spliceai_backend_onnx_fused",
+    "torch": ".spliceai_backend_torch",
 }
 
 #: Backend name -> the models of that backend, loaded once for the process.

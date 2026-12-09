@@ -43,6 +43,15 @@ dynamic = ["version"]
 tensorflow = [
     "tensorflow>=2.18",
 ]
+# The PyTorch backend: `pip install gain-spliceai-annotator[torch]`. It
+# runs the committed `.pt` files (ADR 0047). uv takes `torch` from the
+# PyTorch CPU index below. The floor is the torch version that exported
+# the `.pt` files (`scripts/convert_models_to_torch.py`): an older torch
+# may not read the archive. Raise it when the files are exported again;
+# tests/test_torch_floor.py checks it.
+torch = [
+    "torch>=2.15",
+]
 
 [project.urls]
 Homepage = "https://github.com/IossifovLab/gain"

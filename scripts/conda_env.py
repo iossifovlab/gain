@@ -48,6 +48,8 @@ CONDA_NAMES: Mapping[str, str] = MappingProxyType({
     "dask": "dask-core",
     "docker": "docker-py",
     "matplotlib": "matplotlib-base",
+    # conda-forge packages PyTorch as `pytorch`; PyPI calls it `torch`.
+    "torch": "pytorch",
 })
 
 #: Canonical PyPI name -> why it is installed by pip rather than conda.
@@ -128,9 +130,11 @@ OUTPUTS = (
     ),
     plugin_output("demo_annotator", "demo"),
     plugin_output("vep_annotator", "vep"),
-    # The dev env carries the optional TensorFlow backend: its tests and
-    # the .h5 -> .onnx equivalence check need it (ADR 0042).
-    plugin_output("spliceai_annotator", "spliceai", extras=("tensorflow",)),
+    # The dev env carries the optional TensorFlow and PyTorch backends:
+    # their tests and the .h5 -> .onnx and .h5 -> .pt equivalence checks
+    # need them (ADR 0047).
+    plugin_output(
+        "spliceai_annotator", "spliceai", extras=("tensorflow", "torch")),
 )
 
 

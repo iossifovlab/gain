@@ -23,6 +23,7 @@ from spliceai_annotator.utils import one_hot_encode
 from spliceai_annotator import spliceai_annotator_impl as impl
 from spliceai_annotator.spliceai_annotator import SpliceAIAnnotator
 from tests.tensorflow_gate import require_tensorflow
+from tests.torch_gate import require_torch
 
 # The narrowest window the CNN accepts: it crops 10000 positions, so
 # `distance=0` gives 10000 + 2*0 + 1 in and a single position out.
@@ -50,6 +51,11 @@ def load_tensorflow_backend() -> ModuleType:
     """
     return require_tensorflow(
         lambda: impl.load_spliceai_backend("tensorflow"))
+
+
+def load_torch_backend() -> ModuleType:
+    """Load the PyTorch backend; skip only where its absence is expected."""
+    return require_torch(lambda: impl.load_spliceai_backend("torch"))
 
 
 @pytest.fixture(scope="module")
@@ -116,6 +122,17 @@ def tensorflow_models(tensorflow_backend: ModuleType) -> Iterator[list]:
     tensorflow_backend.spliceai_close()
 
 
+@pytest.fixture(scope="module")
+def torch_backend() -> ModuleType:
+    return load_torch_backend()
+
+
+@pytest.fixture(scope="module")
+def torch_models(torch_backend: ModuleType) -> Iterator[list]:
+    yield torch_backend.spliceai_load_models()
+    torch_backend.spliceai_close()
+
+
 def a_one_hot_window(width: int, *, batch: int = 1) -> np.ndarray:
     """A one-hot window built the way the annotator builds it."""
     rng = np.random.default_rng(seed=width)
@@ -160,13 +177,13 @@ def test_an_import_of_the_seam_imports_no_backend() -> None:
         "from spliceai_annotator import spliceai_annotator_impl;"
         "print(sorted(m for m in sys.modules"
         " if m.startswith('spliceai_annotator.spliceai_backend')"
-        " or m in ('tensorflow', 'onnxruntime')))")
+        " or m in ('tensorflow', 'onnxruntime', 'torch')))")
 
     assert imported == "[]"
 
 
 @pytest.mark.parametrize("name", ONNX_BACKENDS)
-def test_an_open_onnx_annotator_never_imports_tensorflow(
+def test_an_open_onnx_annotator_imports_neither_tensorflow_nor_torch(
     name: str, tmp_path: pathlib.Path,
 ) -> None:
     imported = _fresh_process(
@@ -181,9 +198,10 @@ def test_an_open_onnx_annotator_never_imports_tensorflow(
         f"{a_spliceai_pipeline_yaml(name)!r}, grr,"
         f" work_dir=pathlib.Path({str(tmp_path)!r}));"
         "opened = pipeline.open();"
-        "print(opened.annotators[0].backend, 'tensorflow' in sys.modules)")
+        "print(opened.annotators[0].backend, 'tensorflow' in sys.modules,"
+        " 'torch' in sys.modules)")
 
-    assert imported == f"{name} False"
+    assert imported == f"{name} False False"
 
 
 def test_opening_a_tensorflow_annotator_without_tensorflow_names_the_installs(
@@ -206,6 +224,24 @@ def test_opening_a_tensorflow_annotator_without_tensorflow_names_the_installs(
         raised.value)
 
 
+def test_opening_a_torch_annotator_without_torch_names_the_installs(
+    spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "torch", None)
+    monkeypatch.delitem(
+        sys.modules, "spliceai_annotator.spliceai_backend_torch",
+        raising=False)
+    pipeline = a_spliceai_pipeline(spliceai_grr, tmp_path, "torch")
+    (annotator,) = spliceai_annotators(pipeline)
+
+    with pytest.raises(ImportError) as raised:
+        annotator.open()
+
+    assert "mamba install gain-spliceai-annotator-torch" in str(raised.value)
+    assert "pip install gain-spliceai-annotator[torch]" in str(raised.value)
+
+
 @pytest.mark.parametrize("value", ["onnx", "ONNX", " onnx "])
 def test_env_selects_the_onnx_backend(
     monkeypatch: pytest.MonkeyPatch, value: str,
@@ -222,11 +258,12 @@ def test_unknown_backend_is_rejected_by_name(
         impl.spliceai_backend_name()
 
 
-@pytest.mark.parametrize("name", ["tensorflow", *ONNX_BACKENDS])
+@pytest.mark.parametrize("name", ["tensorflow", "torch", *ONNX_BACKENDS])
 def test_backend_provides_the_model_runtime_interface(name: str) -> None:
-    backend = (
-        load_tensorflow_backend() if name == "tensorflow"
-        else impl.load_spliceai_backend(name))
+    loaders = {
+        "tensorflow": load_tensorflow_backend, "torch": load_torch_backend}
+    backend = loaders.get(
+        name, lambda: impl.load_spliceai_backend(name))()
     assert callable(backend.spliceai_load_models)
     assert callable(backend.spliceai_predict)
     assert callable(backend.spliceai_close)
@@ -739,6 +776,103 @@ def test_tensorflow_chunking_does_not_change_results(
 # The `backend:` key of the annotator config (#2608).
 
 
+@pytest.mark.parametrize(
+    ("width", "batch"),
+    [(MIN_WIDTH, 1), (MAX_WIDTH, 1), (MAX_WIDTH, 3)],
+    ids=["distance-0", "distance-5000-plus-insertion", "batched"],
+)
+def test_torch_matches_onnx_on_the_annotators_windows(
+    width: int,
+    batch: int,
+    onnx_backend: ModuleType,
+    onnx_models: list,
+    torch_backend: ModuleType,
+    torch_models: list,
+) -> None:
+    """The ``torch`` backend agrees with ``onnx`` to the DS_* tolerance.
+
+    Both derive from the ``.h5`` files. The measured disagreement is at most
+    about 3e-7 at these windows. The bound is the 1e-5 of
+    `test_onnx_matches_tensorflow_on_the_annotators_windows`.
+    """
+    x = a_one_hot_window(width, batch=batch)
+
+    y_torch = torch_backend.spliceai_predict(torch_models, x)
+    y_onnx = onnx_backend.spliceai_predict(onnx_models, x)
+
+    assert y_torch.shape == (batch, width - 10000, 3)
+    assert y_torch.dtype == np.float32
+    np.testing.assert_allclose(y_torch, y_onnx, atol=1e-5)
+
+
+class _RecordingModule:
+    """Stand-in for a loaded ``.pt`` module that records what it is fed.
+
+    Returns a per-row constant taken from the input, so a chunking bug that
+    reorders, drops or duplicates rows shows up in the output.
+    """
+
+    def __init__(self, batch_sizes: list[int], scale: float) -> None:
+        self.batch_sizes = batch_sizes
+        self.scale = scale
+
+    def __call__(self, x: object) -> object:
+        import torch  # pylint: disable=import-outside-toplevel
+
+        assert isinstance(x, torch.Tensor)
+        assert x.dtype == torch.float32
+        self.batch_sizes.append(x.shape[0])
+        out = torch.zeros((x.shape[0], x.shape[1] - 10000, 3))
+        out[:, :, 0] = (x[:, 0, 0] * self.scale)[:, None]
+        return out
+
+
+def test_torch_never_hands_a_model_an_unbounded_batch(
+    torch_backend: ModuleType,
+) -> None:
+    """Each call of a model gets at most `TORCH_POSITION_BUDGET` positions."""
+    width = 10301
+    batch_sizes: list[int] = []
+    models = [_RecordingModule(batch_sizes, scale) for scale in range(1, 6)]
+    x = np.zeros((13, width, 4), np.int8)
+    x[:, 0, 0] = np.arange(13, dtype=np.int8)
+
+    y = torch_backend.spliceai_predict(models, x)
+
+    rows_per_call = torch_backend.TORCH_POSITION_BUDGET // width
+    assert rows_per_call == 6
+    assert batch_sizes == [6] * 5 + [6] * 5 + [1] * 5
+    # Rows must survive chunking in order, unduplicated: each row's value is
+    # its own index times the mean of the five models' scales.
+    np.testing.assert_allclose(
+        y[:, 0, 0], np.arange(13) * np.mean(range(1, 6)))
+
+
+def test_torch_chunking_does_not_change_results(
+    torch_backend: ModuleType,
+    torch_models: list,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Chunks of two rows give the result of one call of five rows.
+
+    PyTorch picks its CPU kernels by the batch size, so the two results
+    differ in the last bits: about 3e-9 measured. The bound of 1e-7 is far
+    below the DS_* tolerance, and a chunk that drops or mixes rows moves a
+    probability by far more.
+    """
+    x = a_one_hot_window(MIN_WIDTH + 200, batch=5)
+
+    monkeypatch.setattr(
+        torch_backend, "TORCH_POSITION_BUDGET", 1024 * x.shape[1])
+    unchunked = torch_backend.spliceai_predict(torch_models, x)
+    monkeypatch.setattr(
+        torch_backend, "TORCH_POSITION_BUDGET", 2 * x.shape[1])
+    chunked = torch_backend.spliceai_predict(torch_models, x)
+
+    assert chunked.shape == unchunked.shape == (5, 201, 3)
+    np.testing.assert_allclose(chunked, unchunked, atol=1e-7)
+
+
 def a_spliceai_pipeline_yaml(*backends: str | None) -> str:
     """One annotator for each entry; ``None`` leaves the key out.
 
@@ -821,7 +955,7 @@ def test_an_unknown_backend_key_is_rejected_when_the_annotator_is_built(
     error = raised.value.__cause__
     assert isinstance(error, ValueError)
     assert "'theano'" in str(error)
-    assert "['onnx', 'onnx-fused', 'tensorflow']" in str(error)
+    assert "['onnx', 'onnx-fused', 'tensorflow', 'torch']" in str(error)
 
 
 # An acceptor variant of TUBB8 in the fixture GRR, with a DS_MAX far from 0.
@@ -880,6 +1014,18 @@ def test_two_backends_run_in_one_pipeline(
     assert result["ds_max_1"] == pytest.approx(
         ds_max_of(spliceai_grr, tmp_path, "onnx-fused"), abs=1e-9)
     assert result["ds_max_0"] > 0.1
+
+
+def test_a_torch_annotator_scores_as_an_onnx_annotator_does(
+    spliceai_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+) -> None:
+    load_torch_backend()
+
+    ds_max = ds_max_of(spliceai_grr, tmp_path, "torch")
+
+    assert ds_max > 0.1
+    assert ds_max == pytest.approx(
+        ds_max_of(spliceai_grr, tmp_path, "onnx"), abs=1e-5)
 
 
 def test_annotators_of_one_backend_share_one_set_of_models(
