@@ -8,8 +8,11 @@ differs from its pyproject's dependencies under the same name mapping.
 A third guard reads the pytest version from the repo-root ``uv.lock`` and
 fails unless ``core/conda-integration/run.sh`` asks the solver for exactly
 that version. A fourth guard fails when that solver list names a PyPI
-package that the name mapping renames on conda. The remaining tests pin
-the first two sets of rules on a throwaway workspace.
+package that the name mapping renames on conda. The SpliceAI recipe has
+a base output and the ``gain-spliceai-annotator-tensorflow`` metapackage
+(ADR 0047): its tests read both outputs, and two text guards hold the
+Jenkinsfiles that build and check them. The remaining tests pin the
+first two sets of rules on a throwaway workspace.
 """
 import importlib.util
 import pathlib
@@ -22,6 +25,7 @@ from collections.abc import Iterable
 from types import ModuleType
 
 import pytest
+import yaml
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "conda_env.py"
@@ -766,6 +770,159 @@ def test_recipe_without_a_run_list_raises(
     with pytest.raises(
             ValueError, match=re.escape("no requirements.run list")):
         conda_env.check_recipe_run(root, "core")
+
+
+SPLICEAI_RECIPE = (
+    REPO_ROOT / "spliceai_annotator" / "conda-recipe" / "recipe.yaml")
+
+
+@pytest.fixture
+def spliceai_outputs() -> dict[str, dict]:
+    if not SPLICEAI_RECIPE.exists():
+        pytest.fail(f"{SPLICEAI_RECIPE} is missing; the CI image must copy it")
+    with SPLICEAI_RECIPE.open() as infile:
+        recipe = yaml.safe_load(infile)
+    return {
+        output["package"]["name"]: output for output in recipe["outputs"]}
+
+
+def test_spliceai_recipe_has_the_base_and_the_tensorflow_outputs(
+    spliceai_outputs: dict[str, dict],
+) -> None:
+    assert sorted(spliceai_outputs) == [
+        "gain-spliceai-annotator", "gain-spliceai-annotator-tensorflow"]
+
+
+def test_spliceai_base_output_keeps_the_tensorflow_constraint(
+    spliceai_outputs: dict[str, dict],
+) -> None:
+    base = spliceai_outputs["gain-spliceai-annotator"]
+
+    assert base["requirements"]["run_constraints"] == ["tensorflow >=2.18"]
+    assert "script" in base["build"]
+
+
+def test_spliceai_tensorflow_metapackage_pins_the_base_version(
+    spliceai_outputs: dict[str, dict],
+) -> None:
+    meta = spliceai_outputs["gain-spliceai-annotator-tensorflow"]
+
+    assert meta["requirements"]["run"] == [
+        '${{ pin_subpackage("gain-spliceai-annotator", exact=True) }}',
+        "tensorflow >=2.18",
+    ]
+    # A metapackage has no files: it has no build script.
+    assert "script" not in meta.get("build", {})
+
+
+def _jenkinsfile_stage(path: pathlib.Path, stage: str) -> str:
+    """Return the text of ``stage`` up to the next stage, or skip."""
+    # The CI image has no Jenkinsfiles: only a checkout runs the guards.
+    if not path.exists():
+        pytest.skip(f"{path} is not in this checkout")
+    text = path.read_text()
+    start = text.index(f"stage('{stage}')")
+    end = text.find("stage('", start + 1)
+    return text[start:end if end != -1 else len(text)]
+
+
+def test_spliceai_conda_stage_annotates_with_the_tensorflow_backend() -> None:
+    stage = _jenkinsfile_stage(
+        REPO_ROOT / "spliceai_annotator" / "Jenkinsfile.integration",
+        "Conda package")
+    check = stage.index("conda/checks/gain-spliceai-annotator-tensorflow.sh")
+
+    assert "backend: tensorflow" in stage[check:]
+    assert "annotate_tabular" in stage[check:]
+    assert "spliceai_annotator/tests/fixtures" in stage[check:]
+    assert check < stage.index("annotator_package.sh spliceai_annotator")
+
+
+def test_verify_packages_runs_the_check_of_the_tensorflow_metapackage(
+) -> None:
+    # The stage writes conda/checks/<name>.sh. verify_packages.sh runs it
+    # only for an output with a PACKAGES row.
+    script = REPO_ROOT / "conda-builder" / "verify_packages.sh"
+    if not script.exists():
+        pytest.skip(f"{script} is not in this checkout")
+    text = script.read_text()
+
+    assert (
+        '"spliceai_annotator gain-spliceai-annotator-tensorflow '
+        'spliceai_annotator gain-spliceai-annotator"') in text
+    assert 'check="$ROOT/conda/checks/$name.sh"' in text
+    assert 'bash "$check" "$env" "$ROOT"' in text
+
+
+def test_release_takes_every_conda_file_of_each_output_directory() -> None:
+    stage = _jenkinsfile_stage(
+        REPO_ROOT / "Jenkinsfile.release", "Build conda packages")
+
+    assert "spliceai_annotator; do" in stage
+    assert "cp conda/$proj/noarch/*.conda dist/conda/" in stage
+    assert "--test skip" not in stage
+
+
+def _split_recipe(
+    root: pathlib.Path, base_run: Iterable[str], base_name: str,
+) -> pathlib.Path:
+    """Write a vep_annotator recipe with a base output and a metapackage."""
+    root = _package(
+        root, "vep_annotator", deps=["gain-core", "numpy>=2.2"], run=[])
+
+    def listed(entries: Iterable[str]) -> str:
+        return "".join(f"          - {entry}\n" for entry in entries)
+
+    (root / "vep_annotator" / "conda-recipe" / "recipe.yaml").write_text(
+        textwrap.dedent("""\
+            recipe:
+              name: gain-vep-annotator-split
+            outputs:
+              - package:
+                  name: gain-vep-annotator-extra
+                requirements:
+                  run:
+                    - ${{ pin_subpackage("gain-vep-annotator", exact=True) }}
+                    - numpy >=2.3
+              - package:
+            """)
+        + f"      name: {base_name}\n"
+        + "    requirements:\n      run:\n" + listed(base_run))
+    return root
+
+
+def test_recipe_with_outputs_checks_the_output_of_the_pyproject(
+    conda_env: ModuleType, tmp_path: pathlib.Path,
+) -> None:
+    root = _split_recipe(
+        tmp_path, ["python >=3.12", "gain-core", "numpy >=2.2"],
+        base_name="gain-vep-annotator")
+
+    conda_env.check_recipe_run(root, "vep_annotator")
+
+
+def test_base_output_run_list_that_differs_fails(
+    conda_env: ModuleType, tmp_path: pathlib.Path,
+) -> None:
+    root = _split_recipe(
+        tmp_path, ["python >=3.12", "gain-core"],
+        base_name="gain-vep-annotator")
+
+    with pytest.raises(
+            ValueError, match=re.escape("only in the pyproject: numpy>=2.2")):
+        conda_env.check_recipe_run(root, "vep_annotator")
+
+
+def test_recipe_with_no_output_of_the_pyproject_name_raises(
+    conda_env: ModuleType, tmp_path: pathlib.Path,
+) -> None:
+    root = _split_recipe(
+        tmp_path, ["python >=3.12", "gain-core", "numpy >=2.2"],
+        base_name="gain-vep")
+
+    with pytest.raises(
+            ValueError, match=re.escape("no output gain-vep_annotator")):
+        conda_env.check_recipe_run(root, "vep_annotator")
 
 
 def test_script_does_not_import_yaml_until_a_recipe_is_read() -> None:

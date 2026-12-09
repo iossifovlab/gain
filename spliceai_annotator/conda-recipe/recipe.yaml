@@ -1,11 +1,20 @@
 schema_version: 1
 
+# Two outputs (ADR 0047): the base package `gain-spliceai-annotator` holds
+# the code and every model file, and the metapackage
+# `gain-spliceai-annotator-tensorflow` holds no files. The metapackage
+# requires the base package of the same version and `tensorflow`, so its
+# name tells a conda user how to get the tensorflow backend.
+#
+# scripts/conda_env.py compares the run list of the base output with
+# spliceai_annotator/pyproject.toml (core/tests/test_conda_deps.py).
+
 context:
   name: gain-spliceai-annotator
   version: ${{ env.get("VCS_VERSION") | default("0.0.0.dev0") }}
 
-package:
-  name: ${{ name }}
+recipe:
+  name: ${{ name }}-split
   version: ${{ version }}
 
 source:
@@ -23,63 +32,90 @@ source:
     target_directory: tests
 
 build:
-  noarch: python
   number: 0
-  script:
-    interpreter: bash
-    content: |
-      set -euo pipefail
-      "$PYTHON" -m pip install --no-deps --no-build-isolation -vv ./*.whl
 
-requirements:
-  host:
-    - python <3.15,>=3.12
-    - pip
-  run:
-    - python <3.15,>=3.12
-    - gain-core
-    - numpy >=2.2
-    # ONNX Runtime is the default model runtime (#299, ADR 0042) and the
-    # only one this package requires. See spliceai_annotator_impl.
-    #
-    # >=1.26 is kept in step with the wheel's own bound in pyproject.toml,
-    # which this recipe installs with --no-deps. rattler-build does not solve
-    # run deps for a noarch recipe, so a bound no channel above can satisfy
-    # would build and publish green and fail only for whoever installed it.
-    - onnxruntime >=1.26
-  # TensorFlow is optional: `mamba install tensorflow` next to this package
-  # enables the tensorflow backend, which an annotator chooses with its
-  # `backend:` key or with SPLICEAI_BACKEND. The constraint keeps a TensorFlow
-  # that is installed at the version the backend supports.
-  run_constraints:
-    - tensorflow >=2.18
+outputs:
+  - package:
+      name: gain-spliceai-annotator
+    build:
+      noarch: python
+      script:
+        interpreter: bash
+        content: |
+          set -euo pipefail
+          "$PYTHON" -m pip install --no-deps --no-build-isolation -vv ./*.whl
 
-tests:
-  # rattler-build's test phase installs the just-built package into a fresh
-  # env solved from the run deps above. gain-core is not on conda-forge or
-  # bioconda: Jenkinsfile.release offers the core recipe's output dir as
-  # a channel so the gain-core built moments earlier is what resolves
-  # here.
-  # The walk runs every console script with --help and loads every gain.*
-  # entry point this dist declares (see core/conda-recipe/tests/); the
-  # top-level import and `pip check` share its environment rather than a
-  # second test entry, because rattler-build installs one environment per
-  # entry (#1600, rationale in the core recipe). `pip` is a test-only
-  # requirement.
-  #
-  # CI builds this package in gain-spliceai-integration, with `--test
-  # skip`, and runs these same checks from conda-builder/verify_packages.sh
-  # instead (#1601, see the core recipe); change one, change the other.
-  - script:
-      - python tests/entry_point_walk.py ${{ name }}
-      - python -c "import spliceai_annotator"
-      - pip check
+    requirements:
+      host:
+        - python <3.15,>=3.12
+        - pip
+      run:
+        - python <3.15,>=3.12
+        - gain-core
+        - numpy >=2.2
+        # ONNX Runtime is the default model runtime (#299, ADR 0042) and the
+        # only one this package requires. See spliceai_annotator_impl.
+        #
+        # >=1.26 is kept in step with the wheel's own bound in
+        # pyproject.toml, which this recipe installs with --no-deps.
+        # rattler-build does not solve run deps for a noarch recipe, so a
+        # bound no channel above can satisfy would build and publish green
+        # and fail only for whoever installed it.
+        - onnxruntime >=1.26
+      # TensorFlow is optional: the gain-spliceai-annotator-tensorflow
+      # metapackage below installs it, and an annotator chooses the
+      # tensorflow backend with its `backend:` key or with
+      # SPLICEAI_BACKEND. The constraint keeps a TensorFlow that is
+      # installed without the metapackage at the version the backend
+      # supports (ADR 0047).
+      run_constraints:
+        - tensorflow >=2.18
+
+    tests:
+      # rattler-build's test phase installs the just-built package into a
+      # fresh env solved from the run deps above. gain-core is not on
+      # conda-forge or bioconda: Jenkinsfile.release offers the core
+      # recipe's output dir as a channel so the gain-core built moments
+      # earlier is what resolves here.
+      # The walk runs every console script with --help and loads every
+      # gain.* entry point this dist declares (see core/conda-recipe/tests/);
+      # the top-level import and `pip check` share its environment rather
+      # than a second test entry, because rattler-build installs one
+      # environment per entry (#1600, rationale in the core recipe). `pip`
+      # is a test-only requirement.
+      #
+      # CI builds this package in gain-spliceai-integration, with `--test
+      # skip`, and runs these same checks from
+      # conda-builder/verify_packages.sh instead (#1601, see the core
+      # recipe); change one, change the other.
+      - script:
+          - python tests/entry_point_walk.py ${{ name }}
+          - python -c "import spliceai_annotator"
+          - pip check
+        requirements:
+          run:
+            - pip
+        files:
+          source:
+            - tests/entry_point_walk.py
+
+  - package:
+      name: gain-spliceai-annotator-tensorflow
+    # A metapackage: no build script, so the package holds no files.
+    build:
+      noarch: generic
     requirements:
       run:
-        - pip
-    files:
-      source:
-        - tests/entry_point_walk.py
+        - ${{ pin_subpackage("gain-spliceai-annotator", exact=True) }}
+        - tensorflow >=2.18
+    tests:
+      # conda-builder/verify_packages.sh runs the same check in CI, and
+      # gain-spliceai-integration annotates one variant with the
+      # tensorflow backend in this environment.
+      - script:
+          - python -c "import spliceai_annotator, tensorflow"
+    about:
+      summary: GAIn SpliceAI annotator plugin with the TensorFlow backend
 
 about:
   homepage: https://github.com/IossifovLab/gain

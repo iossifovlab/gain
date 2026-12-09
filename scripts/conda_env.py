@@ -363,8 +363,13 @@ def render_all(
     }
 
 
-def read_recipe_run(path: pathlib.Path) -> list[str]:
-    """Return a recipe's ``requirements.run`` entries, whitespace removed.
+def read_recipe_run(path: pathlib.Path, name: str) -> list[str]:
+    """Return the ``requirements.run`` entries of package ``name``.
+
+    A recipe with ``outputs`` gives the run list of the output whose
+    ``package.name`` is ``name``, both canonicalized. Any other recipe
+    gives its top-level run list. The entries come back with whitespace
+    removed.
 
     PyYAML is imported here rather than at the top so that rendering the
     environment files keeps needing only the stdlib and packaging.
@@ -373,6 +378,15 @@ def read_recipe_run(path: pathlib.Path) -> list[str]:
 
     with path.open() as infile:
         recipe = yaml.safe_load(infile)
+    if "outputs" in recipe:
+        wanted = canonicalize_name(name)
+        outputs = [
+            output for output in recipe["outputs"]
+            if canonicalize_name(
+                str((output.get("package") or {}).get("name"))) == wanted]
+        if len(outputs) != 1:
+            raise ValueError(f"{path}: no output {name}")
+        recipe = outputs[0]
     run = (recipe.get("requirements") or {}).get("run")
     if run is None:
         raise ValueError(f"{path}: no requirements.run list")
@@ -410,10 +424,13 @@ def check_recipe_run(root: pathlib.Path, package: str) -> None:
     """Raise if ``<package>``'s recipe run list differs from its pyproject.
 
     Rows are compared as a multiset: their order is free, a repeated row
-    is a difference.
+    is a difference. In a recipe with ``outputs``, the output named like
+    the pyproject is compared.
     """
     recipe = f"{package}/conda-recipe/recipe.yaml"
-    actual = Counter(read_recipe_run(root / recipe))
+    with (root / package / "pyproject.toml").open("rb") as infile:
+        name = tomllib.load(infile)["project"]["name"]
+    actual = Counter(read_recipe_run(root / recipe, name))
     expected = Counter(expected_recipe_run(root, package))
     if actual == expected:
         return
