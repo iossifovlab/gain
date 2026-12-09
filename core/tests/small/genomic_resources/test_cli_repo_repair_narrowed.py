@@ -16,6 +16,7 @@ import subprocess
 
 import pytest
 from gain.genomic_resources.cli import cli_manage
+from gain.genomic_resources.cli_repair import RepairBaseline, write_baseline
 from gain.genomic_resources.testing.bigwig_score_builder import a_bigwig_score
 from gain.genomic_resources.testing.builders import a_basic_resource, a_grr
 from gain.genomic_resources.testing.reference_genome_builder import (
@@ -421,3 +422,92 @@ def test_an_unbuilt_score_stays_in_the_baseline_until_its_payload_is_here(
     assert picked_ids(caplog) == ["score"]
     assert (root / "score" / "statistics" / "chrom_lengths.json").exists()
     assert unbuilt_of(root) == []
+
+
+def test_a_git_error_gives_a_full_run_with_a_warning(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = build_grr(tmp_path / "grr")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_git = bin_dir / "git"
+    fake_git.write_text(
+        "#!/bin/sh\necho 'fatal: detected dubious ownership' >&2\nexit 128\n")
+    fake_git.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    mode = repair(root, caplog)
+
+    assert mode["reason"] == "git cannot read the work tree"
+    assert any(
+        record.levelno == logging.WARNING
+        and "dubious ownership" in record.getMessage()
+        for record in caplog.records)
+    assert not baseline_file(root).exists()
+
+
+def test_the_locale_does_not_change_the_reason_outside_a_work_tree(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = build_grr(tmp_path / "plain")
+    monkeypatch.setenv("LANG", "de_DE.UTF-8")
+    monkeypatch.setenv("LANGUAGE", "de")
+
+    mode = repair(root, caplog)
+
+    assert mode["reason"] == "the GRR is not in a git work tree"
+
+
+def test_the_baseline_write_does_not_follow_a_symlink(
+    tmp_path: pathlib.Path,
+) -> None:
+    root = tmp_path / "grr"
+    (root / ".grr").mkdir(parents=True)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside\n")
+    (root / ".grr" / "repair_baseline.json.tmp").symlink_to(outside)
+
+    write_baseline(root, RepairBaseline("0" * 40, "v", "d"))
+
+    assert outside.read_text() == "outside\n"
+    assert json.loads(baseline_file(root).read_text())["commit"] == "0" * 40
+
+
+def test_an_edit_of_the_root_gitignore_picks_every_resource(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    (repaired_grr / "basic" / "x.bak").write_text("backup\n")
+    repair(repaired_grr, caplog)
+    commit_all(repaired_grr, "a backup file and its manifest")
+    repair(repaired_grr, caplog)
+    commit_all(repaired_grr, "output of the run")
+    (repaired_grr / ".gitignore").write_text("*.bak\n")
+
+    mode = repair(repaired_grr, caplog)
+
+    assert picked(mode) == _RESOURCE_COUNT
+    assert "x.bak" not in (repaired_grr / "basic" / ".MANIFEST").read_text()
+
+
+def test_a_deleted_genome_picks_the_scores_that_name_it(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    git(repaired_grr, "rm", "-q", "-r", "g1")
+    commit_all(repaired_grr, "delete g1")
+
+    mode = mode_of_any_exit(repaired_grr, caplog)
+
+    assert picked(mode) == 1
+    assert picked_ids(caplog) == ["s1"]
+
+
+def mode_of_any_exit(
+    root: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> re.Match[str]:
+    """Return the mode line of a run that may end with failures."""
+    try:
+        return repair(root, caplog)
+    except SystemExit:
+        return mode_of(caplog)

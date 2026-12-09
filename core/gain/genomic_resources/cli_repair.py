@@ -12,10 +12,12 @@ A narrowed repair picks three groups of resources:
 * each resource that holds a path that git reports as changed: the diff
   from the baseline commit to HEAD, and the uncommitted and the untracked
   files of the work tree;
-* each resource whose ``reference_genome`` label names a picked genome;
+* each resource whose ``reference_genome`` label names a picked genome,
+  or a genome that a changed path held and that is gone;
 * each unbuilt resource of the baseline.
 
-A path inside a ``.grr`` directory is not a change, and a path that no
+A changed ``.gitignore`` picks each resource under its directory. A path
+inside a ``.grr`` directory is not a change, and another path that no
 resource holds picks nothing. A narrowed repair trusts git: a data edit
 that git cannot see needs ``--full``.
 
@@ -25,6 +27,7 @@ outside a git work tree, when git ignores the GRR, when ``git`` is not on
 """
 import dataclasses
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -48,6 +51,9 @@ REPAIR_BASELINE_FILE_NAME = "repair_baseline.json"
 # A full SHA-1 or SHA-256 object name. The baseline commit goes to git as
 # an argument, so a value that git could read as an option is refused.
 _COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+# The version suffix of a resource directory, for example ``(1.2)``.
+_VERSION_SUFFIX = re.compile(r"\([0-9.]+\)$")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -151,8 +157,11 @@ class _GitError(Exception):
 
 
 def _git(git: str, root: pathlib.Path, *args: str) -> str:
+    # The C locale keeps the messages of git in English: plan_repair
+    # reads the stderr of git.
     result = subprocess.run(
         [git, "-C", str(root), *args],
+        env={**os.environ, "LC_ALL": "C"},
         capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise _GitError(
@@ -193,13 +202,22 @@ def _changed_paths(
 def _resources_of_paths(
     paths: Iterable[str], resources: Sequence[GenomicResource],
 ) -> set[str]:
-    """Return the full ids of the resources that hold ``paths``."""
+    """Return the full ids of the resources that hold ``paths``.
+
+    A changed ``.gitignore`` picks each resource under its directory: the
+    manifest of a resource follows each ``.gitignore`` above it in the GRR.
+    """
     by_dir = {res.get_full_id(): res for res in resources}
     picked: set[str] = set()
     for path in paths:
         parts = path.split("/")
         if GRR_INTERNAL_DIR in parts:
             continue
+        if parts[-1] == ".gitignore":
+            prefix = "/".join(parts[:-1])
+            picked.update(
+                res_id for res_id in by_dir
+                if not prefix or res_id.startswith(f"{prefix}/"))
         for end in range(len(parts) - 1, 0, -1):
             res_dir = "/".join(parts[:end])
             if res_dir in by_dir:
@@ -208,14 +226,36 @@ def _resources_of_paths(
     return picked
 
 
+def _missing_resource_ids(
+    paths: Iterable[str], resources: Sequence[GenomicResource],
+) -> set[str]:
+    """Return the ids that a path held by no current resource can name.
+
+    A deleted or a moved resource leaves such paths. Each parent directory
+    of the path is a candidate id, without its version suffix.
+    """
+    full_ids = {res.get_full_id() for res in resources}
+    candidates: set[str] = set()
+    for path in paths:
+        parts = path.split("/")
+        if GRR_INTERNAL_DIR in parts:
+            continue
+        dirs = ["/".join(parts[:end]) for end in range(1, len(parts))]
+        if any(res_dir in full_ids for res_dir in dirs):
+            continue
+        candidates.update(_VERSION_SUFFIX.sub("", res_dir) for res_dir in dirs)
+    return candidates
+
+
 def _genome_dependents(
-    picked: set[str], resources: Sequence[GenomicResource],
+    picked: set[str], gone: set[str], resources: Sequence[GenomicResource],
 ) -> set[str]:
     """Return the resources whose ``reference_genome`` names a picked
-    genome."""
+    genome, or an id in ``gone`` that no current resource has."""
     genomes = {
         res.resource_id for res in resources
         if res.get_full_id() in picked and res.get_type() == "genome"}
+    genomes |= gone - {res.resource_id for res in resources}
     if not genomes:
         return set()
     return {
@@ -291,7 +331,8 @@ def plan_repair(
                      root, head)
 
     picked = _resources_of_paths(paths, resources)
-    picked |= _genome_dependents(picked, resources)
+    picked |= _genome_dependents(
+        picked, _missing_resource_ids(paths, resources), resources)
     unbuilt = set(baseline.unbuilt)
     selected = [
         res for res in resources
