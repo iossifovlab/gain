@@ -17,6 +17,9 @@ import subprocess
 import pytest
 from gain.genomic_resources.cli import cli_manage
 from gain.genomic_resources.cli_repair import RepairBaseline, write_baseline
+from gain.genomic_resources.testing.annotation_pipeline_builder import (
+    an_annotation_pipeline,
+)
 from gain.genomic_resources.testing.bigwig_score_builder import a_bigwig_score
 from gain.genomic_resources.testing.builders import a_basic_resource, a_grr
 from gain.genomic_resources.testing.reference_genome_builder import (
@@ -555,3 +558,121 @@ def mode_of_any_exit(
         return repair(root, caplog)
     except SystemExit:
         return mode_of(caplog)
+
+
+def test_a_discarded_output_of_a_run_picks_its_resource_again(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A GRR that keeps the baseline out of git: a checkout of the work
+    # tree does not restore an older baseline.
+    git(repaired_grr, "rm", "-q", "--cached", ".grr/repair_baseline.json")
+    (repaired_grr / ".git" / "info" / "exclude").write_text(
+        "/.grr/repair_baseline.json\n")
+    config = repaired_grr / "s1" / "genomic_resource.yaml"
+    config.write_text(
+        config.read_text() + "meta:\n  summary: edited score\n")
+    commit_all(repaired_grr, "edit s1")
+    repair(repaired_grr, caplog)
+    # The operator throws away the uncommitted output of the run.
+    git(repaired_grr, "checkout", "--", ".")
+
+    mode = repair(repaired_grr, caplog)
+
+    assert picked(mode) == 1
+    assert picked_ids(caplog) == ["s1"]
+
+
+def settled_grr(root: pathlib.Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Put the GRR at ``root`` in git and repair it until a run picks 0."""
+    git(root, "init", "-q")
+    commit_all(root, "fixture")
+    repair(root, caplog)
+    commit_all(root, "output of the first run")
+    repair(root, caplog)
+    commit_all(root, "output of the second run")
+
+
+def test_a_genome_change_picks_the_scores_that_pin_its_version(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    root = tmp_path / "grr"
+    (
+        a_grr()
+        .with_resource(
+            "genome(1.0)",
+            a_reference_genome().with_chromosome("chr1", "A" * 100))
+        .with_resource("pinned", _a_score("genome(1.0)"))
+        .with_resource("other", _a_score("genome(2.0)"))
+        .build_repo(root)
+    )
+    settled_grr(root, caplog)
+    config = root / "genome(1.0)" / "genomic_resource.yaml"
+    config.write_text(
+        config.read_text() + "meta:\n  summary: edited genome\n")
+
+    repair(root, caplog)
+
+    assert picked_ids(caplog) == ["genome(1.0)", "pinned"]
+
+
+def test_a_deleted_genome_version_picks_the_scores_that_name_its_id(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    root = tmp_path / "grr"
+    (
+        a_grr()
+        .with_resource(
+            "genome(1.0)",
+            a_reference_genome().with_chromosome("chr1", "A" * 100))
+        .with_resource("latest", _a_score("genome"))
+        .with_resource("pinned", _a_score("genome(1.0)"))
+        .build_repo(root)
+    )
+    settled_grr(root, caplog)
+    # A full run of two versions of one genome fails: add the second
+    # version to a settled GRR, so that a narrowed run builds it alone.
+    (
+        a_grr()
+        .with_resource(
+            "genome(2.0)",
+            a_reference_genome().with_chromosome("chr1", "C" * 100))
+        .build_repo(tmp_path / "second")
+    )
+    shutil.copytree(tmp_path / "second" / "genome(2.0)", root / "genome(2.0)")
+    commit_all(root, "add genome(2.0)")
+    repair(root, caplog)
+    commit_all(root, "output of the run")
+    repair(root, caplog)
+    commit_all(root, "output of the next run")
+    git(root, "rm", "-q", "-r", "genome(2.0)")
+    commit_all(root, "delete genome(2.0)")
+
+    mode_of_any_exit(root, caplog)
+
+    # The id ``genome`` names version 1.0 again.
+    assert picked_ids(caplog) == ["latest"]
+
+
+def test_a_score_change_picks_the_pipeline_whose_page_reads_it(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    root = build_grr(tmp_path / "grr")
+    (
+        a_grr()
+        .with_resource(
+            "pipeline",
+            an_annotation_pipeline().with_annotator("position_score", "s1"))
+        .build_repo(tmp_path / "second")
+    )
+    shutil.copytree(tmp_path / "second" / "pipeline", root / "pipeline")
+    settled_grr(root, caplog)
+    settled = repair(root, caplog)
+    config = root / "s1" / "genomic_resource.yaml"
+    config.write_text(
+        config.read_text().replace(
+            "meta:\n", "meta:\n  summary: edited score\n"))
+
+    repair(root, caplog)
+
+    assert picked(settled) == 0
+    assert picked_ids(caplog) == ["pipeline", "s1"]

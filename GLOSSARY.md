@@ -129,8 +129,8 @@ A repair that checks every resource. It runs with `--full`, `--force` or
 `--without-dvc`, outside a git work tree, or when no baseline can be used.
 
 **Repair baseline**:
-The commit, the gain version, the templates digest and the unbuilt resources
-that the last successful repair saved in `.grr/`.
+The commit, the gain version, the templates digest, the unbuilt resources and
+the uncommitted paths that the last successful repair saved in `.grr/`.
 
 **Column vocabulary**:
 The set of column names one GRR's **search index** publishes. It is

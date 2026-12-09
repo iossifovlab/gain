@@ -3,18 +3,22 @@
 In a git work tree a repair checks only the resources that changed since
 the repair baseline. The repair baseline is a JSON file in the ``.grr``
 directory at the root of the GRR. It holds the HEAD commit, the gain
-version and the templates digest of the last successful repair, and the
+version and the templates digest of the last successful repair, the
 resources that the repair could not build because their DVC payload was
-not in the checkout.
+not in the checkout, and the paths that the work tree changed against the
+HEAD commit when the repair ended.
 
-A narrowed repair picks three groups of resources:
+A narrowed repair picks four groups of resources:
 
 * each resource that holds a path that git reports as changed: the diff
-  from the baseline commit to HEAD, and the uncommitted and the untracked
-  files of the work tree;
+  from the baseline commit to HEAD, the uncommitted and the untracked
+  files of the work tree, and the uncommitted paths of the baseline;
 * each resource whose ``reference_genome`` label names a picked genome,
   or a genome that a changed path held and that is gone;
-* each unbuilt resource of the baseline.
+* each unbuilt resource of the baseline;
+* when it picks any resource, each resource whose implementation sets
+  ``page_fingerprint_enabled = False``: the info pages of such a resource
+  read other resources that the repair does not track.
 
 A changed ``.gitignore`` picks each resource under its directory, and a
 changed ``.gitignore`` above the root of the GRR picks each resource. A path
@@ -36,12 +40,14 @@ import subprocess
 from collections.abc import Iterable, Sequence
 
 from gain import __version__, logging
+from gain.genomic_resources import get_resource_implementation_builder
 from gain.genomic_resources.fsspec_errors import GRR_INTERNAL_DIR
 from gain.genomic_resources.fsspec_protocol import FsspecReadWriteProtocol
 from gain.genomic_resources.repository import (
     GenomicResource,
     ReadWriteRepositoryProtocol,
 )
+from gain.genomic_resources.repository_ids import parse_resource_id_version
 from gain.genomic_resources.utils import read_resource_id_label
 from gain.templates import templates_digest
 
@@ -52,9 +58,6 @@ REPAIR_BASELINE_FILE_NAME = "repair_baseline.json"
 # A full SHA-1 or SHA-256 object name. The baseline commit goes to git as
 # an argument, so a value that git could read as an option is refused.
 _COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-
-# The version suffix of a resource directory, for example ``(1.2)``.
-_VERSION_SUFFIX = re.compile(r"\([0-9.]+\)$")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -72,12 +75,18 @@ class RepairBaseline:
     unbuilt
         The ids of the resources that the repair could not build, because
         their DVC payload was not in the checkout.
+    uncommitted
+        The paths that the work tree changed against ``commit`` when the
+        repair ended, relative to the root of the GRR. The repair checked
+        the work tree with these changes, so a later discard of them is a
+        change too.
     """
 
     commit: str
     gain_version: str
     templates_digest: str
     unbuilt: tuple[str, ...] = ()
+    uncommitted: tuple[str, ...] = ()
 
 
 def baseline_path(root: pathlib.Path) -> pathlib.Path:
@@ -106,7 +115,9 @@ def read_baseline(root: pathlib.Path) -> RepairBaseline | None:
             commit=str(data["commit"]),
             gain_version=str(data["gain_version"]),
             templates_digest=str(data["templates_digest"]),
-            unbuilt=tuple(str(item) for item in _a_list(data["unbuilt"])))
+            unbuilt=tuple(str(item) for item in _a_list(data["unbuilt"])),
+            uncommitted=tuple(
+                str(item) for item in _a_list(data["uncommitted"])))
     except (OSError, TypeError, KeyError, json.JSONDecodeError) as err:
         raise ValueError(f"cannot read {path}: {err}") from err
     if _COMMIT_PATTERN.fullmatch(baseline.commit) is None:
@@ -142,21 +153,37 @@ class RepairPlan:
         the repair writes no baseline.
     head
         The HEAD commit of the work tree when the repair started.
+    git
+        The path of the ``git`` executable.
     """
 
     resources: Sequence[GenomicResource]
     root: pathlib.Path | None = None
     head: str | None = None
+    git: str | None = None
 
     def save_baseline(self, unbuilt: Iterable[str]) -> None:
-        """Save the baseline of a repair that ended consistent."""
-        if self.root is None or self.head is None:
+        """Save the baseline of a repair that ended consistent.
+
+        When git cannot list the changes of the work tree, remove the
+        baseline instead: the next repair is then full.
+        """
+        if self.root is None or self.head is None or self.git is None:
+            return
+        try:
+            paths = _changed_paths(self.git, self.root, self.head)
+        except _GitError as err:
+            logger.warning("%s", err)
+            baseline_path(self.root).unlink(missing_ok=True)
             return
         write_baseline(self.root, RepairBaseline(
             commit=self.head,
             gain_version=__version__,
             templates_digest=templates_digest(),
-            unbuilt=tuple(sorted(set(unbuilt)))))
+            unbuilt=tuple(sorted(set(unbuilt))),
+            uncommitted=tuple(sorted(
+                path for path in paths
+                if GRR_INTERNAL_DIR not in path.split("/")))))
 
 
 class _GitError(Exception):
@@ -269,14 +296,15 @@ def _resources_of_paths(
 
 def _missing_resource_ids(
     paths: Iterable[str], resources: Sequence[GenomicResource],
-) -> set[str]:
+) -> set[tuple[str, tuple[int, ...]]]:
     """Return the ids that a path held by no current resource can name.
 
     A deleted or a moved resource leaves such paths. Each parent directory
-    of the path is a candidate id, without its version suffix.
+    of the path is a candidate: an id and a version, ``(0,)`` for a
+    directory without a version suffix.
     """
     full_ids = {res.get_full_id() for res in resources}
-    candidates: set[str] = set()
+    candidates: set[tuple[str, tuple[int, ...]]] = set()
     for path in paths:
         parts = path.split("/")
         if GRR_INTERNAL_DIR in parts:
@@ -284,24 +312,53 @@ def _missing_resource_ids(
         dirs = ["/".join(parts[:end]) for end in range(1, len(parts))]
         if any(res_dir in full_ids for res_dir in dirs):
             continue
-        candidates.update(_VERSION_SUFFIX.sub("", res_dir) for res_dir in dirs)
+        for res_dir in dirs:
+            try:
+                res_id, version = parse_resource_id_version(res_dir)
+            except ValueError:
+                continue
+            candidates.add((res_id, version or (0,)))
     return candidates
 
 
 def _genome_dependents(
-    picked: set[str], gone: set[str], resources: Sequence[GenomicResource],
+    picked: set[str], gone: set[tuple[str, tuple[int, ...]]],
+    resources: Sequence[GenomicResource],
 ) -> set[str]:
     """Return the resources whose ``reference_genome`` names a picked
-    genome, or an id in ``gone`` that no current resource has."""
+    genome, or an id and a version in ``gone``.
+
+    A label without a version names each version of its id: a change of
+    any version can change the version that the label resolves to. A label
+    with a version names only that version.
+    """
     genomes = {
-        res.resource_id for res in resources
+        (res.resource_id, res.version) for res in resources
         if res.get_full_id() in picked and res.get_type() == "genome"}
-    genomes |= gone - {res.resource_id for res in resources}
+    genomes |= gone
     if not genomes:
         return set()
-    return {
-        res.get_full_id() for res in resources
-        if read_resource_id_label(res, "reference_genome") in genomes}
+    dependents = set()
+    for res in resources:
+        label = read_resource_id_label(res, "reference_genome")
+        if label is None:
+            continue
+        try:
+            label_id, label_version = parse_resource_id_version(label)
+        except ValueError:
+            continue
+        if any(
+                label_id == genome_id
+                and label_version in (None, genome_version)
+                for genome_id, genome_version in genomes):
+            dependents.add(res.get_full_id())
+    return dependents
+
+
+def _has_page_fingerprint(res: GenomicResource) -> bool:
+    """Tell if the info pages of ``res`` follow a page fingerprint."""
+    builder = get_resource_implementation_builder(res.get_type())
+    return bool(getattr(builder, "page_fingerprint_enabled", True))
 
 
 def _local_root(proto: ReadWriteRepositoryProtocol) -> pathlib.Path | None:
@@ -313,9 +370,10 @@ def _local_root(proto: ReadWriteRepositoryProtocol) -> pathlib.Path | None:
 def _full(
     resources: Sequence[GenomicResource], reason: str,
     root: pathlib.Path | None = None, head: str | None = None,
+    git: str | None = None,
 ) -> RepairPlan:
     logger.info("repair mode: full (%s)", reason)
-    return RepairPlan(resources, root, head)
+    return RepairPlan(resources, root, head, git)
 
 
 def plan_repair(
@@ -352,39 +410,46 @@ def plan_repair(
     except _GitError:
         return _full(resources, "the git work tree has no commit")
     if full_reason is not None:
-        return _full(resources, full_reason, root, head)
+        return _full(resources, full_reason, root, head, git)
     try:
         baseline = read_baseline(root)
     except ValueError as err:
         logger.warning("%s", err)
         return _full(resources, "the repair baseline cannot be read",
-                     root, head)
+                     root, head, git)
     if baseline is None:
-        return _full(resources, "no repair baseline", root, head)
+        return _full(resources, "no repair baseline", root, head, git)
     reason = _baseline_mismatch(git, root, baseline)
     if reason is not None:
-        return _full(resources, reason, root, head)
+        return _full(resources, reason, root, head, git)
     try:
         paths = _changed_paths(git, root, baseline.commit)
     except _GitError as err:
         logger.warning("%s", err)
         return _full(resources, "git cannot list the changed files",
-                     root, head)
+                     root, head, git)
 
+    paths.update(baseline.uncommitted)
     picked = _resources_of_paths(paths, resources)
     picked |= _genome_dependents(
         picked, _missing_resource_ids(paths, resources), resources)
-    unbuilt = set(baseline.unbuilt)
-    selected = [
-        res for res in resources
-        if res.get_full_id() in picked or res.resource_id in unbuilt]
+    picked.update(
+        res.get_full_id() for res in resources
+        if res.resource_id in baseline.unbuilt)
+    if picked:
+        # The page fingerprint does not cover what the info pages of such
+        # a resource read, so any change can make its pages stale.
+        picked.update(
+            res.get_full_id() for res in resources
+            if not _has_page_fingerprint(res))
+    selected = [res for res in resources if res.get_full_id() in picked]
     logger.info(
         "repair mode: narrowed against %s, picked %d of %d resources",
         baseline.commit, len(selected), len(resources))
     logger.debug(
         "picked resources: %s",
         ", ".join(res.get_full_id() for res in selected))
-    return RepairPlan(selected, root, head)
+    return RepairPlan(selected, root, head, git)
 
 
 def _baseline_mismatch(

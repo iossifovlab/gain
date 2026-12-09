@@ -25,17 +25,27 @@ repair which files changed, and the repair checks only the resources that hold
 them.
 
 - The **repair baseline** is the file `.grr/repair_baseline.json` at the root
-  of the GRR. It holds the HEAD commit, the gain version, the templates digest
-  and the unbuilt resources of the last successful repair.
-- A changed file is a file of the diff from the baseline commit to HEAD, or an
-  uncommitted or untracked file of the work tree. A path inside a `.grr/`
+  of the GRR. It holds the HEAD commit, the gain version, the templates digest,
+  the unbuilt resources and the uncommitted paths of the last successful
+  repair. The uncommitted paths are the paths that the work tree changed
+  against the HEAD commit when the repair ended.
+- A changed file is a file of the diff from the baseline commit to HEAD. An
+  uncommitted or an untracked file of the work tree is a changed file too, and
+  so is an uncommitted path of the baseline. The repair checked the work tree with these uncommitted paths, so
+  a `git checkout` that discards them is a change too. A path inside a `.grr/`
   directory is not a change, because the repair writes `.grr/` itself.
 - A changed `.gitignore` picks each resource under its directory, because the
   manifest of a resource follows each `.gitignore` above it. A changed
   `.gitignore` above the root of the GRR picks each resource of the GRR.
 - The repair also picks each score whose `reference_genome` label names a
   picked genome, and each unbuilt resource of the baseline. A score whose
-  `reference_genome` label names a deleted or a moved genome is picked too.
+  `reference_genome` label names a deleted or a moved genome is picked too. A
+  label with a version, for example `genome(1.0)`, names only that version. A
+  label without a version names each version of the genome.
+- When the repair picks a resource, it also picks each resource whose kind
+  sets `page_fingerprint_enabled = False`, for example an annotation pipeline.
+  The info pages of such a kind read other resources that the repair does not
+  track.
 - Each picked resource gets the checks of a **full repair**: the manifest
   state, the statistics hash and the page fingerprint.
 - The repair is full with `--full`, `--force` or `--without-dvc`, outside a git
