@@ -6,17 +6,21 @@ the ``repair mode:`` line that the run logs. The repository does not
 ignore ``.grr``, so the tests also show that a change inside a ``.grr/``
 directory is not a change.
 """
+import gzip
 import json
 import logging
 import os
 import pathlib
 import re
 import shutil
+import sqlite3
 import subprocess
 
 import pytest
+from gain.genomic_resources import cli_manifest
 from gain.genomic_resources.cli import cli_manage
 from gain.genomic_resources.cli_repair import RepairBaseline, write_baseline
+from gain.genomic_resources.fsspec_protocol import FsspecReadWriteProtocol
 from gain.genomic_resources.testing.annotation_pipeline_builder import (
     an_annotation_pipeline,
 )
@@ -799,3 +803,108 @@ def test_a_config_with_an_unregistered_type_is_picked_with_any_change(
     mode_of_any_exit(repaired_grr, caplog)
 
     assert picked_ids(caplog) == ["basic", "s1"]
+
+
+def count_calls(
+    monkeypatch: pytest.MonkeyPatch, owner: object, name: str,
+    calls: list[str],
+) -> None:
+    """Wrap ``owner.name`` so that each call appends ``name`` to ``calls``."""
+    original = getattr(owner, name)
+
+    def counted(*args: object, **kwargs: object) -> object:
+        calls.append(name)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, counted)
+
+
+def test_a_run_with_no_change_writes_no_repository_file(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    count_calls(
+        monkeypatch, FsspecReadWriteProtocol, "get_all_resources", calls)
+    count_calls(
+        monkeypatch, FsspecReadWriteProtocol, "build_index_info", calls)
+    count_calls(monkeypatch, cli_manifest, "_build_content_file", calls)
+    count_calls(monkeypatch, cli_manifest, "_create_contents_db", calls)
+
+    mode = repair(repaired_grr, caplog)
+
+    assert picked(mode) == 0
+    assert mode["total"] is None
+    assert not calls, calls
+
+
+def contents_ids(root: pathlib.Path) -> set[str]:
+    """Return the full ids that ``.CONTENTS.json.gz`` lists."""
+    with gzip.open(root / ".CONTENTS.json.gz", "rt") as infile:
+        return {entry["full_id"] for entry in json.load(infile)}
+
+
+def contents_db_ids(root: pathlib.Path, scratch: pathlib.Path) -> set[str]:
+    """Return the full ids that ``.CONTENTS.sqlite3.gz`` lists."""
+    database = scratch / "contents.sqlite3"
+    with gzip.open(root / ".CONTENTS.sqlite3.gz", "rb") as infile:
+        database.write_bytes(infile.read())
+    conn = sqlite3.connect(database)
+    try:
+        rows = conn.execute("SELECT full_id FROM resource_labels").fetchall()
+    finally:
+        conn.close()
+    return {full_id for (full_id,) in rows}
+
+
+def index_links(root: pathlib.Path, full_id: str) -> bool:
+    """Tell if the root ``index.html`` links the resource ``full_id``."""
+    return f'href="{full_id}/index.html"' in (root / "index.html").read_text()
+
+
+@pytest.mark.parametrize("deletion", ["committed", "work tree only"])
+def test_a_deleted_resource_leaves_the_repository_files(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+    tmp_path: pathlib.Path, deletion: str,
+) -> None:
+    assert "basic" in contents_ids(repaired_grr)
+    assert "basic" in contents_db_ids(repaired_grr, tmp_path)
+    assert index_links(repaired_grr, "basic")
+    shutil.rmtree(repaired_grr / "basic")
+    if deletion == "committed":
+        commit_all(repaired_grr, "delete basic")
+
+    repair(repaired_grr, caplog)
+
+    assert contents_ids(repaired_grr) == {"g1", "g2", "s1", "s2"}
+    assert contents_db_ids(repaired_grr, tmp_path) == {"g1", "g2", "s1", "s2"}
+    assert not index_links(repaired_grr, "basic")
+
+
+def test_an_edit_of_the_about_page_source_rebuilds_the_about_page(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    about = repaired_grr / "about.md"
+    about.write_text("The first text.\n")
+    commit_all(repaired_grr, "about")
+    repair(repaired_grr, caplog)
+    commit_all(repaired_grr, "output of the about run")
+    about.write_text("The second text.\n")
+
+    mode = repair(repaired_grr, caplog)
+
+    assert picked(mode) == 0
+    assert "The second text." in (repaired_grr / "about.html").read_text()
+
+
+def test_a_new_resource_is_in_the_contents(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    a_grr().with_resource("new", a_basic_resource()).build_repo(
+        tmp_path / "second")
+    shutil.copytree(tmp_path / "second" / "new", repaired_grr / "new")
+
+    repair(repaired_grr, caplog)
+
+    assert "new" in contents_ids(repaired_grr)
