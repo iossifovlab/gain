@@ -78,15 +78,19 @@ These parts exist on master before this decision:
 - The project keeps two lock files: `conda-lock.yml` and `uv.lock`. Each change
   of a dependency refreshes both lock files. A PR that changes a dependency and
   does not refresh `conda-lock.yml` goes red.
-- A dependency bump costs two solves. A package that exists on PyPI but not on
-  conda-forge or bioconda blocks the conda lock. The uv lock alone does not
-  show that block.
+- A dependency bump costs two solves. `PIP_ONLY` in `scripts/conda_env.py`
+  names the packages that no conda channel has, for example `adrf` and
+  `pylint-junit`. The generator puts those packages under `pip:` in the env
+  files. A new dependency that is not on conda-forge or bioconda and is not in
+  `PIP_ONLY` blocks the conda lock. The uv lock alone does not show that block.
 - gpf depends on the per-commit `gain-core` through `--no-deps`. A new
   dependency of `gain-core` reaches the gpf lock only by a gpf lock refresh.
   Until that refresh, `pip check` fails in gpf CI.
-- A failure of only the nightly `gain-python-matrix` or `gpf-python-matrix`
-  points at a PyPI wheel, not at the code. The per-commit build does not show
-  that failure.
+- The nightly `gain-python-matrix` and `gpf-python-matrix` are the only builds
+  that run the uv path. They also run Python versions that the per-commit build
+  does not run. A failure of only the nightly matrix can come from the
+  interpreter, from a dependency or from the PyPI packaging, and a person
+  investigates it. The per-commit build does not show that failure.
 - The production images get a pyBigWig that opens a bigWig over HTTPS. The
   pip images, for example the Python 3.12 and 3.13 cells of the uv matrix,
   still get the PyPI wheel with no libcurl. The Python 3.14 cell has no cp314
