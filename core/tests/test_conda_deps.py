@@ -838,6 +838,22 @@ def test_spliceai_conda_stage_annotates_with_the_tensorflow_backend() -> None:
     assert check < stage.index("annotator_package.sh spliceai_annotator")
 
 
+def test_verify_packages_runs_the_check_of_the_tensorflow_metapackage(
+) -> None:
+    # The stage writes conda/checks/<name>.sh. verify_packages.sh runs it
+    # only for an output with a PACKAGES row.
+    script = REPO_ROOT / "conda-builder" / "verify_packages.sh"
+    if not script.exists():
+        pytest.skip(f"{script} is not in this checkout")
+    text = script.read_text()
+
+    assert (
+        '"spliceai_annotator gain-spliceai-annotator-tensorflow '
+        'spliceai_annotator gain-spliceai-annotator"') in text
+    assert 'check="$ROOT/conda/checks/$name.sh"' in text
+    assert 'bash "$check" "$env" "$ROOT"' in text
+
+
 def test_release_takes_every_conda_file_of_each_output_directory() -> None:
     stage = _jenkinsfile_stage(
         REPO_ROOT / "Jenkinsfile.release", "Build conda packages")
