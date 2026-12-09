@@ -263,6 +263,8 @@ class _StatsSelection:
     # dry run counts them apart, a real run leaves them for a checkout
     # that has it.
     not_buildable: int = 0
+    # The same resources on a real run, by id.
+    unbuilt: set[str] = dataclasses.field(default_factory=set)
     stats_resources: list[GenomicResource] = dataclasses.field(
         default_factory=list)
     # Resources whose derived files alone were rewritten: no task ran for
@@ -348,6 +350,8 @@ def _start_resource_stats(
     elif derived is DerivedFilesState.STALE:
         impl.rebuild_derived_files(repo)
         selection.derived_resources.append(res)
+    if derived is DerivedFilesState.PAYLOAD_ABSENT:
+        selection.unbuilt.add(res.resource_id)
 
 
 def _select_stats(
@@ -439,9 +443,15 @@ def _build_selected_stats(
         failed |= set(stats_manifest_outcome.failed)
 
     _warn_schema_stale(selection.schema_stale)
+    if selection.unbuilt:
+        logger.info(
+            "%d resources not buildable here, left for a checkout with "
+            "their payload: %s",
+            len(selection.unbuilt), ", ".join(sorted(selection.unbuilt)))
     return CommandResult(
         failed=frozenset(failed), repo_failed=repo_failed,
-        wrote=outcome.wrote or bool(written))
+        wrote=outcome.wrote or bool(written),
+        unbuilt=frozenset(selection.unbuilt))
 
 
 def _run_stats_core(

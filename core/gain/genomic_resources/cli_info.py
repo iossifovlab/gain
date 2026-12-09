@@ -11,6 +11,13 @@ hash and the page dependencies of the resource. A new gain version alone
 does not change it, so a repair after an upgrade renders no page again.
 After a change to the Python code that builds the page data, run
 ``repo-repair --force`` or ``repo-info``.
+
+In a git work tree, ``repo-repair`` is a narrowed repair: it checks only
+the resources that git reports as changed since the repair baseline, the
+scores whose reference genome changed and the resources that the last
+repair could not build (see ``cli_repair``). A data edit that git
+cannot see needs ``repo-repair --full``. Each of ``--full``, ``--force``
+and ``--without-dvc`` checks every resource.
 """
 import dataclasses
 from collections.abc import Mapping, Sequence

@@ -108,6 +108,7 @@ of one decision will drift.
 | [0044](0044-a-track-kind-replaces-the-binner.md) | A track kind replaces the binner | accepted |
 | [0045](0045-a-grr-opts-into-the-extended-search-with-a-search-yaml-at-its-root.md) | A GRR opts into the extended search with a `search.yaml` at its root | accepted |
 | [0046](0046-a-resource-kind-validates-with-a-pydantic-resource-config-model.md) | A resource kind validates with a pydantic resource config model | accepted |
+| [0048](0048-a-repair-trusts-git-for-what-changed.md) | A repair trusts git for what changed | accepted |
 
 > **Note:** `0003` was allocated twice, by two changes that landed the same day.
 > "Numbers are never reused" is a rule about not re-issuing a *retired* number;
