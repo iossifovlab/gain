@@ -13,10 +13,11 @@ A narrowed repair picks four groups of resources:
 * each resource that holds a path that git reports as changed: the diff
   from the baseline commit to HEAD, the uncommitted and the untracked
   files of the work tree, and the uncommitted paths of the baseline;
-* each resource whose ``reference_genome`` label names a picked genome,
-  or a genome that a changed path held and that is gone;
+* each resource whose ``reference_genome`` label names a picked resource
+  of any type, or a resource that a changed path held and that is gone;
 * each unbuilt resource of the baseline;
-* when it picks any resource, each resource whose implementation sets
+* when it picks any resource, or when a changed path belonged to a
+  deleted resource, each resource whose implementation sets
   ``page_fingerprint_enabled = False``: the info pages of such a resource
   read other resources that the repair does not track.
 
@@ -327,15 +328,17 @@ def _genome_dependents(
     resources: Sequence[GenomicResource],
 ) -> set[str]:
     """Return the resources whose ``reference_genome`` names a picked
-    genome, or an id and a version in ``gone``.
+    resource, or an id and a version in ``gone``.
 
+    The picked resource can be of any type: a genome that changed its type
+    is no longer a genome, but the pages of its scores still show it.
     A label without a version names each version of its id: a change of
     any version can change the version that the label resolves to. A label
     with a version names only that version.
     """
     genomes = {
         (res.resource_id, res.version) for res in resources
-        if res.get_full_id() in picked and res.get_type() == "genome"}
+        if res.get_full_id() in picked}
     genomes |= gone
     if not genomes:
         return set()

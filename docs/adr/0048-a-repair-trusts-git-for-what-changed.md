@@ -38,14 +38,19 @@ them.
   manifest of a resource follows each `.gitignore` above it. A changed
   `.gitignore` above the root of the GRR picks each resource of the GRR.
 - The repair also picks each score whose `reference_genome` label names a
-  picked genome, and each unbuilt resource of the baseline. A score whose
+  picked resource, and each unbuilt resource of the baseline. The picked
+  resource can be of any type, because a genome that changed its type still
+  shows on the pages of its scores. A score whose
   `reference_genome` label names a deleted or a moved genome is picked too. A
   label with a version, for example `genome(1.0)`, names only that version. A
   label without a version names each version of the genome.
-- When the repair picks a resource, it also picks each resource whose kind
-  sets `page_fingerprint_enabled = False`, for example an annotation pipeline.
+- A deleted resource is a change: a changed path that no current resource
+  holds names a deleted or a moved resource.
+- A kind can set `page_fingerprint_enabled = False`, for example an
+  annotation pipeline. The repair picks each resource of such a kind when it
+  picks a resource, or when a changed path belonged to a deleted resource.
   The info pages of such a kind read other resources that the repair does not
-  track.
+  track. An annotation pipeline can also name a deleted resource.
 - Each picked resource gets the checks of a **full repair**: the manifest
   state, the statistics hash and the page fingerprint.
 - The repair is full with `--full`, `--force` or `--without-dvc`, outside a git

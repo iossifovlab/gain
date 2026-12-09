@@ -720,3 +720,14 @@ def test_a_deleted_score_picks_the_pipeline_that_names_it(
 
     assert picked(settled) == 0
     assert picked_ids(caplog) == ["pipeline"]
+
+
+def test_a_genome_that_changes_its_type_picks_the_scores_that_name_it(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = repaired_grr / "g1" / "genomic_resource.yaml"
+    config.write_text("type: basic\n")
+
+    mode_of_any_exit(repaired_grr, caplog)
+
+    assert picked_ids(caplog) == ["g1", "s1"]
