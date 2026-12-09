@@ -33,6 +33,10 @@ from gain.genomic_resources.testing.table_score_builder import (
     PositionScoreBuilder,
     a_position_score,
 )
+from gain.templates.static_assets import (
+    ROBOTO_FONT_PATH,
+    SQLITE_WASM_MODULE_PATH,
+)
 
 from .conftest import dvc_sidecar
 
@@ -918,6 +922,7 @@ def test_a_new_resource_is_in_the_contents(
 
 @pytest.mark.parametrize("name", [
     ".CONTENTS.json.gz", ".CONTENTS.sqlite3.gz", "index.html", "about.html",
+    SQLITE_WASM_MODULE_PATH, ROBOTO_FONT_PATH,
 ])
 def test_a_missing_repository_file_that_git_ignores_is_rebuilt(
     grr_dir: pathlib.Path, caplog: pytest.LogCaptureFixture, name: str,

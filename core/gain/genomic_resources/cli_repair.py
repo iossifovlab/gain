@@ -64,6 +64,7 @@ from gain.genomic_resources.repository_ids import (
 )
 from gain.genomic_resources.utils import read_resource_id_label
 from gain.templates import templates_digest
+from gain.templates.static_assets import repository_static_file_names
 
 logger = logging.getLogger("grr_manage")
 
@@ -458,10 +459,12 @@ def plan_repair(
     return RepairPlan(selected, root, head, git)
 
 
-#: The files of the whole repository that a repair writes.
+#: The files of the whole repository that a repair writes, the static
+#: assets that the pages load included.
 _REPOSITORY_FILES = (
     GR_CONTENTS_FILE_NAME, GR_SQLITE_META_FILE_NAME,
     GR_INDEX_FILE_NAME, "about.html",
+    *repository_static_file_names(),
 )
 
 
