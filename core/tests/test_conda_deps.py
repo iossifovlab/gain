@@ -848,27 +848,18 @@ def test_spliceai_base_output_constrains_both_backends(
     assert "script" in base["build"]
 
 
-def test_spliceai_tensorflow_metapackage_pins_the_base_version(
-    spliceai_outputs: dict[str, dict],
+SPLICEAI_BACKENDS = ["tensorflow", "torch"]
+
+
+@pytest.mark.parametrize("backend", SPLICEAI_BACKENDS)
+def test_spliceai_metapackage_pins_the_base_version(
+    conda_env: ModuleType, spliceai_outputs: dict[str, dict], backend: str,
 ) -> None:
-    meta = spliceai_outputs["gain-spliceai-annotator-tensorflow"]
+    meta = spliceai_outputs[f"gain-spliceai-annotator-{backend}"]
 
     assert meta["requirements"]["run"] == [
         '${{ pin_subpackage("gain-spliceai-annotator", exact=True) }}',
-        "tensorflow >=2.18",
-    ]
-    # A metapackage has no files: it has no build script.
-    assert "script" not in meta.get("build", {})
-
-
-def test_spliceai_torch_metapackage_pins_the_base_version(
-    conda_env: ModuleType, spliceai_outputs: dict[str, dict],
-) -> None:
-    meta = spliceai_outputs["gain-spliceai-annotator-torch"]
-
-    assert meta["requirements"]["run"] == [
-        '${{ pin_subpackage("gain-spliceai-annotator", exact=True) }}',
-        _spliceai_extra(conda_env, "torch"),
+        _spliceai_extra(conda_env, backend),
     ]
     # A metapackage has no files: it has no build script.
     assert "script" not in meta.get("build", {})
@@ -885,25 +876,16 @@ def _jenkinsfile_stage(path: pathlib.Path, stage: str) -> str:
     return text[start:end if end != -1 else len(text)]
 
 
-def test_spliceai_conda_stage_annotates_with_the_tensorflow_backend() -> None:
+@pytest.mark.parametrize("backend", SPLICEAI_BACKENDS)
+def test_spliceai_conda_stage_annotates_with_each_backend(
+    backend: str,
+) -> None:
     stage = _jenkinsfile_stage(
         REPO_ROOT / "spliceai_annotator" / "Jenkinsfile.integration",
         "Conda package")
-    check = stage.index("conda/checks/gain-spliceai-annotator-tensorflow.sh")
+    check = stage.index(f"conda/checks/gain-spliceai-annotator-{backend}.sh")
 
-    assert "backend: tensorflow" in stage[check:]
-    assert "annotate_tabular" in stage[check:]
-    assert "spliceai_annotator/tests/fixtures" in stage[check:]
-    assert check < stage.index("annotator_package.sh spliceai_annotator")
-
-
-def test_spliceai_conda_stage_annotates_with_the_torch_backend() -> None:
-    stage = _jenkinsfile_stage(
-        REPO_ROOT / "spliceai_annotator" / "Jenkinsfile.integration",
-        "Conda package")
-    check = stage.index("conda/checks/gain-spliceai-annotator-torch.sh")
-
-    assert "backend: torch" in stage[check:]
+    assert f"backend: {backend}" in stage[check:]
     assert "annotate_tabular" in stage[check:]
     assert "spliceai_annotator/tests/fixtures" in stage[check:]
     assert check < stage.index("annotator_package.sh spliceai_annotator")
@@ -920,7 +902,9 @@ def test_spliceai_conda_stage_solves_the_cpu_build_of_pytorch() -> None:
     assert '-e CONDA_OVERRIDE_CUDA="" \\' in stage[docker_run:build]
 
 
-def test_verify_packages_runs_the_check_of_the_tensorflow_metapackage(
+@pytest.mark.parametrize("backend", SPLICEAI_BACKENDS)
+def test_verify_packages_runs_the_check_of_each_metapackage(
+    backend: str,
 ) -> None:
     # The stage writes conda/checks/<name>.sh. verify_packages.sh runs it
     # only for an output with a PACKAGES row.
@@ -930,21 +914,10 @@ def test_verify_packages_runs_the_check_of_the_tensorflow_metapackage(
     text = script.read_text()
 
     assert (
-        '"spliceai_annotator gain-spliceai-annotator-tensorflow '
+        f'"spliceai_annotator gain-spliceai-annotator-{backend} '
         'spliceai_annotator gain-spliceai-annotator"') in text
     assert 'check="$ROOT/conda/checks/$name.sh"' in text
     assert 'bash "$check" "$env" "$ROOT"' in text
-
-
-def test_verify_packages_runs_the_check_of_the_torch_metapackage() -> None:
-    script = REPO_ROOT / "conda-builder" / "verify_packages.sh"
-    if not script.exists():
-        pytest.skip(f"{script} is not in this checkout")
-    text = script.read_text()
-
-    assert (
-        '"spliceai_annotator gain-spliceai-annotator-torch '
-        'spliceai_annotator gain-spliceai-annotator"') in text
 
 
 def test_release_takes_every_conda_file_of_each_output_directory() -> None:
