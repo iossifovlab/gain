@@ -6,6 +6,7 @@ here runs a model on CUDA. They patch `torch.cuda.is_available` to check
 the choice; the operator checks a real CUDA run on a GPU host.
 """
 import logging
+from collections.abc import Iterator
 from types import ModuleType
 
 import numpy as np
@@ -65,6 +66,47 @@ def test_the_env_override_refuses_a_value_other_than_cpu(
 
     with pytest.raises(ValueError, match=TORCH_DEVICE_ENV):
         torch_backend.spliceai_torch_device()
+
+
+@pytest.fixture
+def tf32_allowed() -> Iterator[ModuleType]:
+    """Allow TF32 in cuDNN and in matmul, and restore the flags after.
+
+    `monkeypatch.setattr` cannot restore the matmul flag: the flag is not an
+    attribute of its module object.
+    """
+    torch = import_torch()
+    cudnn, matmul = torch.backends.cudnn, torch.backends.cuda.matmul
+    saved = (cudnn.allow_tf32, matmul.allow_tf32)
+    cudnn.allow_tf32 = matmul.allow_tf32 = True
+    try:
+        yield torch
+    finally:
+        cudnn.allow_tf32, matmul.allow_tf32 = saved
+
+
+@pytest.mark.parametrize(
+    ("available", "allowed"), [(True, False), (False, True)])
+def test_the_load_turns_off_tf32_only_on_cuda(
+    torch_backend: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tf32_allowed: ModuleType,
+    available: bool,
+    allowed: bool,
+) -> None:
+    monkeypatch.delenv(TORCH_DEVICE_ENV, raising=False)
+    a_cuda_check(monkeypatch, available=available)
+    torch = tf32_allowed
+    # The CPU build of PyTorch cannot move a program to CUDA: keep the
+    # program where it is.
+    monkeypatch.setattr(
+        torch_backend, "move_to_device_pass", lambda program, _: program)
+
+    torch_backend.spliceai_load_models()
+    torch_backend.spliceai_close()
+
+    assert torch.backends.cudnn.allow_tf32 is allowed
+    assert torch.backends.cuda.matmul.allow_tf32 is allowed
 
 
 def test_the_load_logs_the_device_and_predict_returns_a_host_array(

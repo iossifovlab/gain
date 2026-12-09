@@ -69,9 +69,15 @@ def spliceai_torch_device() -> str:
 def spliceai_load_models() -> list:
     """Load the five SpliceAI models as PyTorch modules on their device.
 
-    The device is the one `spliceai_torch_device` returns.
+    The device is the one `spliceai_torch_device` returns. On CUDA the load
+    turns off TF32 in cuDNN and in matmul for the whole process, so the
+    models run in float32: PyTorch allows TF32 in cuDNN convolutions by
+    default, and on an Ampere or newer GPU TF32 changes the scores.
     """
     device = spliceai_torch_device()
+    if device == "cuda":
+        torch.backends.cudnn.allow_tf32 = False
+        torch.backends.cuda.matmul.allow_tf32 = False
     package = files(__package__)
     models = []
     for i in range(1, 6):
