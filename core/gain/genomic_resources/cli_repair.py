@@ -28,12 +28,12 @@ resource holds picks nothing, unless the path is gone from the work tree:
 a gone path can name a deleted resource. A narrowed repair trusts git: a
 data edit that git cannot see needs ``--full``.
 
-When git reports no change at all and the baseline has no unbuilt
-resource, a narrowed repair does not scan the GRR and writes none of the
-files of the whole repository: ``.CONTENTS.json.gz``,
-``.CONTENTS.sqlite3.gz``, the root ``index.html`` and ``about.html``. Any
-change, a deleted resource or an edit of ``about.md`` too, rebuilds them
-from one full scan.
+The files of the whole repository are ``.CONTENTS.json.gz``,
+``.CONTENTS.sqlite3.gz``, the root ``index.html`` and ``about.html``.
+When git reports no change at all, the baseline has no unbuilt resource
+and each of these files is present, a narrowed repair does not scan the
+GRR and writes none of them. Any change, a deleted resource or an edit
+of ``about.md`` too, rebuilds them from one full scan.
 
 The repair is full with ``--full``, ``--force`` or ``--without-dvc``,
 outside a git work tree, when git ignores the GRR, when ``git`` is not on
@@ -56,7 +56,11 @@ from gain.genomic_resources.repository import (
     GenomicResource,
     ReadWriteRepositoryProtocol,
 )
-from gain.genomic_resources.repository_ids import parse_resource_id_version
+from gain.genomic_resources.repository_ids import (
+    GR_CONTENTS_FILE_NAME,
+    GR_SQLITE_META_FILE_NAME,
+    parse_resource_id_version,
+)
 from gain.genomic_resources.utils import read_resource_id_label
 from gain.templates import templates_digest
 
@@ -165,8 +169,9 @@ class RepairPlan:
     git
         The path of the ``git`` executable.
     unchanged
-        ``True`` when git reports no change since the repair baseline and
-        the baseline has no unbuilt resource: the repair then checks no
+        ``True`` when git reports no change since the repair baseline,
+        the baseline has no unbuilt resource and each file of the whole
+        repository is present: the repair then checks no
         resource and writes no file of the whole repository.
     """
 
@@ -434,7 +439,7 @@ def plan_repair(
         baseline, paths = _changes_since_baseline(git, root)
     except _NeedsFullRepair as err:
         return _full(scan, str(err), root, head, git)
-    if not baseline.unbuilt and not any(map(_is_change, paths)):
+    if _is_unchanged(root, baseline, paths):
         logger.info(
             "repair mode: narrowed against %s, picked 0 resources",
             baseline.commit)
@@ -450,6 +455,28 @@ def plan_repair(
         "picked resources: %s",
         ", ".join(res.get_full_id() for res in selected))
     return RepairPlan(selected, root, head, git)
+
+
+#: The files of the whole repository that a repair writes.
+_REPOSITORY_FILES = (
+    GR_CONTENTS_FILE_NAME, GR_SQLITE_META_FILE_NAME,
+    "index.html", "about.html",
+)
+
+
+def _is_unchanged(
+    root: pathlib.Path, baseline: RepairBaseline, paths: Iterable[str],
+) -> bool:
+    """Tell if a narrowed repair has nothing to check or to write.
+
+    git reports no change outside each ``.grr`` directory, the baseline
+    has no unbuilt resource and each file of the whole repository is
+    present: git cannot see a deleted file that it ignores.
+    """
+    return (
+        not baseline.unbuilt
+        and not any(map(_is_change, paths))
+        and all((root / name).is_file() for name in _REPOSITORY_FILES))
 
 
 def _is_change(path: str) -> bool:

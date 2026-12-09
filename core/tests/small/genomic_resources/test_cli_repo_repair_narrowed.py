@@ -332,14 +332,20 @@ def test_resource_repair_refuses_full() -> None:
 
 def test_a_change_inside_a_grr_directory_picks_no_resource(
     repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     tracked = repaired_grr / git(repaired_grr, "ls-files", "s1/.grr").split()[0]
     tracked.write_text(tracked.read_text() + "# edited\n")
     (repaired_grr / "basic" / ".grr" / "new.state").write_text("new\n")
+    calls: list[str] = []
+    count_calls(
+        monkeypatch, FsspecReadWriteProtocol, "get_all_resources", calls)
 
     mode = repair(repaired_grr, caplog)
 
     assert picked(mode) == 0
+    assert mode["total"] is None
+    assert not calls, calls
 
 
 def test_a_narrowed_run_leaves_an_unpicked_resource_alone(
@@ -908,3 +914,24 @@ def test_a_new_resource_is_in_the_contents(
     repair(repaired_grr, caplog)
 
     assert "new" in contents_ids(repaired_grr)
+
+
+@pytest.mark.parametrize("name", [
+    ".CONTENTS.json.gz", ".CONTENTS.sqlite3.gz", "index.html", "about.html",
+])
+def test_a_missing_repository_file_that_git_ignores_is_rebuilt(
+    grr_dir: pathlib.Path, caplog: pytest.LogCaptureFixture, name: str,
+) -> None:
+    exclude = pathlib.Path(git(grr_dir, "rev-parse", "--git-path",
+                               "info/exclude").strip())
+    exclude = exclude if exclude.is_absolute() else grr_dir / exclude
+    exclude.write_text(f"/{name}\n")
+    repair(grr_dir, caplog)
+    commit_all(grr_dir, "output of the first run")
+    repair(grr_dir, caplog)
+    commit_all(grr_dir, "output of the second run")
+    (grr_dir / name).unlink()
+
+    repair(grr_dir, caplog)
+
+    assert (grr_dir / name).is_file()
