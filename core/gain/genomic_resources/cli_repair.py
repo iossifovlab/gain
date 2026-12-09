@@ -16,7 +16,8 @@ A narrowed repair picks three groups of resources:
   or a genome that a changed path held and that is gone;
 * each unbuilt resource of the baseline.
 
-A changed ``.gitignore`` picks each resource under its directory. A path
+A changed ``.gitignore`` picks each resource under its directory, and a
+changed ``.gitignore`` above the root of the GRR picks each resource. A path
 inside a ``.grr`` directory is not a change, and another path that no
 resource holds picks nothing. A narrowed repair trusts git: a data edit
 that git cannot see needs ``--full``.
@@ -84,6 +85,12 @@ def baseline_path(root: pathlib.Path) -> pathlib.Path:
     return root / GRR_INTERNAL_DIR / REPAIR_BASELINE_FILE_NAME
 
 
+def _a_list(value: object) -> list:
+    if not isinstance(value, list):
+        raise TypeError(f"{value!r} is not a list")
+    return value
+
+
 def read_baseline(root: pathlib.Path) -> RepairBaseline | None:
     """Read the repair baseline of the GRR at ``root``.
 
@@ -99,7 +106,7 @@ def read_baseline(root: pathlib.Path) -> RepairBaseline | None:
             commit=str(data["commit"]),
             gain_version=str(data["gain_version"]),
             templates_digest=str(data["templates_digest"]),
-            unbuilt=tuple(str(item) for item in data["unbuilt"]))
+            unbuilt=tuple(str(item) for item in _a_list(data["unbuilt"])))
     except (OSError, TypeError, KeyError, json.JSONDecodeError) as err:
         raise ValueError(f"cannot read {path}: {err}") from err
     if _COMMIT_PATTERN.fullmatch(baseline.commit) is None:
@@ -195,8 +202,34 @@ def _changed_paths(
              "--relative", "HEAD"),
         _git(git, root, "ls-files", "--others", "--exclude-standard", "-z"),
     ]
-    return {
+    paths = {
         path for output in outputs for path in output.split("\0") if path}
+    if _ancestor_gitignore_changed(git, root, commit):
+        # The manifests follow a .gitignore above the GRR too.
+        paths.add(".gitignore")
+    return paths
+
+
+def _ancestor_gitignore_changed(
+    git: str, root: pathlib.Path, commit: str,
+) -> bool:
+    """Tell if a ``.gitignore`` above ``root`` in the work tree changed."""
+    prefix = _git(git, root, "rev-parse", "--show-prefix").strip("/\n")
+    parts = prefix.split("/") if prefix else []
+    specs = [
+        ":(top)" + "/".join([*parts[:end], ".gitignore"])
+        for end in range(len(parts))]
+    if not specs:
+        return False
+    outputs = [
+        _git(git, root, "diff", "--name-only", "--no-renames",
+             commit, "HEAD", "--", *specs),
+        _git(git, root, "diff", "--name-only", "--no-renames",
+             "HEAD", "--", *specs),
+        _git(git, root, "ls-files", "--others", "--exclude-standard",
+             "--", *specs),
+    ]
+    return any(output.strip() for output in outputs)
 
 
 def _resources_of_paths(

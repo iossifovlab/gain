@@ -180,12 +180,14 @@ def test_an_uncommitted_edit_of_a_config_picks_only_its_resource(
     first_ids = picked_ids(caplog)
     commit_all(repaired_grr, "edit and its output")
     second = repair(repaired_grr, caplog)
+    second_ids = picked_ids(caplog)
     commit_all(repaired_grr, "output of the second run")
     third = repair(repaired_grr, caplog)
 
     assert picked(first) == 1
     assert first_ids == ["basic"]
     assert picked(second) == 1
+    assert second_ids == ["basic"]
     assert picked(third) == 0
 
 
@@ -210,8 +212,11 @@ def test_a_baseline_commit_that_is_not_an_ancestor_gives_a_full_run(
     git(repaired_grr, "reset", "-q", "--soft", "HEAD~2")
 
     mode = repair(repaired_grr, caplog)
+    baseline = json.loads(baseline_file(repaired_grr).read_text())
 
     assert mode["reason"] == "the baseline commit is not an ancestor of HEAD"
+    assert baseline["commit"] == git(
+        repaired_grr, "rev-parse", "HEAD").strip()
 
 
 @pytest.mark.parametrize(("field", "reason"), [
@@ -227,8 +232,11 @@ def test_a_baseline_of_other_code_gives_a_full_run(
     baseline_file(repaired_grr).write_text(json.dumps(baseline))
 
     mode = repair(repaired_grr, caplog)
+    next_mode = repair(repaired_grr, caplog)
 
     assert mode["reason"] == reason
+    # The full run replaced the stale baseline.
+    assert picked(next_mode) == 0
 
 
 @pytest.mark.parametrize("option", ["--full", "--force", "--without-dvc"])
@@ -236,9 +244,15 @@ def test_an_option_gives_a_full_run_of_an_unchanged_grr(
     repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
     option: str,
 ) -> None:
+    baseline = json.loads(baseline_file(repaired_grr).read_text())
+    baseline["gain_version"] = "other"
+    baseline_file(repaired_grr).write_text(json.dumps(baseline))
+
     mode = repair(repaired_grr, caplog, option)
+    rewritten = json.loads(baseline_file(repaired_grr).read_text())
 
     assert mode["reason"] == option
+    assert rewritten["gain_version"] != "other"
 
 
 def test_a_dry_run_writes_no_baseline(
@@ -367,6 +381,36 @@ def test_a_baseline_commit_that_is_not_a_sha_gives_a_full_run(
     mode = repair(repaired_grr, caplog)
 
     assert mode["reason"] == "the repair baseline cannot be read"
+
+
+def test_a_baseline_whose_unbuilt_is_not_a_list_gives_a_full_run(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    baseline = json.loads(baseline_file(repaired_grr).read_text())
+    baseline["unbuilt"] = "abc"
+    baseline_file(repaired_grr).write_text(json.dumps(baseline))
+
+    mode = repair(repaired_grr, caplog)
+
+    assert mode["reason"] == "the repair baseline cannot be read"
+
+
+def test_an_edit_of_a_gitignore_above_the_grr_picks_every_resource(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    project = tmp_path / "project"
+    root = build_grr(project / "grr")
+    git(project, "init", "-q")
+    commit_all(project, "fixture")
+    repair(root, caplog)
+    commit_all(project, "output of the first run")
+    repair(root, caplog)
+    commit_all(project, "output of the second run")
+    (project / ".gitignore").write_text("*.bak\n")
+
+    mode = repair(root, caplog)
+
+    assert picked(mode) == _RESOURCE_COUNT
 
 
 def unbuilt_of(root: pathlib.Path) -> list[str]:

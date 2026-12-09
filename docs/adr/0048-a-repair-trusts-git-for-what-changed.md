@@ -30,12 +30,17 @@ them.
 - A changed file is a file of the diff from the baseline commit to HEAD, or an
   uncommitted or untracked file of the work tree. A path inside a `.grr/`
   directory is not a change, because the repair writes `.grr/` itself.
+- A changed `.gitignore` picks each resource under its directory, because the
+  manifest of a resource follows each `.gitignore` above it. A changed
+  `.gitignore` above the root of the GRR picks each resource of the GRR.
 - The repair also picks each score whose `reference_genome` label names a
-  picked genome, and each unbuilt resource of the baseline.
+  picked genome, and each unbuilt resource of the baseline. A score whose
+  `reference_genome` label names a deleted or a moved genome is picked too.
 - Each picked resource gets the checks of a **full repair**: the manifest
   state, the statistics hash and the page fingerprint.
 - The repair is full with `--full`, `--force` or `--without-dvc`, outside a git
-  work tree and when `git` is not on `PATH`. The repair is also full when the
+  work tree, when git ignores the GRR and when `git` is not on `PATH`. The
+  repair is also full when the
   baseline is missing or its commit is not an ancestor of HEAD. A different
   gain version or templates digest in the baseline also gives a full repair.
 - The repair writes the baseline only after a run that ends with
