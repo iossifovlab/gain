@@ -14,6 +14,8 @@ dependencies:
   - onnxruntime>=1.26
   # gain-spliceai-annotator (spliceai_annotator/pyproject.toml [project.optional-dependencies.tensorflow])
   - tensorflow>=2.18
+  # gain-spliceai-annotator (spliceai_annotator/pyproject.toml [project.optional-dependencies.torch])
+  - pytorch>=2.8
   # gain-spliceai-annotator (spliceai_annotator/pyproject.toml [dependency-groups.dev])
   - mypy==1.15.0
   - onnx==1.22.0

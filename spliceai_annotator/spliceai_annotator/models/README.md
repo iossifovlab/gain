@@ -1,29 +1,31 @@
 # SpliceAI model artifacts
 
 Illumina SpliceAI, five-model ensemble (last retrained 2017; upstream
-archived). Two committed serializations of the **same** models live here,
+archived). Three committed serializations of the **same** models live here,
 plus one fused graph derived from the `.onnx` files:
 
 | Files | Format | Role |
 |-------|--------|------|
 | `spliceai1.h5` … `spliceai5.h5` | Keras HDF5 | **Source of truth.** The original weights. |
 | `spliceai1.onnx` … `spliceai5.onnx` | ONNX | Derived artifacts, converted from the `.h5` files. |
+| `spliceai1.pt` … `spliceai5.pt` | `torch.export` program | Derived artifacts, converted from the `.h5` files. |
 | `spliceai_fused.onnx` | ONNX | Derived from the five `.onnx` files: the five members and their mean in one graph. |
 
 ## Source of truth
 
-The `.h5` files are authoritative. The `.onnx` files are **derived** from them
-and are committed alongside — exactly as the `.h5` files are committed — so the
-runtime never needs TensorFlow to load the ensemble (see issue #296). If the
-two ever disagree, the `.h5` files win: regenerate the `.onnx` from them, never
-the reverse.
+The `.h5` files are authoritative. The `.onnx` and `.pt` files are **derived**
+from them and are committed alongside — exactly as the `.h5` files are
+committed — so the runtime never needs TensorFlow to load the ensemble (see
+issue #296). If they ever disagree, the `.h5` files win: regenerate the `.onnx`
+and `.pt` files from them, never the reverse.
 
 Which serialization runs is a choice of each annotator. The `backend:` key of
 the annotator config chooses it. When the key is not set, `SPLICEAI_BACKEND`
 chooses, and when neither is set, the backend is `onnx`. The `onnx` backend
 runs these `.onnx` files under ONNX Runtime. The `tensorflow` backend runs the
-`.h5` files and needs the optional `tensorflow` extra. ADR 0047 records the
-choice.
+`.h5` files and needs the optional `tensorflow` extra. The `torch` backend runs
+the `.pt` files on the CPU and needs the optional `torch` extra. ADR 0047
+records the choice.
 
 ## Regenerating the `.onnx` files
 
@@ -47,6 +49,25 @@ Each converted `.onnx` keeps a **dynamic length axis**
 with `onnx.checker` on the way out. Its numerical equivalence to the
 corresponding `.h5` (to at least two decimal places, at more than one input
 width) is pinned by `tests/test_onnx_equivalence.py`.
+
+## Regenerating the `.pt` files
+
+Re-run the conversion only when the `.h5` source changes:
+
+```bash
+python spliceai_annotator/scripts/convert_models_to_torch.py
+```
+
+The script reads each `.h5` graph and its weights with `h5py`, builds the same
+graph from `torch.nn` layers, and saves it with `torch.export`. It never imports
+TensorFlow. It needs the `torch` extra
+(`uv sync --package gain-spliceai-annotator --group dev --extra torch`). Each
+`.pt` keeps a dynamic row axis and a dynamic length axis, and loads with
+`torch.export.load` and PyTorch alone. The output is reproducible byte for
+byte. `tests/test_torch_equivalence.py` checks each `.pt` against its `.h5`, to
+at least two decimal places and against the wrong ensemble member.
+
+The five files are about 18 MB together, and ship in the wheel.
 
 ## The fused graph
 

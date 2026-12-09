@@ -4,7 +4,7 @@
 Pins all 16 attributes on a frozen hg38/GENCODE fixture corpus against the
 committed TensorFlow ``baseline.json.gz``.  The harness checks whichever
 backend ``SPLICEAI_BACKEND`` selects; the gain-spliceai-integration job runs it
-once per backend (``tensorflow``, ``onnx`` and ``onnx-fused``, see
+once per backend (``tensorflow``, ``onnx``, ``onnx-fused`` and ``torch``, see
 ``Jenkinsfile.integration``), so each backend is held to the same TensorFlow
 ground truth (ADR 0042 made ONNX Runtime the default).  Two independent checks
 per variant:

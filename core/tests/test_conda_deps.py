@@ -121,6 +121,7 @@ def _workspace(
     web_api_dev: Iterable[str] = (),
     docs: Iterable[str] = (),
     spliceai_tensorflow: Iterable[str] = (),
+    spliceai_torch: Iterable[str] = (),
 ) -> pathlib.Path:
     def pyproject(
         name: str, deps: list[str], group: str, group_deps: Iterable[str],
@@ -140,7 +141,7 @@ def _workspace(
     (root / "web_api/pyproject.toml").write_text(
         pyproject("gain-web-api", web_api, "dev", web_api_dev))
     # The annotator plugins OUTPUTS feeds from, adding nothing to core
-    # unless a test passes spliceai's optional tensorflow extra.
+    # unless a test passes spliceai's optional tensorflow or torch extra.
     for plugin in PLUGINS:
         (root / plugin).mkdir(exist_ok=True)
         (root / plugin / "pyproject.toml").write_text(
@@ -148,7 +149,8 @@ def _workspace(
     with (root / "spliceai_annotator/pyproject.toml").open("a") as out:
         out.write(
             "[project.optional-dependencies]\n"
-            f"tensorflow = {list(spliceai_tensorflow)!r}\n")
+            f"tensorflow = {list(spliceai_tensorflow)!r}\n"
+            f"torch = {list(spliceai_torch)!r}\n")
     return root
 
 
@@ -478,6 +480,29 @@ def test_spliceai_environment_carries_its_tensorflow_extra(
         f"{section} [project.dependencies])",
         f"{section} [project.optional-dependencies.tensorflow])",
         "  - tensorflow>=2.18",
+        f"{section} [project.optional-dependencies.torch])",
+        f"{section} [dependency-groups.dev])",
+    ]
+
+
+def test_spliceai_environment_carries_its_torch_extra_as_pytorch(
+    conda_env: ModuleType, tmp_path: pathlib.Path,
+) -> None:
+    root = _workspace(
+        tmp_path, core=["numpy"], web_api=[],
+        core_dev=list(conda_env.PIP_ONLY),
+        spliceai_torch=["torch>=2.8"])
+
+    rendered = conda_env.render_all(root)
+
+    section = "  # gain-spliceai_annotator (spliceai_annotator/pyproject.toml"
+    assert _dependencies(
+        rendered["spliceai_annotator/spliceai-environment.yml"]) == [
+        "  - python>=3.12",
+        f"{section} [project.dependencies])",
+        f"{section} [project.optional-dependencies.tensorflow])",
+        f"{section} [project.optional-dependencies.torch])",
+        "  - pytorch>=2.8",
         f"{section} [dependency-groups.dev])",
     ]
 

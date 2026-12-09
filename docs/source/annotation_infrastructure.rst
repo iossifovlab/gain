@@ -1074,7 +1074,8 @@ The configuration fields are:
 
        Default: ``false``.
    * - ``backend``
-     - The SpliceAI backend that runs the models: ``onnx``, ``onnx-fused`` or ``tensorflow``.
+     - The SpliceAI backend that runs the models: ``onnx``, ``onnx-fused``, ``tensorflow`` or
+       ``torch``.
        The backends are described below.
 
        Optional. If omitted, the ``SPLICEAI_BACKEND`` environment variable applies, and when
@@ -1092,7 +1093,7 @@ each and leaving them unannotated rather than failing the run:
 * an insertion whose alternative allele is longer than ``max_insertion_length``.
 
 
-The SpliceAI models can be executed by one of three backends. Each annotator chooses its
+The SpliceAI models can be executed by one of four backends. Each annotator chooses its
 backend in this order:
 
 1. The ``backend:`` key of the annotator configuration.
@@ -1126,6 +1127,12 @@ backend in this order:
        models and their mean in one graph and one session. Opt-in, with the
        same session options and ``SPLICEAI_ONNX_INTRA_OP_THREADS`` knob as
        ``onnx``. Does not need TensorFlow.
+   * - ``torch``
+     - PyTorch on the CPU, running the ``spliceai{1..5}.pt`` models converted from
+       the ``spliceai{1..5}.h5`` files. PyTorch is an optional dependency: install it with
+       ``mamba install gain-spliceai-annotator-torch`` in a conda environment, or with
+       ``pip install gain-spliceai-annotator[torch]``. Without it, an annotator with this
+       backend fails when it opens, with an ``ImportError`` that names those commands.
 
 Which backend is faster depends on the hardware; measure on your own
 hardware rather than assuming. ONNX Runtime installs far smaller than TensorFlow
@@ -1133,15 +1140,15 @@ and runs on Python 3.14, which TensorFlow does not support.
 
 The ``onnx`` and ``tensorflow`` backends produce the same annotations: they agree
 to about ``2.4e-7`` at every window the annotator builds, against delta scores
-reported at two decimal places. The ``onnx-fused`` backend agrees with ``onnx``
-to within ``1e-5``, the tolerance its tests pin. An unknown backend name, in the
+reported at two decimal places. The ``onnx-fused`` and ``torch`` backends agree with
+``onnx`` to within ``1e-5``, the tolerance their tests pin. An unknown backend name, in the
 ``backend:`` key or in ``SPLICEAI_BACKEND``, is an error rather than a silent fallback.
 
 An annotator reads ``SPLICEAI_BACKEND`` when the pipeline creates it. One pipeline can hold
 annotators with different backends, and they run in one process. The models of a backend load
 when the first annotator of that backend opens. Annotators with the same backend share one set
 of models, and the set stays loaded until the process ends. A process that runs only the
-``onnx`` and ``onnx-fused`` backends never imports TensorFlow.
+``onnx`` and ``onnx-fused`` backends never imports TensorFlow or PyTorch.
 
 
 The annotator can produce the attributes below, along with their default aggregators for
