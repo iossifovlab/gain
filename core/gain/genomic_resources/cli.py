@@ -310,18 +310,31 @@ def cli_manage(cli_args: list[str] | None = None) -> None:
             f"{proto.proto_id} ({proto.scheme}) is read only")
 
     resources = _resolve_resources(command, proto, repo_url, args)
-    plan = None
     if command == "repo-repair":
-        plan = plan_repair(
-            proto, resources, full_reason=_full_repair_reason(args))
-        resources = plan.resources
+        _run_repo_repair(repo, proto, resources, repo_url, args)
+        return
 
+    _exit_with(
+        _run_management_command(repo, proto, resources, repo_url, **vars(args)),
+        repo_url)
+
+
+def _run_repo_repair(
+    repo: GenomicResourceRepo,
+    proto: ReadWriteRepositoryProtocol,
+    resources: Sequence[GenomicResource],
+    repo_url: str,
+    args: argparse.Namespace,
+) -> None:
+    """Repair the resources that the repair plan picks; save the baseline."""
+    plan = plan_repair(
+        proto, resources, full_reason=_full_repair_reason(args))
     result = _run_management_command(
-        repo, proto, resources, repo_url, **vars(args))
+        repo, proto, plan.resources, repo_url, **vars(args))
     _exit_with(result, repo_url)
     # Only a run that ended consistent gets here: _exit_with exits on any
     # failure and on a dry run that found work to do.
-    if plan is not None and not args.dry_run:
+    if not args.dry_run:
         plan.save_baseline(result.unbuilt)
 
 

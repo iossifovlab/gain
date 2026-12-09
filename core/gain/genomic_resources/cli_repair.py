@@ -395,6 +395,10 @@ def _full(
     return RepairPlan(resources, root, head, git)
 
 
+class _NeedsFullRepair(Exception):
+    """Carry the reason why a repair checks every resource."""
+
+
 def plan_repair(
     proto: ReadWriteRepositoryProtocol,
     resources: Sequence[GenomicResource], *,
@@ -408,47 +412,89 @@ def plan_repair(
     root = _local_root(proto)
     if root is None:
         return _full(resources, "the GRR is not a local directory")
+    try:
+        git, head = _git_head(root)
+    except _NeedsFullRepair as err:
+        return _full(resources, str(err))
+    if full_reason is not None:
+        return _full(resources, full_reason, root, head, git)
+    try:
+        baseline, paths = _changes_since_baseline(git, root)
+    except _NeedsFullRepair as err:
+        return _full(resources, str(err), root, head, git)
+
+    selected = _pick(root, baseline, paths, resources)
+    logger.info(
+        "repair mode: narrowed against %s, picked %d of %d resources",
+        baseline.commit, len(selected), len(resources))
+    logger.debug(
+        "picked resources: %s",
+        ", ".join(res.get_full_id() for res in selected))
+    return RepairPlan(selected, root, head, git)
+
+
+def _git_head(root: pathlib.Path) -> tuple[str, str]:
+    """Return the git executable and the HEAD commit of the GRR at ``root``.
+
+    Raise ``_NeedsFullRepair`` when git cannot narrow the repair.
+    """
     git = shutil.which("git")
     if git is None:
-        return _full(resources, "git is not on PATH")
+        raise _NeedsFullRepair("git is not on PATH")
     try:
-        if _git(git, root, "rev-parse", "--is-inside-work-tree").strip() \
-                != "true":
-            return _full(resources, "the GRR is not in a git work tree")
+        inside = _git(git, root, "rev-parse", "--is-inside-work-tree")
     except _GitError as err:
         if "not a git repository" in str(err):
-            return _full(resources, "the GRR is not in a git work tree")
+            raise _NeedsFullRepair(
+                "the GRR is not in a git work tree") from err
         logger.warning("%s", err)
-        return _full(resources, "git cannot read the work tree")
+        raise _NeedsFullRepair("git cannot read the work tree") from err
+    if inside.strip() != "true":
+        raise _NeedsFullRepair("the GRR is not in a git work tree")
     if _is_ignored(git, root):
         # git lists no change of an ignored file: a narrowed repair would
         # pick nothing.
-        return _full(resources, "git ignores the GRR")
+        raise _NeedsFullRepair("git ignores the GRR")
     try:
         head = _git(git, root, "rev-parse", "--verify", "HEAD").strip()
-    except _GitError:
-        return _full(resources, "the git work tree has no commit")
-    if full_reason is not None:
-        return _full(resources, full_reason, root, head, git)
+    except _GitError as err:
+        raise _NeedsFullRepair("the git work tree has no commit") from err
+    return git, head
+
+
+def _changes_since_baseline(
+    git: str, root: pathlib.Path,
+) -> tuple[RepairBaseline, set[str]]:
+    """Return the repair baseline and the paths changed since it.
+
+    Raise ``_NeedsFullRepair`` when no usable baseline exists.
+    """
     try:
         baseline = read_baseline(root)
     except ValueError as err:
         logger.warning("%s", err)
-        return _full(resources, "the repair baseline cannot be read",
-                     root, head, git)
+        raise _NeedsFullRepair(
+            "the repair baseline cannot be read") from err
     if baseline is None:
-        return _full(resources, "no repair baseline", root, head, git)
+        raise _NeedsFullRepair("no repair baseline")
     reason = _baseline_mismatch(git, root, baseline)
     if reason is not None:
-        return _full(resources, reason, root, head, git)
+        raise _NeedsFullRepair(reason)
     try:
         paths = _changed_paths(git, root, baseline.commit)
     except _GitError as err:
         logger.warning("%s", err)
-        return _full(resources, "git cannot list the changed files",
-                     root, head, git)
-
+        raise _NeedsFullRepair(
+            "git cannot list the changed files") from err
     paths.update(baseline.uncommitted)
+    return baseline, paths
+
+
+def _pick(
+    root: pathlib.Path, baseline: RepairBaseline, paths: set[str],
+    resources: Sequence[GenomicResource],
+) -> list[GenomicResource]:
+    """Pick the resources that the changed ``paths`` and ``baseline`` name."""
     picked = _resources_of_paths(paths, resources)
     gone = _missing_resource_ids(root, paths, resources)
     picked |= _genome_dependents(picked, gone, resources)
@@ -462,14 +508,7 @@ def plan_repair(
         picked.update(
             res.get_full_id() for res in resources
             if not _has_page_fingerprint(res))
-    selected = [res for res in resources if res.get_full_id() in picked]
-    logger.info(
-        "repair mode: narrowed against %s, picked %d of %d resources",
-        baseline.commit, len(selected), len(resources))
-    logger.debug(
-        "picked resources: %s",
-        ", ".join(res.get_full_id() for res in selected))
-    return RepairPlan(selected, root, head, git)
+    return [res for res in resources if res.get_full_id() in picked]
 
 
 def _baseline_mismatch(
