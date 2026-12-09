@@ -10,11 +10,11 @@
 //   - The operator, by hand from the Jenkins UI, after the release
 //     notes of the tag are on master. The organization folder
 //     builds no tags, so the `Dispatch release` stage of the root
-//     Jenkinsfile does not start this job.
-//   - The same manual trigger (re-runs after transient publish failures:
-//     `Pre-flight: PyPI` lets a tag through that is on PyPI but not
-//     on the wheel index, and `uv publish --check-url` skips the
-//     files PyPI already has).
+//     Jenkinsfile does not start this job. The operator also
+//     re-runs it by hand after a transient publish failure:
+//     `Pre-flight: PyPI` lets a tag through that is on PyPI but
+//     not on the wheel index, and `uv publish --check-url` skips
+//     the files PyPI already has.
 //
 // Inputs (mirrored in jenkins-jobs/release.groovy for the UI form):
 //   - TAG_NAME        — the CalVer tag (e.g. 2026.4.27).
@@ -1370,8 +1370,9 @@ EOF
         failure {
             // The operator starts this job by hand, and no upstream
             // build waits on it. Announce on Zulip so the operator
-            // finds out without hunting for a build URL. A dry run is named as one, so a deliberate red
-            // probe of the gates is not read as a broken release.
+            // finds out without hunting for a build URL. A dry run
+            // is named as one, so a deliberate red probe of the
+            // gates is not read as a broken release.
             //
             // Wrapped in an explicit node block: a failure during
             // pipeline init (e.g., a missing credential in the

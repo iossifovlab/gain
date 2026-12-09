@@ -48,8 +48,8 @@ pipelineJob('gain-release') {
             'only if the multibranch folder layout has changed.',
         )
         // Both booleans default to the gating, publishing release:
-        // the dispatcher in the root Jenkinsfile passes only
-        // TAG_NAME. Descriptions mirror Jenkinsfile.release.
+        // a run that sets only TAG_NAME gates and publishes.
+        // Descriptions mirror Jenkinsfile.release.
         booleanParam(
             'SKIP_CONDA_GATE',
             false,
