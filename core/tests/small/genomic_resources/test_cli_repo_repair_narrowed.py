@@ -13,7 +13,6 @@ import pathlib
 import re
 import shutil
 import subprocess
-from unittest import mock
 
 import pytest
 from gain.genomic_resources.cli import cli_manage
@@ -321,6 +320,54 @@ def test_a_change_inside_a_grr_directory_picks_no_resource(
     assert picked(mode) == 0
 
 
+def test_a_narrowed_run_leaves_an_unpicked_resource_alone(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Hide the deletion of a page from git: only a full run sees it.
+    page = repaired_grr / "s2" / "index.html"
+    git(repaired_grr, "update-index", "--skip-worktree", "s2/index.html")
+    page.unlink()
+
+    narrowed = repair(repaired_grr, caplog)
+    page_after_narrowed = page.exists()
+    full = repair(repaired_grr, caplog, "--full")
+
+    assert picked(narrowed) == 0
+    assert not page_after_narrowed
+    assert full["reason"] == "--full"
+    assert page.exists()
+
+
+def test_a_grr_that_git_ignores_gets_a_full_run(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    project = tmp_path / "project"
+    root = build_grr(project / "data" / "grr")
+    git(project, "init", "-q")
+    (project / ".gitignore").write_text("data/\n")
+    commit_all(project, "project")
+    repair(root, caplog)
+    config = root / "s1" / "genomic_resource.yaml"
+    config.write_text(config.read_text() + "meta:\n  summary: edited\n")
+
+    mode = repair(root, caplog)
+
+    assert mode["reason"] == "git ignores the GRR"
+    assert not baseline_file(root).exists()
+
+
+def test_a_baseline_commit_that_is_not_a_sha_gives_a_full_run(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    baseline = json.loads(baseline_file(repaired_grr).read_text())
+    baseline["commit"] = "--output=elsewhere"
+    baseline_file(repaired_grr).write_text(json.dumps(baseline))
+
+    mode = repair(repaired_grr, caplog)
+
+    assert mode["reason"] == "the repair baseline cannot be read"
+
+
 def unbuilt_of(root: pathlib.Path) -> list[str]:
     unbuilt = json.loads(baseline_file(root).read_text())["unbuilt"]
     assert isinstance(unbuilt, list)
@@ -347,12 +394,10 @@ def test_an_unbuilt_score_stays_in_the_baseline_until_its_payload_is_here(
     # DVC keeps the payload out of git.
     (root / ".git" / "info" / "exclude").write_text("/score/data.bw\n")
     commit_all(root, "fixture")
-    # A repair from before the chromosome lengths were stored: the run
-    # writes no lengths file.
-    with mock.patch(
-            "gain.genomic_resources.implementations.genomic_scores_impl"
-            ".base.save_chrom_lengths"):
-        repair(root, caplog)
+    repair(root, caplog)
+    # A GRR from before the chromosome lengths were stored: the derived
+    # files of the score are stale.
+    (root / "score" / "statistics" / "chrom_lengths.json").unlink()
     commit_all(root, "output of the first run")
     stash = tmp_path / "data.bw"
     payload.rename(stash)

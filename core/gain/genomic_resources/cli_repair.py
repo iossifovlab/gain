@@ -20,12 +20,13 @@ resource holds picks nothing. A narrowed repair trusts git: a data edit
 that git cannot see needs ``--full``.
 
 The repair is full with ``--full``, ``--force`` or ``--without-dvc``,
-outside a git work tree, when ``git`` is not on ``PATH`` and when no
-baseline can be used.
+outside a git work tree, when git ignores the GRR, when ``git`` is not on
+``PATH`` and when no baseline can be used.
 """
 import dataclasses
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 from collections.abc import Iterable, Sequence
@@ -43,6 +44,10 @@ from gain.templates import templates_digest
 logger = logging.getLogger("grr_manage")
 
 REPAIR_BASELINE_FILE_NAME = "repair_baseline.json"
+
+# A full SHA-1 or SHA-256 object name. The baseline commit goes to git as
+# an argument, so a value that git could read as an option is refused.
+_COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -84,13 +89,17 @@ def read_baseline(root: pathlib.Path) -> RepairBaseline | None:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return RepairBaseline(
+        baseline = RepairBaseline(
             commit=str(data["commit"]),
             gain_version=str(data["gain_version"]),
             templates_digest=str(data["templates_digest"]),
             unbuilt=tuple(str(item) for item in data["unbuilt"]))
     except (OSError, TypeError, KeyError, json.JSONDecodeError) as err:
         raise ValueError(f"cannot read {path}: {err}") from err
+    if _COMMIT_PATTERN.fullmatch(baseline.commit) is None:
+        raise ValueError(
+            f"cannot read {path}: {baseline.commit!r} is not a commit id")
+    return baseline
 
 
 def write_baseline(root: pathlib.Path, baseline: RepairBaseline) -> None:
@@ -98,6 +107,9 @@ def write_baseline(root: pathlib.Path, baseline: RepairBaseline) -> None:
     path = baseline_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(f"{path.name}.tmp")
+    # Remove a symlink at the temporary path, so that the write cannot
+    # follow it out of the GRR.
+    temp.unlink(missing_ok=True)
     temp.write_text(
         json.dumps(dataclasses.asdict(baseline), indent=2) + "\n",
         encoding="utf-8")
@@ -152,6 +164,13 @@ def _git(git: str, root: pathlib.Path, *args: str) -> str:
 def _is_ancestor(git: str, root: pathlib.Path, commit: str) -> bool:
     result = subprocess.run(
         [git, "-C", str(root), "merge-base", "--is-ancestor", commit, "HEAD"],
+        capture_output=True, text=True, check=False)
+    return result.returncode == 0
+
+
+def _is_ignored(git: str, root: pathlib.Path) -> bool:
+    result = subprocess.run(
+        [git, "-C", str(root), "check-ignore", "-q", "."],
         capture_output=True, text=True, check=False)
     return result.returncode == 0
 
@@ -238,8 +257,15 @@ def plan_repair(
         if _git(git, root, "rev-parse", "--is-inside-work-tree").strip() \
                 != "true":
             return _full(resources, "the GRR is not in a git work tree")
-    except _GitError:
-        return _full(resources, "the GRR is not in a git work tree")
+    except _GitError as err:
+        if "not a git repository" in str(err):
+            return _full(resources, "the GRR is not in a git work tree")
+        logger.warning("%s", err)
+        return _full(resources, "git cannot read the work tree")
+    if _is_ignored(git, root):
+        # git lists no change of an ignored file: a narrowed repair would
+        # pick nothing.
+        return _full(resources, "git ignores the GRR")
     try:
         head = _git(git, root, "rev-parse", "--verify", "HEAD").strip()
     except _GitError:
