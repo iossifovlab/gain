@@ -298,10 +298,15 @@ pipeline {
                 // so the publish also needs UPSTREAM_PROJECT to be the
                 // master build. The root build publishes the gain-core file
                 // in dist/conda/. A host problem gives UNSTABLE, as in the
-                // root build (#2602).
+                // root build (#2602). Both parameters are free text, so the
+                // publish also needs the checked-out commit to be on
+                // master: a manual run with a branch COMMIT_SHA must not
+                // run a branch script with the wheels key.
                 script {
                     if (params.PUBLISH_DEV_CHANNEL &&
-                            params.UPSTREAM_PROJECT == 'iossifovlab/gain/master') {
+                            params.UPSTREAM_PROJECT == 'iossifovlab/gain/master' &&
+                            sh(script: 'git merge-base --is-ancestor HEAD origin/master',
+                               returnStatus: true) == 0) {
                         catchError(
                             buildResult: 'UNSTABLE',
                             stageResult: 'UNSTABLE',

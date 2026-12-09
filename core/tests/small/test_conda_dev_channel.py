@@ -533,6 +533,7 @@ def test_vep_publishes_only_for_a_master_trigger_with_the_flag(
     assert "params.PUBLISH_DEV_CHANNEL &&" in guard
     assert (
         "params.UPSTREAM_PROJECT == 'iossifovlab/gain/master'" in guard)
+    assert "git merge-base --is-ancestor HEAD origin/master" in guard
     assert "sshagent(credentials: ['wheels-seqpipe-ssh-key'])" in guard
 
 
