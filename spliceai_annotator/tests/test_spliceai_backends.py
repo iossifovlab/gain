@@ -816,6 +816,12 @@ class _RecordingModule:
         self.batch_sizes = batch_sizes
         self.scale = scale
 
+    def parameters(self) -> Iterator[object]:
+        """One CPU tensor: `spliceai_predict` reads the device off it."""
+        import torch  # pylint: disable=import-outside-toplevel
+
+        yield torch.zeros(1)
+
     def __call__(self, x: object) -> object:
         import torch  # pylint: disable=import-outside-toplevel
 

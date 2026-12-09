@@ -1128,11 +1128,15 @@ backend in this order:
        same session options and ``SPLICEAI_ONNX_INTRA_OP_THREADS`` knob as
        ``onnx``. Does not need TensorFlow.
    * - ``torch``
-     - PyTorch on the CPU, running the ``spliceai{1..5}.pt`` models converted from
+     - PyTorch, running the ``spliceai{1..5}.pt`` models converted from
        the ``spliceai{1..5}.h5`` files. PyTorch is an optional dependency: install it with
        ``mamba install gain-spliceai-annotator-torch`` in a conda environment, or with
        ``pip install gain-spliceai-annotator[torch]``. Without it, an annotator with this
        backend fails when it opens, with an ``ImportError`` that names those commands.
+       The models run on CUDA when ``torch.cuda.is_available()`` is true, and on the CPU
+       otherwise. CUDA needs a CUDA build of PyTorch; a CPU build reports no CUDA.
+       ``SPLICEAI_TORCH_DEVICE=cpu`` forces the CPU. Any other value of the variable is an
+       error. The log line of the model load names the device.
 
 Which backend is faster depends on the hardware; measure on your own
 hardware rather than assuming. ONNX Runtime installs far smaller than TensorFlow
