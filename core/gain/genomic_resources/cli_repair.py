@@ -58,6 +58,7 @@ from gain.genomic_resources.repository import (
 )
 from gain.genomic_resources.repository_ids import (
     GR_CONTENTS_FILE_NAME,
+    GR_INDEX_FILE_NAME,
     GR_SQLITE_META_FILE_NAME,
     parse_resource_id_version,
 )
@@ -460,7 +461,7 @@ def plan_repair(
 #: The files of the whole repository that a repair writes.
 _REPOSITORY_FILES = (
     GR_CONTENTS_FILE_NAME, GR_SQLITE_META_FILE_NAME,
-    "index.html", "about.html",
+    GR_INDEX_FILE_NAME, "about.html",
 )
 
 
