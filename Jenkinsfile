@@ -1827,6 +1827,12 @@ pipeline {
                                         name: 'UPSTREAM_BUILD',
                                         value: env.BUILD_NUMBER,
                                     ),
+                                    // Publish the spliceai .conda files
+                                    // to the dev conda channel (#2604).
+                                    booleanParam(
+                                        name: 'PUBLISH_DEV_CHANNEL',
+                                        value: true,
+                                    ),
                                 ],
                                 wait: false,
                                 propagate: false,

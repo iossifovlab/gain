@@ -303,13 +303,24 @@ PUBLISH_STAGES = {
 }
 
 
-def publish_calls() -> dict[str, tuple[str, str]]:
+def pipeline_text(path: pathlib.Path) -> str:
+    """Return the text of a Jenkins pipeline file, or skip the test.
+
+    The CI image carries no Jenkinsfile and no job DSL, so only a
+    checkout runs a test that reads one.
+    """
+    if not path.exists():
+        pytest.skip(f"{path} is not in this checkout")
+    return path.read_text()
+
+
+def publish_calls(jenkinsfile: pathlib.Path) -> dict[str, tuple[str, str]]:
     """Map the stage of each publish call to its guard and its call line.
 
     The guard is the text from the last ``script {`` before the call to
     the call: the branch test and the ``catchError`` of the call.
     """
-    text = JENKINSFILE.read_text()
+    text = pipeline_text(jenkinsfile)
     calls = {}
     for match in re.finditer(r"conda_dev_channel_publish\.sh", text):
         before = text[:match.start()]
@@ -320,12 +331,32 @@ def publish_calls() -> dict[str, tuple[str, str]]:
     return calls
 
 
+def stage_text(path: pathlib.Path, stage: str) -> str:
+    """Return the text of a pipeline file from ``stage`` to the next stage."""
+    text = pipeline_text(path)
+    start = text.index(f"stage('{stage}')")
+    end = text.find("stage('", start + 1)
+    return text[start:] if end == -1 else text[start:end]
+
+
+def parameters_block(path: pathlib.Path) -> str:
+    """Return the text of the ``parameters {}`` block of a pipeline file."""
+    text = pipeline_text(path)
+    start = text.index("parameters {")
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:index + 1]
+    raise AssertionError(f"{path}: the parameters block does not close")
+
+
 @pytest.fixture
 def jenkinsfile_calls() -> dict[str, tuple[str, str]]:
-    # The CI image has no Jenkinsfile: only a checkout runs this.
-    if not JENKINSFILE.exists():
-        pytest.skip(f"{JENKINSFILE} is not in this checkout")
-    return publish_calls()
+    return publish_calls(JENKINSFILE)
 
 
 def test_jenkinsfile_publishes_after_both_conda_stages(
@@ -367,3 +398,105 @@ def test_jenkinsfile_publish_ignores_the_build_result(
     assert "currentResult" not in guard
     assert "currentBuild.result" not in guard
     assert "SUCCESS" not in guard
+
+
+SPLICEAI_JENKINSFILE = (
+    REPO_ROOT / "spliceai_annotator" / "Jenkinsfile.integration")
+SPLICEAI_JOB_DSL = (
+    REPO_ROOT / "spliceai_annotator" / "jenkins-jobs" / "integration.groovy")
+
+
+@pytest.fixture
+def spliceai_publish() -> tuple[str, str]:
+    calls = publish_calls(SPLICEAI_JENKINSFILE)
+    assert list(calls) == ["Conda package"]
+    return calls["Conda package"]
+
+
+def test_spliceai_publishes_every_conda_file_of_its_output(
+    spliceai_publish: tuple[str, str],
+) -> None:
+    _, call = spliceai_publish
+
+    assert "conda/spliceai_annotator/noarch/*.conda" in call
+    assert "dist/conda" not in call
+
+
+def test_spliceai_publishes_only_for_a_master_trigger_with_the_flag(
+    spliceai_publish: tuple[str, str],
+) -> None:
+    guard, _ = spliceai_publish
+
+    assert "params.PUBLISH_DEV_CHANNEL &&" in guard
+    assert "params.BRANCH_NAME == 'master'" in guard
+    assert (
+        "params.UPSTREAM_PROJECT == 'iossifovlab/gain/master'" in guard)
+    assert "sshagent(credentials: ['wheels-seqpipe-ssh-key'])" in guard
+
+
+def test_spliceai_failed_publish_gives_unstable(
+    spliceai_publish: tuple[str, str],
+) -> None:
+    guard, _ = spliceai_publish
+
+    assert re.search(r"catchError\(\s*buildResult: 'UNSTABLE'", guard)
+    assert "stageResult: 'UNSTABLE'" in guard
+
+
+def test_spliceai_publishes_in_the_steps_after_the_package_build(
+    spliceai_publish: tuple[str, str],
+) -> None:
+    # The publish runs in the steps of the stage, so it runs only when
+    # the build of the package passed, and it ignores the result of the
+    # earlier stages.
+    guard, _ = spliceai_publish
+    stage = stage_text(SPLICEAI_JENKINSFILE, "Conda package")
+    publish = stage.index("conda_dev_channel_publish.sh")
+
+    assert "post {" not in stage[:publish]
+    assert stage.index("steps {") < stage.index(
+        "annotator_package.sh spliceai_annotator") < publish
+    assert "currentResult" not in guard
+    assert "currentBuild.result" not in guard
+    assert "SUCCESS" not in guard
+
+
+def test_spliceai_archives_the_packages_before_the_publish() -> None:
+    # A failed publish makes the stage UNSTABLE, and a `post { success }`
+    # block then does not run. The archive is in the steps, after the
+    # build of the package and before the publish, so the archive runs
+    # only for a good package and a failed publish cannot skip it.
+    stage = stage_text(SPLICEAI_JENKINSFILE, "Conda package")
+    build = stage.index("annotator_package.sh spliceai_annotator")
+    publish = stage.index("conda_dev_channel_publish.sh")
+    archive = stage.find("archiveArtifacts(", build)
+
+    assert build < archive < publish
+    assert "success {" not in stage
+    assert (
+        "artifacts: 'conda/spliceai_annotator/noarch/*.conda'"
+        in stage[archive:publish])
+
+
+def test_spliceai_declares_publish_dev_channel_off_by_default() -> None:
+    block = parameters_block(SPLICEAI_JENKINSFILE)
+
+    assert re.search(
+        r"booleanParam\(\s*name: 'PUBLISH_DEV_CHANNEL',"
+        r"\s*defaultValue: false,", block)
+
+
+def test_spliceai_job_dsl_declares_publish_dev_channel_off_by_default(
+) -> None:
+    block = parameters_block(SPLICEAI_JOB_DSL)
+
+    assert re.search(
+        r"booleanParam\(\s*'PUBLISH_DEV_CHANNEL',\s*false,", block)
+
+
+def test_root_build_asks_spliceai_to_publish_to_the_dev_channel() -> None:
+    stage = stage_text(JENKINSFILE, "Trigger spliceai integration")
+
+    assert re.search(
+        r"booleanParam\(\s*name: 'PUBLISH_DEV_CHANNEL',\s*value: true,",
+        stage)
