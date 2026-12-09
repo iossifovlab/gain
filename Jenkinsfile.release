@@ -7,13 +7,14 @@
 // extraction" for the rationale and decision D16.
 //
 // Triggered by:
-//   - The root Jenkinsfile's `Dispatch release` stage when a CalVer
-//     tag (^\d{4}\.\d+\.\d+$) lands on the multibranch (fire and
-//     forget; the dispatcher does not block).
-//   - Manual UI trigger (re-runs after transient publish failures:
-//     `Pre-flight: PyPI` lets a tag through that is on PyPI but not
-//     on the wheel index, and `uv publish --check-url` skips the
-//     files PyPI already has).
+//   - The operator, by hand from the Jenkins UI, after the release
+//     notes of the tag are on master. The organization folder
+//     builds no tags, so the `Dispatch release` stage of the root
+//     Jenkinsfile does not start this job. The operator also
+//     re-runs it by hand after a transient publish failure:
+//     `Pre-flight: PyPI` lets a tag through that is on PyPI but
+//     not on the wheel index, and `uv publish --check-url` skips
+//     the files PyPI already has.
 //
 // Inputs (mirrored in jenkins-jobs/release.groovy for the UI form):
 //   - TAG_NAME        — the CalVer tag (e.g. 2026.4.27).
@@ -230,11 +231,9 @@ pipeline {
                     if (!params.TAG_NAME) {
                         error('TAG_NAME parameter is required.')
                     }
-                    // Defense-in-depth: the dispatcher in the root
-                    // Jenkinsfile already filters CalVer tags, but
-                    // gain-release is also manually triggerable
-                    // and a typo in the UI should fail cleanly
-                    // here, not deep in the pipeline.
+                    // The operator types TAG_NAME in the UI, so a
+                    // typo should fail cleanly here, not deep in
+                    // the pipeline.
                     if (!(params.TAG_NAME ==~ /^\d{4}\.\d+\.\d+$/)) {
                         error(
                             "TAG_NAME '${params.TAG_NAME}' does " +
@@ -624,10 +623,11 @@ pipeline {
             // release. D14.
             //
             // A dry run reports the finding instead of aborting on
-            // it. A fresh tag fires the real release on its own, so
-            // every dry run is against a tag that is already out,
-            // and "already published" is the expected answer there,
-            // not a defect in the tag — the point of the dry run is
+            // it. A dry run can be of the tag that is about to be
+            // released, or of the latest tag after its release. In
+            // the second case "already published" is the expected
+            // answer, not a defect in the tag, so a dry run after a
+            // release still passes — the point of the dry run is
             // the gates before this one and the credentials after.
             //
             // The script exits non-zero for exactly one reason, the
@@ -1368,12 +1368,11 @@ EOF
 
     post {
         failure {
-            // The dispatcher fires us with wait:false,propagate:false,
-            // so failures here never bubble up to the multibranch
-            // tag-build. Announce on Zulip so the developer who
-            // pushed the tag finds out without hunting for a build
-            // URL. A dry run is named as one, so a deliberate red
-            // probe of the gates is not read as a broken release.
+            // The operator starts this job by hand, and no upstream
+            // build waits on it. Announce on Zulip so the operator
+            // finds out without hunting for a build URL. A dry run
+            // is named as one, so a deliberate red probe of the
+            // gates is not read as a broken release.
             //
             // Wrapped in an explicit node block: a failure during
             // pipeline init (e.g., a missing credential in the

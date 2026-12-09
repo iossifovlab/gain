@@ -877,3 +877,24 @@ def test_publish_stage_archives_the_release_notes() -> None:
     archive = re.search(r"archiveArtifacts\b[^\n]*", body)
     assert archive is not None
     assert "release-notes.md" in archive.group(0)
+
+
+ROOT_JENKINSFILE = REPO_ROOT / "Jenkinsfile"
+TAG_TRIGGER_PHRASES = [
+    "lands here as a multibranch",
+    "kicked off downstream",
+    "after the dispatcher fires",
+    "fires the real release on its own",
+    "dispatcher fires us",
+    "Defense-in-depth: the dispatcher",
+    "stage when a CalVer",
+]
+
+
+@pytest.mark.parametrize("phrase", TAG_TRIGGER_PHRASES)
+def test_no_text_says_a_pushed_tag_starts_the_release(phrase: str) -> None:
+    # The organization folder builds no tags: the operator starts
+    # gain-release by hand (gain#2368).
+    require(JENKINSFILE)
+    for path in (ROOT_JENKINSFILE, RELEASE_JOB, JENKINSFILE):
+        assert phrase.lower() not in path.read_text().lower(), path.name
