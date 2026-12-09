@@ -379,11 +379,11 @@ def read_recipe_run(path: pathlib.Path, name: str) -> list[str]:
     with path.open() as infile:
         recipe = yaml.safe_load(infile)
     if "outputs" in recipe:
+        wanted = canonicalize_name(name)
         outputs = [
             output for output in recipe["outputs"]
             if canonicalize_name(
-                str((output.get("package") or {}).get("name")))
-            == canonicalize_name(name)]
+                str((output.get("package") or {}).get("name"))) == wanted]
         if len(outputs) != 1:
             raise ValueError(f"{path}: no output {name}")
         recipe = outputs[0]
