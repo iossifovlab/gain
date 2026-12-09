@@ -1888,6 +1888,12 @@ pipeline {
                                         name: 'UPSTREAM_BUILD',
                                         value: env.BUILD_NUMBER,
                                     ),
+                                    // Publish the vep .conda files to
+                                    // the dev conda channel (#2605).
+                                    booleanParam(
+                                        name: 'PUBLISH_DEV_CHANNEL',
+                                        value: true,
+                                    ),
                                 ],
                                 wait: false,
                                 propagate: false,

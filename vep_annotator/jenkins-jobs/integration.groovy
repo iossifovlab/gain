@@ -47,6 +47,13 @@ pipelineJob('gain-vep-integration') {
             'Build number of UPSTREAM_PROJECT. Empty = its last successful ' +
             'build.',
         )
+        booleanParam(
+            'PUBLISH_DEV_CHANNEL',
+            false,
+            'Publish the .conda files of the Conda package stage to the dev ' +
+            'conda channel. Takes effect only when UPSTREAM_PROJECT is ' +
+            'iossifovlab/gain/master.',
+        )
     }
 
     triggers {
