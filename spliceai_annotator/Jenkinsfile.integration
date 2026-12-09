@@ -442,15 +442,14 @@ pipeline {
                         selector: selector,
                     )
                 }
-                // The recipe has two outputs (ADR 0047). verify_packages.sh
-                // verifies each in its own environment, and in the
-                // environment of the gain-spliceai-annotator-tensorflow
-                // metapackage it runs the check below: a one-variant
-                // annotation with `backend: tensorflow`. The stage
-                // container has no other GRR, so the annotation reads the
-                // fixture GRR of the plugin tests and its hg38 resources.
-                // The variant is the first SNV of the fixture corpus, on
-                // the SON gene.
+                // The recipe has three outputs (ADR 0047).
+                // verify_packages.sh verifies each in its own environment.
+                // In the environment of each metapackage it runs one check
+                // below: a one-variant annotation with `backend: tensorflow`
+                // or `backend: torch`. The stage container has no other GRR,
+                // so the annotation reads the fixture GRR of the plugin
+                // tests and its hg38 resources. The variant is the first SNV
+                // of the fixture corpus, on the SON gene.
                 sh '''
                     mkdir -p conda/checks
                     cat > conda/checks/gain-spliceai-annotator-tensorflow.sh <<'CHECK'
@@ -473,12 +472,38 @@ awk -F'\\t' 'NR == 2 && $5 == "SON" && $11 != "" { found = 1 }
              END { exit !found }' annotated.tsv
 echo "one-variant annotation with backend: tensorflow passed"
 CHECK
+                    cat > conda/checks/gain-spliceai-annotator-torch.sh <<'CHECK'
+set -euo pipefail
+env="$1"
+root="$2"
+printf 'chrom\\tpos\\tref\\talt\\nsondonson\\t11954\\tA\\tC\\n' > variants.tsv
+cat > pipeline.yaml <<'PIPELINE'
+- spliceai_annotator:
+    genome: hg38/genome
+    gene_models: hg38/gene_models
+    distance: 50
+    backend: torch
+PIPELINE
+"$env/bin/annotate_tabular" variants.tsv pipeline.yaml \\
+    --grr-directory "$root/spliceai_annotator/tests/fixtures" \\
+    -w annotate-work -o annotated.tsv
+cat annotated.tsv
+awk -F'\\t' 'NR == 2 && $5 == "SON" && $11 != "" { found = 1 }
+             END { exit !found }' annotated.tsv
+echo "one-variant annotation with backend: torch passed"
+CHECK
                 '''
                 // Run as the Jenkins user so rattler-build's 0600 output is
                 // host-readable; the package cache is ${HOME}/conda_pkgs_cache
                 // on the agent, shared with the root pipeline's Conda
                 // packages stage (see conda-builder/verify_packages.sh for the
                 // mounts).
+                //
+                // The empty CONDA_OVERRIDE_CUDA hides the __cuda virtual
+                // package from micromamba, so the environment of
+                // gain-spliceai-annotator-torch gets the CPU build of
+                // pytorch: the agents have no GPU, and the CUDA build adds
+                // gigabytes to the environment (ADR 0047).
                 sh '''
                     docker build -f conda-builder/Dockerfile \
                         -t ${CONDA_BUILDER_TAG} conda-builder
@@ -486,6 +511,7 @@ CHECK
                     docker run --rm \
                         --user "$(id -u):$(id -g)" \
                         -e HOME=/tmp \
+                        -e CONDA_OVERRIDE_CUDA="" \
                         -e MAMBA_ROOT_PREFIX=/tmp/mamba \
                         -v "${HOME}/conda_pkgs_cache":/tmp/mamba/pkgs \
                         -v "$PWD":"$PWD" \

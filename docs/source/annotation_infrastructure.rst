@@ -1010,8 +1010,25 @@ TensorFlow.
         -c iossifovlab \
         gain-spliceai-annotator-tensorflow
 
-The metapackage does not choose the backend. Set ``backend: tensorflow`` in the
-annotator configuration, as the backends section below shows.
+To use the ``torch`` backend, install the metapackage
+``gain-spliceai-annotator-torch`` instead. The metapackage holds no files.
+It requires two packages: ``gain-spliceai-annotator`` of the same version, and
+PyTorch (the conda package ``pytorch``).
+
+.. code:: bash
+
+    mamba install \
+        -c conda-forge \
+        -c bioconda \
+        -c iossifovlab \
+        gain-spliceai-annotator-torch
+
+On a host with a GPU, the solver takes the CUDA build of ``pytorch``. To install
+the CPU build, set ``CONDA_OVERRIDE_CUDA=""`` for the install command.
+
+A metapackage does not choose the backend. Set ``backend: tensorflow`` or
+``backend: torch`` in the annotator configuration, as the backends section
+below shows.
 
 
 A typical configuration is shown below:

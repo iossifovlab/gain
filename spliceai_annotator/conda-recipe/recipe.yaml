@@ -1,10 +1,11 @@
 schema_version: 1
 
-# Two outputs (ADR 0047): the base package `gain-spliceai-annotator` holds
-# the code and every model file, and the metapackage
-# `gain-spliceai-annotator-tensorflow` holds no files. The metapackage
-# requires the base package of the same version and `tensorflow`, so its
-# name tells a conda user how to get the tensorflow backend.
+# Three outputs (ADR 0047): the base package `gain-spliceai-annotator`
+# holds the code and every model file. The metapackages
+# `gain-spliceai-annotator-tensorflow` and `gain-spliceai-annotator-torch`
+# hold no files. Each metapackage requires the base package of the same
+# version and its backend runtime, `tensorflow` or `pytorch`, so its name
+# tells a conda user how to get that backend.
 #
 # scripts/conda_env.py compares the run list of the base output with
 # spliceai_annotator/pyproject.toml (core/tests/test_conda_deps.py).
@@ -116,6 +117,28 @@ outputs:
           - python -c "import spliceai_annotator, tensorflow"
     about:
       summary: GAIn SpliceAI annotator plugin with the TensorFlow backend
+
+  - package:
+      name: gain-spliceai-annotator-torch
+    # A metapackage: no build script, so the package holds no files.
+    build:
+      noarch: generic
+    requirements:
+      run:
+        - ${{ pin_subpackage("gain-spliceai-annotator", exact=True) }}
+        # The floor is the one of the `torch` extra in
+        # spliceai_annotator/pyproject.toml: the torch version that
+        # exported the `.pt` files. conda-forge names the package
+        # `pytorch`. The solver takes the CUDA build on a host with a GPU.
+        - pytorch >=2.15
+    tests:
+      # conda-builder/verify_packages.sh runs the same check in CI, and
+      # gain-spliceai-integration annotates one variant with the torch
+      # backend in this environment, with the CPU build of pytorch.
+      - script:
+          - python -c "import spliceai_annotator, torch"
+    about:
+      summary: GAIn SpliceAI annotator plugin with the PyTorch backend
 
 about:
   homepage: https://github.com/IossifovLab/gain

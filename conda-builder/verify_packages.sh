@@ -101,6 +101,7 @@ PACKAGES=(
     "vep_annotator gain-vep-annotator vep_annotator"
     "spliceai_annotator gain-spliceai-annotator spliceai_annotator"
     "spliceai_annotator gain-spliceai-annotator-tensorflow spliceai_annotator gain-spliceai-annotator"
+    "spliceai_annotator gain-spliceai-annotator-torch spliceai_annotator gain-spliceai-annotator"
 )
 
 if [ "$#" -eq 0 ]; then
