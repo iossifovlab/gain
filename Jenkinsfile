@@ -411,20 +411,24 @@ pipeline {
 
     stages {
         stage('Dispatch release') {
-            // Phase 10 (extracted): a CalVer tag pushed to the
-            // repo lands here as a multibranch tag-build. Fire
-            // the gain-release pipelineJob (DSL at
-            // jenkins-jobs/release.groovy) and exit. The
-            // multibranch tag-build is intentionally a thin shim
-            // so this Jenkinsfile stays focused on per-branch CI;
-            // gain-release owns the actual release flow.
+            // The organization folder builds no tags, so this
+            // stage does not run. The operator starts the
+            // gain-release pipelineJob (DSL at
+            // jenkins-jobs/release.groovy) by hand, after the
+            // release notes of the tag are on master.
+            //
+            // The stage stays. If a tag build ever runs it, the
+            // dispatched gain-release run aborts at
+            // `Pre-flight: release notes` when the notes are not
+            // on master yet, and its `post { failure }` block
+            // posts a FAILED line to Zulip: a safe, visible
+            // failure.
             //
             // wait:false,propagate:false matches the Trigger
             // web_e2e / Trigger VEP integration patterns: the
-            // dispatcher's tag-build always exits SUCCESS once
-            // gain-release is queued; the release outcome lives
-            // in gain-release's own build history + Zulip
-            // notifications.
+            // tag build exits SUCCESS once gain-release is
+            // queued; the release outcome lives in gain-release's
+            // own build history + Zulip notifications.
             //
             // The CalVer regex here mirrors the one in
             // Jenkinsfile.release for defense in depth (the

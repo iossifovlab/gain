@@ -3,10 +3,12 @@
 // path below loads this repo's `Jenkinsfile.release` and runs it
 // against the tag passed as the TAG_NAME parameter.
 //
-// The job is kicked off downstream from the root multibranch's
-// `Dispatch release` stage when a CalVer tag (^\d{4}\.\d+\.\d+$)
-// lands. It can also be triggered manually from the Jenkins UI
-// (e.g. to retry a release after a transient publish failure).
+// The operator starts the job by hand from the Jenkins UI, with
+// TAG_NAME set to a CalVer tag (^\d{4}\.\d+\.\d+$), after the
+// release notes of the tag are on master. A rerun with the same
+// tag retries a release after a transient publish failure. The
+// organization folder builds no tags, so the `Dispatch release`
+// stage of the root Jenkinsfile does not start the job.
 //
 // See docs/2026-04-27-phase-10-release-pipeline.md "Addendum:
 // extraction" for the rationale behind extracting Release out of
@@ -22,9 +24,9 @@ pipelineJob('gain-release') {
         'Builds wheels, sdists, conda packages, and digest-pinned ' +
         'production Docker images for a CalVer tag, then publishes ' +
         'to wheels.seqpipe.org, anaconda.org/iossifovlab, and ' +
-        'registry.seqpipe.org. Triggered downstream of ' +
-        'iossifovlab/gain/<tag> after the dispatcher fires; safe ' +
-        'to run manually with TAG_NAME set to the tag to release.')
+        'registry.seqpipe.org. The operator starts it by hand ' +
+        'with TAG_NAME set to the tag to release, after the ' +
+        'release notes of the tag are on master.')
 
     logRotator {
         numToKeep(40)
