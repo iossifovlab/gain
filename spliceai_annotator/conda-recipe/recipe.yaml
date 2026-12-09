@@ -63,14 +63,15 @@ outputs:
         # bound no channel above can satisfy would build and publish green
         # and fail only for whoever installed it.
         - onnxruntime >=1.26
-      # TensorFlow is optional: the gain-spliceai-annotator-tensorflow
-      # metapackage below installs it, and an annotator chooses the
-      # tensorflow backend with its `backend:` key or with
-      # SPLICEAI_BACKEND. The constraint keeps a TensorFlow that is
-      # installed without the metapackage at the version the backend
-      # supports (ADR 0047).
+      # TensorFlow and PyTorch are optional: the metapackages below
+      # install them, and an annotator chooses the backend with its
+      # `backend:` key or with SPLICEAI_BACKEND. The constraints keep a
+      # TensorFlow or a PyTorch that is installed without its
+      # metapackage at the version the backend supports (ADR 0047). The
+      # floors are the floors of the pip extras in pyproject.toml.
       run_constraints:
         - tensorflow >=2.18
+        - pytorch >=2.15
 
     tests:
       # rattler-build's test phase installs the just-built package into a

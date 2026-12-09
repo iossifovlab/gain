@@ -26,6 +26,7 @@ from types import ModuleType
 
 import pytest
 import yaml
+from packaging.requirements import Requirement
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "conda_env.py"
@@ -811,6 +812,20 @@ def spliceai_outputs() -> dict[str, dict]:
         output["package"]["name"]: output for output in recipe["outputs"]}
 
 
+def _spliceai_extra(conda_env: ModuleType, extra: str) -> str:
+    """Return the one requirement of a SpliceAI pip extra, in conda form.
+
+    The recipe takes each backend floor from the pip extra, so a test
+    that derives it here fails when the two drift apart.
+    """
+    pyproject = REPO_ROOT / "spliceai_annotator" / "pyproject.toml"
+    with pyproject.open("rb") as infile:
+        project = tomllib.load(infile)["project"]
+    (line,) = project["optional-dependencies"][extra]
+    requirement = Requirement(line)
+    return f"{conda_env.conda_name(requirement.name)} {requirement.specifier}"
+
+
 def test_spliceai_recipe_has_the_base_and_the_two_backend_outputs(
     spliceai_outputs: dict[str, dict],
 ) -> None:
@@ -821,12 +836,15 @@ def test_spliceai_recipe_has_the_base_and_the_two_backend_outputs(
     ]
 
 
-def test_spliceai_base_output_keeps_the_tensorflow_constraint(
-    spliceai_outputs: dict[str, dict],
+def test_spliceai_base_output_constrains_both_backends(
+    conda_env: ModuleType, spliceai_outputs: dict[str, dict],
 ) -> None:
     base = spliceai_outputs["gain-spliceai-annotator"]
 
-    assert base["requirements"]["run_constraints"] == ["tensorflow >=2.18"]
+    assert base["requirements"]["run_constraints"] == [
+        _spliceai_extra(conda_env, "tensorflow"),
+        _spliceai_extra(conda_env, "torch"),
+    ]
     assert "script" in base["build"]
 
 
@@ -844,13 +862,13 @@ def test_spliceai_tensorflow_metapackage_pins_the_base_version(
 
 
 def test_spliceai_torch_metapackage_pins_the_base_version(
-    spliceai_outputs: dict[str, dict],
+    conda_env: ModuleType, spliceai_outputs: dict[str, dict],
 ) -> None:
     meta = spliceai_outputs["gain-spliceai-annotator-torch"]
 
     assert meta["requirements"]["run"] == [
         '${{ pin_subpackage("gain-spliceai-annotator", exact=True) }}',
-        "pytorch >=2.15",
+        _spliceai_extra(conda_env, "torch"),
     ]
     # A metapackage has no files: it has no build script.
     assert "script" not in meta.get("build", {})
