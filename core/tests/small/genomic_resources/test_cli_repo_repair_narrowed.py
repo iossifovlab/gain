@@ -676,3 +676,47 @@ def test_a_score_change_picks_the_pipeline_whose_page_reads_it(
 
     assert picked(settled) == 0
     assert picked_ids(caplog) == ["pipeline", "s1"]
+
+
+def test_an_edit_of_a_resource_at_the_grr_root_picks_it(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    root = tmp_path / "grr"
+    a_basic_resource().build_resource(root)
+    settled_grr(root, caplog)
+    # The repository-wide files at the root belong to the resource too,
+    # so the output of the second run picks it one more time.
+    repair(root, caplog)
+    commit_all(root, "output of the third run")
+    settled = repair(root, caplog)
+    config = root / "genomic_resource.yaml"
+    config.write_text(config.read_text() + "meta:\n  summary: edited\n")
+
+    mode = repair(root, caplog)
+
+    assert picked(settled) == 0
+    # The root resource has the id "": the mode line counts it.
+    assert picked(mode) == 1
+
+
+def test_a_deleted_score_picks_the_pipeline_that_names_it(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    root = build_grr(tmp_path / "grr")
+    (
+        a_grr()
+        .with_resource(
+            "pipeline",
+            an_annotation_pipeline().with_annotator("position_score", "s2"))
+        .build_repo(tmp_path / "second")
+    )
+    shutil.copytree(tmp_path / "second" / "pipeline", root / "pipeline")
+    settled_grr(root, caplog)
+    settled = repair(root, caplog)
+    git(root, "rm", "-q", "-r", "s2")
+    commit_all(root, "delete s2")
+
+    mode_of_any_exit(root, caplog)
+
+    assert picked(settled) == 0
+    assert picked_ids(caplog) == ["pipeline"]

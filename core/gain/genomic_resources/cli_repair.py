@@ -286,7 +286,8 @@ def _resources_of_paths(
             picked.update(
                 res_id for res_id in by_dir
                 if not prefix or res_id.startswith(f"{prefix}/"))
-        for end in range(len(parts) - 1, 0, -1):
+        # ``end == 0`` gives the id ``""`` of a resource at the GRR root.
+        for end in range(len(parts) - 1, -1, -1):
             res_dir = "/".join(parts[:end])
             if res_dir in by_dir:
                 picked.add(res_dir)
@@ -309,10 +310,10 @@ def _missing_resource_ids(
         parts = path.split("/")
         if GRR_INTERNAL_DIR in parts:
             continue
-        dirs = ["/".join(parts[:end]) for end in range(1, len(parts))]
+        dirs = ["/".join(parts[:end]) for end in range(len(parts))]
         if any(res_dir in full_ids for res_dir in dirs):
             continue
-        for res_dir in dirs:
+        for res_dir in dirs[1:]:
             try:
                 res_id, version = parse_resource_id_version(res_dir)
             except ValueError:
@@ -431,14 +432,15 @@ def plan_repair(
 
     paths.update(baseline.uncommitted)
     picked = _resources_of_paths(paths, resources)
-    picked |= _genome_dependents(
-        picked, _missing_resource_ids(paths, resources), resources)
+    gone = _missing_resource_ids(paths, resources)
+    picked |= _genome_dependents(picked, gone, resources)
     picked.update(
         res.get_full_id() for res in resources
         if res.resource_id in baseline.unbuilt)
-    if picked:
+    if picked or gone:
         # The page fingerprint does not cover what the info pages of such
-        # a resource read, so any change can make its pages stale.
+        # a resource read, so any change can make its pages stale. A
+        # deleted resource is a change too: a page can name it.
         picked.update(
             res.get_full_id() for res in resources
             if not _has_page_fingerprint(res))
