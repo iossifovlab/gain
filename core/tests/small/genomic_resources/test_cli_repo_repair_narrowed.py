@@ -778,3 +778,24 @@ def test_a_config_with_an_unhashable_type_still_repairs_the_others(
     mode_of_any_exit(repaired_grr, caplog)
 
     assert picked_ids(caplog) == ["basic", "s1"]
+
+
+def test_a_config_with_an_unregistered_type_is_picked_with_any_change(
+    repaired_grr: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = repaired_grr / "basic" / "genomic_resource.yaml"
+    config.write_text("type: positon_score\n")
+    commit_all(repaired_grr, "a typo in the type of basic")
+    # A run with the typo fails and writes no baseline: move the baseline
+    # to the commit of the typo by hand.
+    baseline = json.loads(baseline_file(repaired_grr).read_text())
+    baseline["commit"] = git(repaired_grr, "rev-parse", "HEAD").strip()
+    baseline_file(repaired_grr).write_text(json.dumps(baseline))
+    score = repaired_grr / "s1" / "genomic_resource.yaml"
+    score.write_text(
+        score.read_text().replace(
+            "meta:\n", "meta:\n  summary: edited score\n"))
+
+    mode_of_any_exit(repaired_grr, caplog)
+
+    assert picked_ids(caplog) == ["basic", "s1"]

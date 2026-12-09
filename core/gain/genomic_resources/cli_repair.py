@@ -367,12 +367,15 @@ def _has_page_fingerprint(res: GenomicResource) -> bool:
     """Tell if the info pages of ``res`` follow a page fingerprint.
 
     A resource whose type has no implementation that the lookup can find
-    gets ``False``: the repair then picks it with any change, and the
-    repair of the resource reports the failure.
+    gets ``False``: an unregistered type, or a type that makes the lookup
+    raise. The repair then picks it with any change, and the repair of
+    the resource reports the failure.
     """
     try:
         builder = get_resource_implementation_builder(res.get_type())
     except Exception:  # ruff: ignore[blind-except] -- a bad type in a config
+        return False
+    if builder is None:
         return False
     return bool(getattr(builder, "page_fingerprint_enabled", True))
 
