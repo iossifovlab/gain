@@ -25,9 +25,11 @@
 #    output dirs, then conda-forge, then bioconda. The iossifovlab channel
 #    is deliberately absent so a PUBLISHED package can never shadow the
 #    one under test (gpf#916).
+#    A recipe with more than one output gets one environment per output.
 # 2. In each: the walk, the import and `pip check`, stopping at the first
 #    failure, from a scratch cwd -- run from the workspace, `import
 #    demo_annotator` would find the source directory, not the package.
+#    Then the conda/checks/<package name>.sh of the output, if any.
 # 3. Every gain package in the environment must be the .conda under test:
 #    the sha256 recorded in conda-meta is compared with the file in
 #    conda/<proj>/noarch/. The version is only commit + date, so a
@@ -81,14 +83,24 @@ export CONDA_PKGS_DIRS="$PKGS"
 ENVS=/tmp/verify-envs
 WALK="$ROOT/core/conda-recipe/tests/entry_point_walk.py"
 
-# <project dir> <package name> <top-level module>, for every gain recipe.
-# The arguments pick which to verify; cleanup sweeps them all, since an
-# annotator's environment also pulls in gain-core.
+# <project dir> <package name> <top-level module> [<walked dist>], for
+# every output of every gain recipe. The walk reads the entry points of
+# <walked dist>, which defaults to <package name>. A metapackage has no
+# dist of its own, so its entry names the dist of its base package.
+# The arguments pick projects, and each project verifies all of its
+# outputs. Cleanup sweeps them all, since an annotator's environment
+# also pulls in gain-core.
+#
+# An output can have one more check: if the calling stage wrote
+# conda/checks/<package name>.sh, the script runs after the other checks,
+# from its own scratch directory, with the environment prefix and the
+# workspace root as its arguments.
 PACKAGES=(
     "core gain-core gain"
     "demo_annotator gain-demo-annotator demo_annotator"
     "vep_annotator gain-vep-annotator vep_annotator"
     "spliceai_annotator gain-spliceai-annotator spliceai_annotator"
+    "spliceai_annotator gain-spliceai-annotator-tensorflow spliceai_annotator gain-spliceai-annotator"
 )
 
 if [ "$#" -eq 0 ]; then
@@ -97,25 +109,25 @@ if [ "$#" -eq 0 ]; then
 fi
 SELECTED=()
 for proj in "$@"; do
-    found=""
+    found=0
     for entry in "${PACKAGES[@]}"; do
         if [ "${entry%% *}" = "$proj" ]; then
-            found="$entry"
+            SELECTED+=("$entry")
+            found=$((found + 1))
         fi
     done
-    if [ -z "$found" ]; then
+    if [ "$found" -eq 0 ]; then
         echo "ERROR: $proj is not a gain recipe project" >&2
         exit 2
     fi
-    SELECTED+=("$found")
 done
 
 cleanup() {
-    local proj name module started=$SECONDS
+    local proj name module dist started=$SECONDS
     exec 9>"$LOCK"
     flock 9
     for entry in "${PACKAGES[@]}"; do
-        read -r proj name module <<< "$entry"
+        read -r proj name module dist <<< "$entry"
         rm -rf "$PKGS/$name-$VCS_VERSION-"*
     done
     # Repodata cache entries of this workspace's file:// channels; the
@@ -135,8 +147,9 @@ trap cleanup EXIT
 
 mkdir -p "$ENVS"
 for entry in "${SELECTED[@]}"; do
-    read -r proj name module <<< "$entry"
-    env="$ENVS/$proj"
+    read -r proj name module dist <<< "$entry"
+    dist="${dist:-$name}"
+    env="$ENVS/$name"
     echo "=== $name==$VCS_VERSION"
     started=$SECONDS
     flock "$LOCK" micromamba create -y -p "$env" \
@@ -150,9 +163,16 @@ for entry in "${SELECTED[@]}"; do
 
     (
         cd "$ENVS"
-        "$env/bin/python" "$WALK" "$name"
+        "$env/bin/python" "$WALK" "$dist"
         "$env/bin/python" -c "import $module"
         "$env/bin/python" -m pip check
+        check="$ROOT/conda/checks/$name.sh"
+        if [ -e "$check" ]; then
+            echo "=== $name: conda/checks/$name.sh"
+            mkdir "$ENVS/check-$name"
+            cd "$ENVS/check-$name"
+            bash "$check" "$env" "$ROOT"
+        fi
     )
 
     # Installed = built, for every gain package the solve pulled in.

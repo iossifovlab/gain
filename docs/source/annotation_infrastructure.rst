@@ -996,6 +996,23 @@ To install the plugin, run the command below. The ``gain-spliceai-annotator`` pa
         -c iossifovlab \
         gain-spliceai-annotator
 
+The ``gain-spliceai-annotator`` package runs the models with ONNX Runtime.
+To use the ``tensorflow`` backend, install the metapackage
+``gain-spliceai-annotator-tensorflow`` instead. The metapackage holds no files.
+It requires two packages: ``gain-spliceai-annotator`` of the same version, and
+TensorFlow.
+
+.. code:: bash
+
+    mamba install \
+        -c conda-forge \
+        -c bioconda \
+        -c iossifovlab \
+        gain-spliceai-annotator-tensorflow
+
+The metapackage does not choose the backend. Set ``backend: tensorflow`` in the
+annotator configuration, as the backends section below shows.
+
 
 A typical configuration is shown below:
 

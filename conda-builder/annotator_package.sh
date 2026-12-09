@@ -17,9 +17,13 @@
 # 1. The gain-core .conda becomes a local channel (conda/core), indexed
 #    with rattler-index -- the annotators' gain-core run dep resolves
 #    from it, as it does from the root build's own output dir.
-# 2. The recipe is built with `--test skip`, like the root stage.
-# 3. conda-builder/verify_packages.sh runs the recipe's checks from the
-#    agent-local package cache the stage mounts.
+# 2. The recipe is built with `--test skip`, like the root stage. A
+#    recipe with outputs writes one .conda per output to
+#    conda/<project dir>/noarch/.
+# 3. conda-builder/verify_packages.sh runs the checks of every output
+#    from the agent-local package cache the stage mounts. The calling
+#    stage can add a check per output in conda/checks/, which this
+#    script leaves in place.
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
@@ -65,5 +69,8 @@ rattler-build build \
     --recipe "$proj/conda-recipe/recipe.yaml" \
     --output-dir "conda/$proj" \
     -c conda-forge -c bioconda
+
+echo "built for $proj:"
+ls -1 "conda/$proj/noarch/"*.conda
 
 exec bash conda-builder/verify_packages.sh "$proj"

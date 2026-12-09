@@ -17,9 +17,10 @@
 // This is where each backend is actually held to the corpus, so the job's
 // wall clock is roughly tripled by design.
 //
-// The job also owns the gain-spliceai-annotator conda package (#1601): the
-// last stage builds it from the upstream root build's archived wheel and
-// verifies it from the agent-local package cache. The root pipeline builds
+// The job also owns the gain-spliceai-annotator conda package (#1601) and
+// its gain-spliceai-annotator-tensorflow metapackage (ADR 0047): the last
+// stage builds both from the upstream root build's archived wheel and
+// verifies them from the agent-local package cache. The root pipeline builds
 // only gain-core and gain-demo-annotator.
 //
 // Expected Jenkins job setup:
@@ -414,6 +415,38 @@ pipeline {
                         selector: selector,
                     )
                 }
+                // The recipe has two outputs (ADR 0047). verify_packages.sh
+                // verifies each in its own environment, and in the
+                // environment of the gain-spliceai-annotator-tensorflow
+                // metapackage it runs the check below: a one-variant
+                // annotation with `backend: tensorflow`. The stage
+                // container has no other GRR, so the annotation reads the
+                // fixture GRR of the plugin tests and its hg38 resources.
+                // The variant is the first SNV of the fixture corpus, on
+                // the SON gene.
+                sh '''
+                    mkdir -p conda/checks
+                    cat > conda/checks/gain-spliceai-annotator-tensorflow.sh <<'CHECK'
+set -euo pipefail
+env="$1"
+root="$2"
+printf 'chrom\\tpos\\tref\\talt\\nsondonson\\t11954\\tA\\tC\\n' > variants.tsv
+cat > pipeline.yaml <<'PIPELINE'
+- spliceai_annotator:
+    genome: hg38/genome
+    gene_models: hg38/gene_models
+    distance: 50
+    backend: tensorflow
+PIPELINE
+"$env/bin/annotate_tabular" variants.tsv pipeline.yaml \\
+    --grr-directory "$root/spliceai_annotator/tests/fixtures" \\
+    -w annotate-work -o annotated.tsv
+cat annotated.tsv
+awk -F'\\t' 'NR == 2 && $5 == "SON" && $11 != "" { found = 1 }
+             END { exit !found }' annotated.tsv
+echo "one-variant annotation with backend: tensorflow passed"
+CHECK
+                '''
                 // Run as the Jenkins user so rattler-build's 0600 output is
                 // host-readable; the package cache is ${HOME}/conda_pkgs_cache
                 // on the agent, shared with the root pipeline's Conda
