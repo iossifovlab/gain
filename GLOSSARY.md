@@ -120,8 +120,10 @@ _Avoid_: info hash, page hash
 **Narrowed repair**:
 A repair that checks only three groups of resources. The first group is the
 resources that git reports as changed since the **repair baseline**. The
-second group is the resources whose info pages read a changed resource. The
-third group is the resources that the last run could not build.
+second group is the resources whose info pages can read a changed resource.
+It holds each resource whose `reference_genome` label names a changed
+resource. After any change, it also holds each resource of a kind without a
+page fingerprint. The third group is the resources that the last run could not build.
 _Avoid_: incremental repair, git repair, fast repair
 
 **Full repair**:

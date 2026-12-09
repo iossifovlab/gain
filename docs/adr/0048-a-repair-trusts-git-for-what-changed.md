@@ -37,10 +37,10 @@ them.
 - A changed `.gitignore` picks each resource under its directory, because the
   manifest of a resource follows each `.gitignore` above it. A changed
   `.gitignore` above the root of the GRR picks each resource of the GRR.
-- The repair also picks each score whose `reference_genome` label names a
+- The repair also picks each resource whose `reference_genome` label names a
   picked resource, and each unbuilt resource of the baseline. The picked
   resource can be of any type, because a genome that changed its type still
-  shows on the pages of its scores. A score whose
+  shows on the pages of its scores. A resource whose
   `reference_genome` label names a deleted or a moved genome is picked too. A
   label with a version, for example `genome(1.0)`, names only that version. A
   label without a version names each version of the genome.
