@@ -135,13 +135,25 @@ def repository_static_files() -> Iterator[tuple[str, bytes]]:
     runs once per ``repo-info``, and 1.2 MB held for the life of every
     process that imports the templates is the wrong trade.
     """
-    for vendored, published in _SQLITE_WASM_FILES.items():
-        yield (
-            f"{SQLITE_WASM_PATH}/{published}",
-            (_SQLITE_WASM_DIR / vendored).read_bytes(),
-        )
-    for name, published in (
-        (_ROBOTO, ROBOTO_FONT_PATH),
-        (_MATERIAL_SYMBOLS, MATERIAL_SYMBOLS_FONT_PATH),
-    ):
-        yield published, (_FONTS_DIR / name).read_bytes()
+    for published, source in _STATIC_SOURCES:
+        yield published, source.read_bytes()
+
+
+def repository_static_file_names() -> Iterator[str]:
+    """Each repository-relative path that the publisher writes.
+
+    The paths of :func:`repository_static_files`, without the bytes.
+    """
+    for published, _source in _STATIC_SOURCES:
+        yield published
+
+
+#: Each published path and the vendored file that it is a copy of.
+_STATIC_SOURCES = (
+    *(
+        (f"{SQLITE_WASM_PATH}/{published}", _SQLITE_WASM_DIR / vendored)
+        for vendored, published in _SQLITE_WASM_FILES.items()
+    ),
+    (ROBOTO_FONT_PATH, _FONTS_DIR / _ROBOTO),
+    (MATERIAL_SYMBOLS_FONT_PATH, _FONTS_DIR / _MATERIAL_SYMBOLS),
+)

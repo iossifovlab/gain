@@ -28,6 +28,13 @@ resource holds picks nothing, unless the path is gone from the work tree:
 a gone path can name a deleted resource. A narrowed repair trusts git: a
 data edit that git cannot see needs ``--full``.
 
+The files of the whole repository are ``.CONTENTS.json.gz``,
+``.CONTENTS.sqlite3.gz``, the root ``index.html`` and ``about.html``.
+When git reports no change at all, the baseline has no unbuilt resource
+and each of these files is present, a narrowed repair does not scan the
+GRR and writes none of them. Any change, a deleted resource or an edit
+of ``about.md`` too, rebuilds them from one full scan.
+
 The repair is full with ``--full``, ``--force`` or ``--without-dvc``,
 outside a git work tree, when git ignores the GRR, when ``git`` is not on
 ``PATH`` and when no baseline can be used.
@@ -39,7 +46,7 @@ import pathlib
 import re
 import shutil
 import subprocess
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
 from gain import __version__, logging
 from gain.genomic_resources import get_resource_implementation_builder
@@ -49,9 +56,15 @@ from gain.genomic_resources.repository import (
     GenomicResource,
     ReadWriteRepositoryProtocol,
 )
-from gain.genomic_resources.repository_ids import parse_resource_id_version
+from gain.genomic_resources.repository_ids import (
+    GR_CONTENTS_FILE_NAME,
+    GR_INDEX_FILE_NAME,
+    GR_SQLITE_META_FILE_NAME,
+    parse_resource_id_version,
+)
 from gain.genomic_resources.utils import read_resource_id_label
 from gain.templates import templates_digest
+from gain.templates.static_assets import repository_static_file_names
 
 logger = logging.getLogger("grr_manage")
 
@@ -157,12 +170,18 @@ class RepairPlan:
         The HEAD commit of the work tree when the repair started.
     git
         The path of the ``git`` executable.
+    unchanged
+        ``True`` when git reports no change since the repair baseline,
+        the baseline has no unbuilt resource and each file of the whole
+        repository is present: the repair then checks no
+        resource and writes no file of the whole repository.
     """
 
     resources: Sequence[GenomicResource]
     root: pathlib.Path | None = None
     head: str | None = None
     git: str | None = None
+    unchanged: bool = False
 
     def save_baseline(self, unbuilt: Iterable[str]) -> None:
         """Save the baseline of a repair that ended consistent.
@@ -183,9 +202,7 @@ class RepairPlan:
             gain_version=__version__,
             templates_digest=templates_digest(),
             unbuilt=tuple(sorted(set(unbuilt))),
-            uncommitted=tuple(sorted(
-                path for path in paths
-                if GRR_INTERNAL_DIR not in path.split("/")))))
+            uncommitted=tuple(sorted(filter(_is_change, paths)))))
 
 
 class _GitError(Exception):
@@ -387,12 +404,12 @@ def _local_root(proto: ReadWriteRepositoryProtocol) -> pathlib.Path | None:
 
 
 def _full(
-    resources: Sequence[GenomicResource], reason: str,
+    scan: Callable[[], Sequence[GenomicResource]], reason: str,
     root: pathlib.Path | None = None, head: str | None = None,
     git: str | None = None,
 ) -> RepairPlan:
     logger.info("repair mode: full (%s)", reason)
-    return RepairPlan(resources, root, head, git)
+    return RepairPlan(scan(), root, head, git)
 
 
 class _NeedsFullRepair(Exception):
@@ -401,28 +418,37 @@ class _NeedsFullRepair(Exception):
 
 def plan_repair(
     proto: ReadWriteRepositoryProtocol,
-    resources: Sequence[GenomicResource], *,
+    scan: Callable[[], Sequence[GenomicResource]], *,
     full_reason: str | None,
 ) -> RepairPlan:
     """Pick the resources that ``repo-repair`` checks.
 
-    ``resources`` are all the resources of the GRR. ``full_reason`` names
-    the option that asks for a full repair, or is ``None``.
+    ``scan`` returns all the resources of the GRR. A narrowed repair that
+    finds no change does not call it and returns a plan with
+    ``unchanged`` set. ``full_reason`` names the option that asks for a
+    full repair, or is ``None``.
     """
     root = _local_root(proto)
     if root is None:
-        return _full(resources, "the GRR is not a local directory")
+        return _full(scan, "the GRR is not a local directory")
     try:
         git, head = _git_head(root)
     except _NeedsFullRepair as err:
-        return _full(resources, str(err))
+        return _full(scan, str(err))
     if full_reason is not None:
-        return _full(resources, full_reason, root, head, git)
+        return _full(scan, full_reason, root, head, git)
     try:
         baseline, paths = _changes_since_baseline(git, root)
     except _NeedsFullRepair as err:
-        return _full(resources, str(err), root, head, git)
+        return _full(scan, str(err), root, head, git)
+    if _is_unchanged(root, baseline, paths):
+        logger.info(
+            "repair mode: narrowed against %s, picked 0 resources",
+            baseline.commit)
+        logger.debug("picked resources: ")
+        return RepairPlan((), root, head, git, unchanged=True)
 
+    resources = scan()
     selected = _pick(root, baseline, paths, resources)
     logger.info(
         "repair mode: narrowed against %s, picked %d of %d resources",
@@ -431,6 +457,35 @@ def plan_repair(
         "picked resources: %s",
         ", ".join(res.get_full_id() for res in selected))
     return RepairPlan(selected, root, head, git)
+
+
+#: The files of the whole repository that a repair writes, the static
+#: assets that the pages load included.
+_REPOSITORY_FILES = (
+    GR_CONTENTS_FILE_NAME, GR_SQLITE_META_FILE_NAME,
+    GR_INDEX_FILE_NAME, "about.html",
+    *repository_static_file_names(),
+)
+
+
+def _is_unchanged(
+    root: pathlib.Path, baseline: RepairBaseline, paths: Iterable[str],
+) -> bool:
+    """Tell if a narrowed repair has nothing to check or to write.
+
+    git reports no change outside each ``.grr`` directory, the baseline
+    has no unbuilt resource and each file of the whole repository is
+    present: git cannot see a deleted file that it ignores.
+    """
+    return (
+        not baseline.unbuilt
+        and not any(map(_is_change, paths))
+        and all((root / name).is_file() for name in _REPOSITORY_FILES))
+
+
+def _is_change(path: str) -> bool:
+    """Tell if ``path`` is outside each ``.grr`` directory."""
+    return GRR_INTERNAL_DIR not in path.split("/")
 
 
 def _git_head(root: pathlib.Path) -> tuple[str, str]:

@@ -309,10 +309,10 @@ def cli_manage(cli_args: list[str] | None = None) -> None:
             f"resource management works with RW protocols; "
             f"{proto.proto_id} ({proto.scheme}) is read only")
 
-    resources = _resolve_resources(command, proto, repo_url, args)
     if command == "repo-repair":
-        _run_repo_repair(repo, proto, resources, repo_url, args)
+        _run_repo_repair(repo, proto, repo_url, args)
         return
+    resources = _resolve_resources(command, proto, repo_url, args)
 
     _exit_with(
         _run_management_command(repo, proto, resources, repo_url, **vars(args)),
@@ -322,15 +322,22 @@ def cli_manage(cli_args: list[str] | None = None) -> None:
 def _run_repo_repair(
     repo: GenomicResourceRepo,
     proto: ReadWriteRepositoryProtocol,
-    resources: Sequence[GenomicResource],
     repo_url: str,
     args: argparse.Namespace,
 ) -> None:
-    """Repair the resources that the repair plan picks; save the baseline."""
+    """Repair the resources that the repair plan picks; save the baseline.
+
+    A plan with no change runs no command: the files of the whole
+    repository are as the last repair left them.
+    """
     plan = plan_repair(
-        proto, resources, full_reason=_full_repair_reason(args))
-    result = _run_management_command(
-        repo, proto, plan.resources, repo_url, **vars(args))
+        proto,
+        lambda: _resolve_resources(args.command, proto, repo_url, args),
+        full_reason=_full_repair_reason(args))
+    result = CommandResult()
+    if not plan.unchanged:
+        result = _run_management_command(
+            repo, proto, plan.resources, repo_url, **vars(args))
     _exit_with(result, repo_url)
     # Only a run that ended consistent gets here: _exit_with exits on any
     # failure and on a dry run that found work to do.
