@@ -5,8 +5,10 @@ ensemble members and an element-wise mean of their outputs in one graph.
 ``scripts/fuse_onnx_models.py`` derives the graph from the five committed
 ``models/spliceai{1..5}.onnx`` files.
 
-Opt-in with ``SPLICEAI_BACKEND=onnx-fused``. The default stays the
-five-session ``onnx`` backend (see ``spliceai_annotator_impl``). This backend
+Opt-in with ``backend: onnx-fused`` in the annotator config, or with
+``SPLICEAI_BACKEND=onnx-fused`` when the config has no ``backend:`` key. The
+default stays the five-session ``onnx`` backend (see
+``spliceai_annotator_impl``). This backend
 takes the session options, the ``ONNX_POSITION_BUDGET`` chunking and the
 per-chunk float32 cast from ``spliceai_backend_onnx``, so the two ONNX paths
 differ only in where the ensemble mean is taken. It never imports

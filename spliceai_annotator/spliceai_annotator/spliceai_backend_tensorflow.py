@@ -1,12 +1,14 @@
 """TensorFlow/Keras model runtime for the SpliceAI annotator.
 
 Runs the five committed ``models/spliceai{1..5}.h5`` files, which are the
-source of truth for the ensemble. Not the default: ONNX Runtime is (ADR 0042).
-Selected with ``SPLICEAI_BACKEND=tensorflow`` -- see
-``spliceai_annotator_impl``.
+source of truth for the ensemble. Not the default: ONNX Runtime is (ADR 0047).
+An annotator runs it with ``backend: tensorflow`` in its config, or with
+``SPLICEAI_BACKEND=tensorflow`` when the config has no ``backend:`` key --
+see ``spliceai_annotator_impl``.
 
 TensorFlow is an optional dependency. Importing this module without it raises
-`ImportError` naming the two installs that provide it.
+`ImportError` naming the two installs that provide it. The annotator imports
+this module when it opens.
 """
 import gc
 from importlib.resources import as_file, files
@@ -16,11 +18,12 @@ import numpy as np
 
 #: What an `ImportError` of this module says when TensorFlow is missing.
 TENSORFLOW_MISSING_MESSAGE = (
-    "SPLICEAI_BACKEND=tensorflow needs TensorFlow, an optional dependency "
-    "of gain-spliceai-annotator. Install it with "
-    "`pip install gain-spliceai-annotator[tensorflow]` or, in a conda "
-    "environment, `mamba install tensorflow`; or unset SPLICEAI_BACKEND to "
-    "run the default ONNX Runtime backend.")
+    "the tensorflow SpliceAI backend needs TensorFlow, an optional "
+    "dependency of gain-spliceai-annotator. Install it with "
+    "`mamba install gain-spliceai-annotator-tensorflow` in a conda "
+    "environment, or with `pip install gain-spliceai-annotator[tensorflow]`. "
+    "Or choose another backend with the `backend:` key of the annotator "
+    "config or with SPLICEAI_BACKEND.")
 
 try:
     import tensorflow as tf

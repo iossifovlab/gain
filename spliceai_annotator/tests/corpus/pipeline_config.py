@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import textwrap
 
+import yaml
+
 # All 16 sources the annotator can emit.  The DEFAULT pipeline only emits
 # gene/transcript_ids/DS_*/DS_MAX, so every source is listed explicitly --
 # otherwise the DP_*, the four probability vectors and delta_score are never
@@ -71,18 +73,33 @@ def make_pipeline_yaml(
 """) + attrs + "\n"
 
 
-def require_tensorflow_backend() -> None:
-    """Exit unless this process runs the TensorFlow backend.
+def pipeline_backends(pipeline_yaml: str) -> set[str]:
+    """Return the resolved backends of the SpliceAI annotators of a pipeline.
 
-    The committed baselines are TensorFlow ground truth. ONNX Runtime is the
-    default backend since #299, so a regenerate script run without
-    ``SPLICEAI_BACKEND=tensorflow`` would rewrite them from the runtime they
-    check.
+    Each annotator resolves its backend the way the annotator does: its
+    ``backend:`` key, then ``SPLICEAI_BACKEND``, then ``onnx``.
     """
     # pylint: disable=import-outside-toplevel
     from spliceai_annotator import spliceai_annotator_impl as impl
-    if impl.SPLICEAI_BACKEND_NAME != "tensorflow":
+    return {
+        impl.spliceai_backend_name(config.get("backend"))
+        for entry in yaml.safe_load(pipeline_yaml)
+        for annotator_type, config in entry.items()
+        if annotator_type == "spliceai_annotator"
+    }
+
+
+def require_tensorflow_backend(pipeline_yaml: str) -> None:
+    """Exit unless each SpliceAI annotator of the pipeline runs TensorFlow.
+
+    The committed baselines are TensorFlow ground truth. ONNX Runtime is the
+    default backend, so a regenerate script run without
+    ``SPLICEAI_BACKEND=tensorflow`` would rewrite them from the runtime they
+    check.
+    """
+    backends = pipeline_backends(pipeline_yaml)
+    if backends != {"tensorflow"}:
         raise SystemExit(
-            "the baselines are TensorFlow ground truth, but this process "
-            f"runs the {impl.SPLICEAI_BACKEND_NAME!r} backend; rerun with "
+            "the baselines are TensorFlow ground truth, but this pipeline "
+            f"runs the {sorted(backends)!r} backend; rerun with "
             "SPLICEAI_BACKEND=tensorflow in a venv with the tensorflow extra")

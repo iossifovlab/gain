@@ -85,7 +85,7 @@ def annotate_extra(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def main() -> None:
-    require_tensorflow_backend()
+    require_tensorflow_backend(make_pipeline_yaml(distance=0))
     manifest = json.loads(EXTRA_MANIFEST_PATH.read_text())
     results = annotate_extra(manifest)
     payload = json.dumps(results, sort_keys=True).encode()

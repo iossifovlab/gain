@@ -716,12 +716,11 @@ pipeline {
                                     // the ONNX Runtime backend selected (#297),
                                     // the default since ADR 0042; named
                                     // explicitly all the same.
-                                    // The backend is a process-wide choice read
-                                    // from SPLICEAI_BACKEND at import time, so
-                                    // "green on both backends" can only be a
-                                    // second *run* -- not a parametrization
-                                    // inside the suite. Tests are unchanged;
-                                    // only the env var differs.
+                                    // Each annotator without a `backend:` key
+                                    // takes its backend from SPLICEAI_BACKEND
+                                    // when it is built, so "green on both
+                                    // backends" is a second *run* with the
+                                    // same tests -- only the env var differs.
                                     //
                                     // This stage is a *sibling* of the one
                                     // above inside `parallel`, so the two run

@@ -3,42 +3,61 @@
 import os
 import pathlib
 import textwrap
+from collections.abc import Iterator
 from typing import cast
 
 import pytest
 import yaml
 from gain.annotation.annotation_factory import load_pipeline_from_yaml
-from gain.annotation.annotation_pipeline import AnnotationPipeline
+from gain.annotation.annotation_pipeline import AnnotationPipeline, Annotator
 from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.repository_factory import (
     build_genomic_resource_repository,
 )
 from gain.genomic_resources.testing import build_filesystem_test_repository
 
+from spliceai_annotator import spliceai_annotator_impl as impl
 from spliceai_annotator.spliceai_annotator import (
     SpliceAIAnnotator,
 )
 
 
+def check_requested_backend(annotator: SpliceAIAnnotator) -> None:
+    """Fail an annotator without a `backend:` key that ignores the variable.
+
+    When SPLICEAI_BACKEND is set and the config of ``annotator`` has no
+    ``backend:`` key, the backend of ``annotator`` must be the one that the
+    variable requests.
+    """
+    requested = os.environ.get(impl.SPLICEAI_BACKEND_ENV)
+    parameters = annotator.get_info().parameters.as_dict()
+    if requested is None or parameters.get("backend") is not None:
+        return
+    assert requested.strip().lower() == annotator.backend, (
+        f"SPLICEAI_BACKEND={requested!r} was requested but an annotator "
+        f"without a backend key opens with {annotator.backend!r}")
+
+
 @pytest.fixture(scope="session", autouse=True)
-def assert_requested_backend_is_the_one_running() -> None:
+def assert_requested_backend_is_the_one_running() -> Iterator[None]:
     """Fail loudly if SPLICEAI_BACKEND was asked for but did not take effect.
 
     The ONNX CI tier differs from the TensorFlow one by a single `docker run`
-    flag, and nothing else in the suite would notice its absence: the
-    backend-selection tests set the variable themselves, and the ONNX tests
-    load their backend by name. Drop the flag and you get a fully green "ONNX
-    tier" that ran TensorFlow twice -- and #297's "passes on both backends"
-    would be asserted by nothing.
+    flag, and the annotators without a ``backend:`` key are the ones that the
+    flag chooses for. The fixture checks each of them with
+    `check_requested_backend` before it opens. Without the check, an
+    annotator that ignored the variable would give a fully green "TensorFlow
+    tier" that ran ONNX twice.
     """
-    requested = os.environ.get("SPLICEAI_BACKEND")
-    if requested is None:
-        return
-    # pylint: disable=import-outside-toplevel
-    from spliceai_annotator import spliceai_annotator_impl as impl
-    assert requested.strip().lower() == impl.SPLICEAI_BACKEND_NAME, (
-        f"SPLICEAI_BACKEND={requested!r} was requested but the loaded "
-        f"runtime is {impl.SPLICEAI_BACKEND_NAME!r}")
+    original_open = SpliceAIAnnotator.open
+
+    def checked_open(annotator: SpliceAIAnnotator) -> Annotator:
+        check_requested_backend(annotator)
+        return original_open(annotator)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(SpliceAIAnnotator, "open", checked_open)
+        yield
 
 
 INTEGRATION_GRR_DEFINITION = (
