@@ -57,7 +57,9 @@ These parts exist on master before this decision:
 - **An unlocked solve on each build.** A new release on conda-forge or bioconda
   can then break a per-commit build with no change in the repo. A red build
   must point at the commit. `gain-conda-integration` already runs the unlocked
-  solve, on its own schedule.
+  solve. Each branch build triggers that job as an advisory job, without a
+  wait, and the nightly runs it too. So a red of that job does not make the
+  build of the commit red.
 - **`pixi`.** `pixi` brings its own manifest and its own lock format. The env
   files of `scripts/conda_env.py` already hold the dependencies, and
   `conda-lock` reads those files as they are. The developers keep their conda
@@ -86,5 +88,6 @@ These parts exist on master before this decision:
   points at a PyPI wheel, not at the code. The per-commit build does not show
   that failure.
 - The production images get a pyBigWig that opens a bigWig over HTTPS. The
-  pip images, for example the uv matrix cells, still get the PyPI wheel with no
-  libcurl.
+  pip images, for example the Python 3.12 and 3.13 cells of the uv matrix,
+  still get the PyPI wheel with no libcurl. The Python 3.14 cell has no cp314
+  wheel, so that cell compiles the sdist against libcurl.
