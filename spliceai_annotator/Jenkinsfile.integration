@@ -80,13 +80,10 @@ def zulipAlert(String status, String emoji) {
 
 pipeline {
     // Any `builder` agent except dory (#1071, gain#2630). dory cannot
-    // finish the four backend tiers in the 4-hour timeout: builds 224 and
-    // 225 ran on dory, passed the tensorflow, onnx and onnx-fused tiers
-    // (453 of 453 tests) in about 3 h 15 min, and then the timeout aborted
-    // the torch tier. Builds 222, 223 and 226 on totoro, eyoree and piglet
-    // passed in 122 to 160 min. This is a hard failure on dory, not a
-    // latency preference, so the #802 removal of `!dory` from the other
-    // gain jobs does not apply here.
+    // finish the four backend tiers in the 4-hour timeout (the times are
+    // in the comment above `timeout` below). This is a hard failure on
+    // dory, not a latency preference, so the #802 removal of `!dory` from
+    // the other gain jobs does not apply here.
     //
     // The job excludes one host and does not pin one. It used to be pinned
     // to `piglet` because, when the #321 real tier landed (2026-07-23),
