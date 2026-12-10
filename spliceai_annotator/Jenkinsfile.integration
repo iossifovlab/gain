@@ -19,8 +19,9 @@
 // clock is roughly four times that of one backend by design.
 //
 // The job also owns the gain-spliceai-annotator conda package (#1601) and
-// its gain-spliceai-annotator-tensorflow metapackage (ADR 0047): the last
-// stage builds both from the upstream root build's archived wheel and
+// its two metapackages, gain-spliceai-annotator-tensorflow (ADR 0047) and
+// gain-spliceai-annotator-torch (#2612): the last stage builds all three
+// outputs of the recipe from the upstream root build's archived wheel and
 // verifies them from the agent-local package cache. The root pipeline builds
 // only gain-core and gain-demo-annotator.
 //
@@ -33,7 +34,9 @@
 //     changes (see the 'Trigger spliceai integration'
 //     stage in the root Jenkinsfile), re-run nightly from Jenkinsfile.nightly,
 //     and safe to run manually.
-//   - Runs on any `builder` agent. Every kowalski build agent carries the
+//   - Runs on a `builder` agent other than dory (#1071, gain#2630): totoro,
+//     eyoree, piglet or pooh. dory cannot finish the four backend tiers in
+//     the 4-hour timeout. Every kowalski build agent carries the
 //     node-local grr-sync tree (seqpipe/infra#71, atomic-publish mode); the
 //     environment{} block below resolves its root as GRR_ROOT and this
 //     pipeline mounts ${GRR_ROOT}/grr:/grr:ro.
@@ -76,23 +79,33 @@ def zulipAlert(String status, String emoji) {
 }
 
 pipeline {
-    // Any `builder` agent. This used to be pinned to `piglet` because, when
-    // the #321 real tier landed (2026-07-23), piglet was the only agent
-    // with the node-local grr-sync tree (GRR_ROOT). That is no longer so:
-    // every kowalski build agent runs grr-sync in atomic-publish mode
-    // (gain-infra `grr_sync_agents`), the GRR_ROOT resolver below handles
-    // the per-node path, and the pre-flight aborts loudly if the tree is
-    // missing. The CI image is CPU-only and the ONNX tier sizes its workers
-    // to the agent (see the test stage), so no agent is special on compute
-    // either. A pin only costs
-    // availability: with piglet offline the job queued indefinitely
-    // (#1199). No persistent cache is needed -- the fixture + baselines are
-    // committed and the real resources come from the mounted /grr.
-    agent { label 'builder' }
+    // Any `builder` agent except dory (#1071, gain#2630). dory cannot
+    // finish the four backend tiers in the 4-hour timeout: builds 224 and
+    // 225 ran on dory, passed the tensorflow, onnx and onnx-fused tiers
+    // (453 of 453 tests) in about 3 h 15 min, and then the timeout aborted
+    // the torch tier. Builds 222, 223 and 226 on totoro, eyoree and piglet
+    // passed in 122 to 160 min. This is a hard failure on dory, not a
+    // latency preference, so the #802 removal of `!dory` from the other
+    // gain jobs does not apply here.
+    //
+    // The job excludes one host and does not pin one. It used to be pinned
+    // to `piglet` because, when the #321 real tier landed (2026-07-23),
+    // piglet was the only agent with the node-local grr-sync tree
+    // (GRR_ROOT). That is no longer so: every kowalski build agent runs
+    // grr-sync in atomic-publish mode (gain-infra `grr_sync_agents`), the
+    // GRR_ROOT resolver below handles the per-node path, and the pre-flight
+    // aborts loudly if the tree is missing. A pin costs availability: with
+    // piglet offline the job queued indefinitely (#1199). No persistent
+    // cache is needed -- the fixture + baselines are committed and the real
+    // resources come from the mounted /grr.
+    agent { label 'builder && !dory' }
 
     options {
-        // Four backend tiers (#300, ADR 0047). The slowest agent, dory,
-        // took 78-95 min for the integration stage with two of them.
+        // Four backend tiers (#300, ADR 0047). The agents other than dory
+        // finish the whole job in 122 to 160 min (builds 222, 223, 226).
+        // dory needed about 3 h 15 min for the first three tiers in builds
+        // 224 and 225, and the timeout aborted the torch tier, so the
+        // pipeline agent excludes dory.
         timeout(time: 4, unit: 'HOURS')
         buildDiscarder(logRotator(numToKeepStr: '20'))
         // The explicit `Checkout` stage is the only checkout the job

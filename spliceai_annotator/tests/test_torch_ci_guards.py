@@ -46,6 +46,17 @@ def test_the_integration_job_has_four_hours() -> None:
     assert timeouts == [("4", "HOURS")]
 
 
+def test_the_integration_job_excludes_dory() -> None:
+    # dory cannot finish the four backend tiers in the 4-hour timeout
+    # (gain#2630). The post blocks keep their own node('builder').
+    text = JENKINSFILE.read_text()
+    pipeline = text[text.index("\npipeline {"):]
+    agents = re.findall(r"^    agent \{ label '([^']*)' \}$", pipeline,
+                        re.MULTILINE)
+
+    assert agents == ["builder && !dory"]
+
+
 def test_the_image_installs_torch_by_default() -> None:
     text = DOCKERFILE.read_text()
 
