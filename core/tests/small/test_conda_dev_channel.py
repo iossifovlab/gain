@@ -405,25 +405,29 @@ def test_jenkinsfile_publish_ignores_the_build_result(
 class IntegrationJob:
     """The values that differ between the integration jobs that publish.
 
-    ``master_check`` is the text of the guard that keeps the publish to
-    a build of master.
+    ``package_dir`` names the annotator directory, which holds the
+    Jenkinsfile and the Job DSL file of the job. ``master_check`` is the
+    text of the guard that keeps the publish to a build of master.
     """
 
-    jenkinsfile: pathlib.Path
-    job_dsl: pathlib.Path
     package_dir: str
     trigger_stage: str
     master_check: str
+
+    @property
+    def jenkinsfile(self) -> pathlib.Path:
+        return REPO_ROOT / self.package_dir / "Jenkinsfile.integration"
+
+    @property
+    def job_dsl(self) -> pathlib.Path:
+        return (
+            REPO_ROOT / self.package_dir / "jenkins-jobs"
+            / "integration.groovy")
 
 
 INTEGRATION_JOBS = [
     pytest.param(
         IntegrationJob(
-            jenkinsfile=(
-                REPO_ROOT / "spliceai_annotator" / "Jenkinsfile.integration"),
-            job_dsl=(
-                REPO_ROOT / "spliceai_annotator" / "jenkins-jobs"
-                / "integration.groovy"),
             package_dir="spliceai_annotator",
             trigger_stage="Trigger spliceai integration",
             master_check="params.BRANCH_NAME == 'master'",
@@ -435,11 +439,6 @@ INTEGRATION_JOBS = [
         # or a commit of it, so the upstream project alone names the
         # trigger, and the guard checks that HEAD is on master.
         IntegrationJob(
-            jenkinsfile=(
-                REPO_ROOT / "vep_annotator" / "Jenkinsfile.integration"),
-            job_dsl=(
-                REPO_ROOT / "vep_annotator" / "jenkins-jobs"
-                / "integration.groovy"),
             package_dir="vep_annotator",
             trigger_stage="Trigger VEP integration",
             master_check="git merge-base --is-ancestor HEAD origin/master",
