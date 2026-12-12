@@ -14,7 +14,9 @@ async function openAboutPage(page: Page): Promise<void> {
   await expect(page.locator('#page-content')).toContainText('GAIn: Genomic Annotation Infrastructure');
 }
 
-async function boxOf(page: Page, selector: string): Promise<{ y: number; height: number }> {
+async function boxOf(
+  page: Page, selector: string
+): Promise<{ x: number; y: number; width: number; height: number }> {
   const box = await page.locator(selector).boundingBox();
   if (box === null) {
     throw new Error(`${selector} has no bounding box`);
@@ -156,13 +158,18 @@ test.describe('Footer', () => {
   test.describe('on a narrow screen', () => {
     test.use({ viewport: { width: 375, height: 812 } });
 
-    test('should not scroll the single annotation page horizontally', async({ page }) => {
+    // The pipeline editor of the single annotation page is wider than a
+    // 375 px window, so that page scrolls horizontally with or without the
+    // footer. This test checks only that the footer fits in the window.
+    test('should fit the footer in the width of the window', async({ page }) => {
       await page.goto('/single-annotation', { waitUntil: 'load' });
       await PipelineEditor.waitForLoaded(page);
       await expect(page.locator(FOOTER)).toBeVisible();
 
+      const footer = await boxOf(page, FOOTER);
       const widths = await pageWidths(page);
-      expect(widths.scrollWidth).toBeLessThanOrEqual(widths.clientWidth);
+      expect(footer.x).toBeGreaterThanOrEqual(0);
+      expect(footer.x + footer.width).toBeLessThanOrEqual(widths.clientWidth);
     });
   });
 });
