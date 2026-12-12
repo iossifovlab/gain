@@ -117,8 +117,12 @@ test.describe('Footer', () => {
       });
 
       test.describe('in a window lower than the form', () => {
-        // The registration form and the footer together are about 370 px
-        // high, so a 400 px window holds them both without a scroll.
+        // The acceptance criteria of #2634 name a 1920x400 window. The
+        // registration form and the footer together are about 370 px high,
+        // so a 400 px window holds them both without a scroll and the
+        // scroll assertion below would fail on a correct layout. A 300 px
+        // window is lower than the form on both pages. The PR body of
+        // #2634 states this change from 400 px to 300 px.
         test.use({ viewport: { width: 1920, height: 300 } });
 
         test('should scroll to the whole form and put the footer after it', async({ page }) => {
