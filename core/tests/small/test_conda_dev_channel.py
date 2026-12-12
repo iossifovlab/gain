@@ -9,6 +9,7 @@ the tests away from docker.
 ``rsync`` and ``ssh`` first on ``PATH`` record their calls, so the tests
 never reach the network.
 """
+import dataclasses
 import os
 import pathlib
 import re
@@ -400,203 +401,161 @@ def test_jenkinsfile_publish_ignores_the_build_result(
     assert "SUCCESS" not in guard
 
 
-SPLICEAI_JENKINSFILE = (
-    REPO_ROOT / "spliceai_annotator" / "Jenkinsfile.integration")
-SPLICEAI_JOB_DSL = (
-    REPO_ROOT / "spliceai_annotator" / "jenkins-jobs" / "integration.groovy")
+@dataclasses.dataclass(frozen=True)
+class IntegrationJob:
+    """The values that differ between the integration jobs that publish.
+
+    ``master_check`` is the text of the guard that keeps the publish to
+    a build of master.
+    """
+
+    jenkinsfile: pathlib.Path
+    job_dsl: pathlib.Path
+    package_dir: str
+    trigger_stage: str
+    master_check: str
+
+
+INTEGRATION_JOBS = [
+    pytest.param(
+        IntegrationJob(
+            jenkinsfile=(
+                REPO_ROOT / "spliceai_annotator" / "Jenkinsfile.integration"),
+            job_dsl=(
+                REPO_ROOT / "spliceai_annotator" / "jenkins-jobs"
+                / "integration.groovy"),
+            package_dir="spliceai_annotator",
+            trigger_stage="Trigger spliceai integration",
+            master_check="params.BRANCH_NAME == 'master'",
+        ),
+        id="spliceai",
+    ),
+    pytest.param(
+        # The VEP job has no BRANCH_NAME parameter: it always builds master
+        # or a commit of it, so the upstream project alone names the
+        # trigger, and the guard checks that HEAD is on master.
+        IntegrationJob(
+            jenkinsfile=(
+                REPO_ROOT / "vep_annotator" / "Jenkinsfile.integration"),
+            job_dsl=(
+                REPO_ROOT / "vep_annotator" / "jenkins-jobs"
+                / "integration.groovy"),
+            package_dir="vep_annotator",
+            trigger_stage="Trigger VEP integration",
+            master_check="git merge-base --is-ancestor HEAD origin/master",
+        ),
+        id="vep",
+    ),
+]
+
+
+@pytest.fixture(params=INTEGRATION_JOBS)
+def integration_job(request: pytest.FixtureRequest) -> IntegrationJob:
+    job: IntegrationJob = request.param
+    return job
 
 
 @pytest.fixture
-def spliceai_publish() -> tuple[str, str]:
-    calls = publish_calls(SPLICEAI_JENKINSFILE)
+def integration_publish(integration_job: IntegrationJob) -> tuple[str, str]:
+    calls = publish_calls(integration_job.jenkinsfile)
     assert list(calls) == ["Conda package"]
     return calls["Conda package"]
 
 
-def test_spliceai_publishes_every_conda_file_of_its_output(
-    spliceai_publish: tuple[str, str],
+def test_integration_publishes_every_conda_file_of_its_output(
+    integration_job: IntegrationJob,
+    integration_publish: tuple[str, str],
 ) -> None:
-    _, call = spliceai_publish
+    _, call = integration_publish
 
-    assert "conda/spliceai_annotator/noarch/*.conda" in call
+    assert f"conda/{integration_job.package_dir}/noarch/*.conda" in call
     assert "dist/conda" not in call
 
 
-def test_spliceai_publishes_only_for_a_master_trigger_with_the_flag(
-    spliceai_publish: tuple[str, str],
+def test_integration_publishes_only_for_a_master_trigger_with_the_flag(
+    integration_job: IntegrationJob,
+    integration_publish: tuple[str, str],
 ) -> None:
-    guard, _ = spliceai_publish
+    guard, _ = integration_publish
 
     assert "params.PUBLISH_DEV_CHANNEL &&" in guard
-    assert "params.BRANCH_NAME == 'master'" in guard
+    assert integration_job.master_check in guard
     assert (
         "params.UPSTREAM_PROJECT == 'iossifovlab/gain/master'" in guard)
     assert "sshagent(credentials: ['wheels-seqpipe-ssh-key'])" in guard
 
 
-def test_spliceai_failed_publish_gives_unstable(
-    spliceai_publish: tuple[str, str],
+def test_integration_failed_publish_gives_unstable(
+    integration_publish: tuple[str, str],
 ) -> None:
-    guard, _ = spliceai_publish
+    guard, _ = integration_publish
 
     assert re.search(r"catchError\(\s*buildResult: 'UNSTABLE'", guard)
     assert "stageResult: 'UNSTABLE'" in guard
 
 
-def test_spliceai_publishes_in_the_steps_after_the_package_build(
-    spliceai_publish: tuple[str, str],
-) -> None:
-    # The publish runs in the steps of the stage, so it runs only when
-    # the build of the package passed, and it ignores the result of the
-    # earlier stages.
-    guard, _ = spliceai_publish
-    stage = stage_text(SPLICEAI_JENKINSFILE, "Conda package")
-    publish = stage.index("conda_dev_channel_publish.sh")
-
-    assert "post {" not in stage[:publish]
-    assert stage.index("steps {") < stage.index(
-        "annotator_package.sh spliceai_annotator") < publish
-    assert "currentResult" not in guard
-    assert "currentBuild.result" not in guard
-    assert "SUCCESS" not in guard
-
-
-def test_spliceai_archives_the_packages_before_the_publish() -> None:
-    # A failed publish makes the stage UNSTABLE, and a `post { success }`
-    # block then does not run. The archive is in the steps, after the
-    # build of the package and before the publish, so the archive runs
-    # only for a good package and a failed publish cannot skip it.
-    stage = stage_text(SPLICEAI_JENKINSFILE, "Conda package")
-    build = stage.index("annotator_package.sh spliceai_annotator")
-    publish = stage.index("conda_dev_channel_publish.sh")
-    archive = stage.find("archiveArtifacts(", build)
-
-    assert build < archive < publish
-    assert "success {" not in stage
-    assert (
-        "artifacts: 'conda/spliceai_annotator/noarch/*.conda'"
-        in stage[archive:publish])
-
-
-def test_spliceai_declares_publish_dev_channel_off_by_default() -> None:
-    block = parameters_block(SPLICEAI_JENKINSFILE)
-
-    assert re.search(
-        r"booleanParam\(\s*name: 'PUBLISH_DEV_CHANNEL',"
-        r"\s*defaultValue: false,", block)
-
-
-def test_spliceai_job_dsl_declares_publish_dev_channel_off_by_default(
-) -> None:
-    block = parameters_block(SPLICEAI_JOB_DSL)
-
-    assert re.search(
-        r"booleanParam\(\s*'PUBLISH_DEV_CHANNEL',\s*false,", block)
-
-
-def test_root_build_asks_spliceai_to_publish_to_the_dev_channel() -> None:
-    stage = stage_text(JENKINSFILE, "Trigger spliceai integration")
-
-    assert re.search(
-        r"booleanParam\(\s*name: 'PUBLISH_DEV_CHANNEL',\s*value: true,",
-        stage)
-
-
-VEP_JENKINSFILE = REPO_ROOT / "vep_annotator" / "Jenkinsfile.integration"
-VEP_JOB_DSL = (
-    REPO_ROOT / "vep_annotator" / "jenkins-jobs" / "integration.groovy")
-
-
-@pytest.fixture
-def vep_publish() -> tuple[str, str]:
-    calls = publish_calls(VEP_JENKINSFILE)
-    assert list(calls) == ["Conda package"]
-    return calls["Conda package"]
-
-
-def test_vep_publishes_every_conda_file_of_its_output(
-    vep_publish: tuple[str, str],
-) -> None:
-    _, call = vep_publish
-
-    assert "conda/vep_annotator/noarch/*.conda" in call
-    assert "dist/conda" not in call
-
-
-def test_vep_publishes_only_for_a_master_trigger_with_the_flag(
-    vep_publish: tuple[str, str],
-) -> None:
-    # The VEP job has no BRANCH_NAME parameter: it always builds master
-    # or a commit of it, so the upstream project alone names the trigger.
-    guard, _ = vep_publish
-
-    assert "params.PUBLISH_DEV_CHANNEL &&" in guard
-    assert (
-        "params.UPSTREAM_PROJECT == 'iossifovlab/gain/master'" in guard)
-    assert "git merge-base --is-ancestor HEAD origin/master" in guard
-    assert "sshagent(credentials: ['wheels-seqpipe-ssh-key'])" in guard
-
-
-def test_vep_failed_publish_gives_unstable(
-    vep_publish: tuple[str, str],
-) -> None:
-    guard, _ = vep_publish
-
-    assert re.search(r"catchError\(\s*buildResult: 'UNSTABLE'", guard)
-    assert "stageResult: 'UNSTABLE'" in guard
-
-
-def test_vep_publishes_in_the_steps_after_the_package_build(
-    vep_publish: tuple[str, str],
+def test_integration_publishes_in_the_steps_after_the_package_build(
+    integration_job: IntegrationJob,
+    integration_publish: tuple[str, str],
 ) -> None:
     # The publish runs in the steps of the stage, so it runs only when
     # the build of the package passed, and it ignores the result of the
     # earlier stages, `Integration tests` among them.
-    guard, _ = vep_publish
-    stage = stage_text(VEP_JENKINSFILE, "Conda package")
+    guard, _ = integration_publish
+    stage = stage_text(integration_job.jenkinsfile, "Conda package")
     publish = stage.index("conda_dev_channel_publish.sh")
 
     assert "post {" not in stage[:publish]
     assert stage.index("steps {") < stage.index(
-        "annotator_package.sh vep_annotator") < publish
+        f"annotator_package.sh {integration_job.package_dir}") < publish
     assert "currentResult" not in guard
     assert "currentBuild.result" not in guard
     assert "SUCCESS" not in guard
 
 
-def test_vep_archives_the_packages_before_the_publish() -> None:
+def test_integration_archives_the_packages_before_the_publish(
+    integration_job: IntegrationJob,
+) -> None:
     # A failed publish makes the stage UNSTABLE, and a `post { success }`
     # block then does not run. The archive is in the steps, after the
-    # build of the package and before the publish.
-    stage = stage_text(VEP_JENKINSFILE, "Conda package")
-    build = stage.index("annotator_package.sh vep_annotator")
+    # build of the package and before the publish, so the archive runs
+    # only for a good package and a failed publish cannot skip it.
+    stage = stage_text(integration_job.jenkinsfile, "Conda package")
+    build = stage.index(
+        f"annotator_package.sh {integration_job.package_dir}")
     publish = stage.index("conda_dev_channel_publish.sh")
     archive = stage.find("archiveArtifacts(", build)
 
     assert build < archive < publish
     assert "success {" not in stage
     assert (
-        "artifacts: 'conda/vep_annotator/noarch/*.conda'"
+        f"artifacts: 'conda/{integration_job.package_dir}/noarch/*.conda'"
         in stage[archive:publish])
 
 
-def test_vep_declares_publish_dev_channel_off_by_default() -> None:
-    block = parameters_block(VEP_JENKINSFILE)
+def test_integration_declares_publish_dev_channel_off_by_default(
+    integration_job: IntegrationJob,
+) -> None:
+    block = parameters_block(integration_job.jenkinsfile)
 
     assert re.search(
         r"booleanParam\(\s*name: 'PUBLISH_DEV_CHANNEL',"
         r"\s*defaultValue: false,", block)
 
 
-def test_vep_job_dsl_declares_publish_dev_channel_off_by_default() -> None:
-    block = parameters_block(VEP_JOB_DSL)
+def test_integration_job_dsl_declares_publish_dev_channel_off_by_default(
+    integration_job: IntegrationJob,
+) -> None:
+    block = parameters_block(integration_job.job_dsl)
 
     assert re.search(
         r"booleanParam\(\s*'PUBLISH_DEV_CHANNEL',\s*false,", block)
 
 
-def test_root_build_asks_vep_to_publish_to_the_dev_channel() -> None:
-    stage = stage_text(JENKINSFILE, "Trigger VEP integration")
+def test_root_build_asks_the_integration_to_publish_to_the_dev_channel(
+    integration_job: IntegrationJob,
+) -> None:
+    stage = stage_text(JENKINSFILE, integration_job.trigger_stage)
 
     assert re.search(
         r"booleanParam\(\s*name: 'PUBLISH_DEV_CHANNEL',\s*value: true,",
