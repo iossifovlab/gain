@@ -474,6 +474,7 @@ NOT_BACKEND: dict[str, str] = {
     "Password must be at least 6 characters long.": "ui",
     "Invalid email format.": "ui",
     "GAIn: Genomic Annotation Infrastructure": "ui",
+    "© 2019 Cold Spring Harbor Laboratory": "ui",
     "Attribute with this name already exists": "ui",
     "Unsupported format!": "ui",
     "Upload limit reached!": "ui",

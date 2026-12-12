@@ -78,8 +78,12 @@ test.describe('Footer', () => {
 
   test('should put the footer at the bottom edge of the window without user data', async({ page }) => {
     await page.route('**/api/user_info**', route => route.abort());
+    const userInfoFailed = page.waitForEvent(
+      'requestfailed', request => request.url().includes('/api/user_info')
+    );
 
     await page.goto('/single-annotation', { waitUntil: 'load' });
+    await userInfoFailed;
 
     await expect(page.locator(FOOTER)).toBeVisible();
     await expect(page.locator('#app-container')).toHaveCount(0);
