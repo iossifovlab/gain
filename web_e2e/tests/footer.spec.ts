@@ -3,7 +3,7 @@ import { PipelineEditor } from '../pages/pipeline-editor.page';
 
 const FOOTER = 'app-footer';
 const FORM_CONTAINER = '#login-container';
-const FRONT_PAGES = [{ path: '/login' }, { path: '/register' }];
+const FRONT_PAGES = ['/login', '/register'];
 
 async function openAboutPage(page: Page): Promise<void> {
   const aboutResponse = page.waitForResponse(
@@ -107,9 +107,9 @@ test.describe('Footer', () => {
   });
 
   for (const frontPage of FRONT_PAGES) {
-    test.describe(`on the ${frontPage.path} page`, () => {
+    test.describe(`on the ${frontPage} page`, () => {
       test('should put the footer at the bottom edge of the window', async({ page }) => {
-        await openFrontPage(page, frontPage.path);
+        await openFrontPage(page, frontPage);
 
         const sizes = await pageHeights(page);
         expect(sizes.scrollHeight).toBe(sizes.innerHeight);
@@ -126,7 +126,7 @@ test.describe('Footer', () => {
         test.use({ viewport: { width: 1920, height: 300 } });
 
         test('should scroll to the whole form and put the footer after it', async({ page }) => {
-          await openFrontPage(page, frontPage.path);
+          await openFrontPage(page, frontPage);
 
           const sizes = await pageHeights(page);
           expect(sizes.scrollHeight).toBeGreaterThan(sizes.innerHeight);
@@ -144,7 +144,7 @@ test.describe('Footer', () => {
         test.use({ viewport: { width: 375, height: 812 } });
 
         test('should not scroll horizontally', async({ page }) => {
-          await openFrontPage(page, frontPage.path);
+          await openFrontPage(page, frontPage);
 
           const widths = await pageWidths(page);
           expect(widths.scrollWidth).toBeLessThanOrEqual(widths.clientWidth);
