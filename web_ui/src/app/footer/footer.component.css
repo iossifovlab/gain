@@ -1,0 +1,25 @@
+:host {
+  display: block;
+}
+
+#app-footer {
+  border-top: 2px solid #435869;
+  padding: 10px 15px;
+  color: #435869;
+  font-size: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+#app-footer p {
+  margin: 2px 0;
+}
+
+#app-footer a {
+  color: #435869;
+  font-weight: 500;
+}
+
+#app-footer a:hover {
+  color: #5b778c;
+}

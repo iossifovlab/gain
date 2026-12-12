@@ -1,107 +1,116 @@
-@if (currentUserData) {
-<div id="app-container" style="max-width: 100%">
-  @if(isAppHeaderVisible()){
-  <div id="app-header">
-    <div id="header-left">
-      <img src="{{ environment.imgPathPrefix }}/gain-logo.png" alt="GPF Logo" id="header-logo" />
-      <span id="app-title">GAIn: Genomic Annotation Infrastructure</span>
-      <div id="page-links">
-        <a
-          routerLink="/single-annotation"
-          routerLinkActive="active-link"
-          [routerLinkActiveOptions]="{ exact: true }"
-          title="Single Annotation"
-          >Single Annotation</a
-        >
-        <a
-          routerLink="/annotation-jobs"
-          routerLinkActive="active-link"
-          [routerLinkActiveOptions]="{ exact: true }"
-          title="Annotation Jobs"
-          >Annotation Jobs</a
-        >
-        <a routerLink="/about" routerLinkActive="active-link" [routerLinkActiveOptions]="{ exact: true }" title="About"
-          >About</a
-        >
+<div id="app-shell">
+  @if (currentUserData) {
+  <div id="app-container" style="max-width: 100%">
+    @if(isAppHeaderVisible()){
+    <div id="app-header">
+      <div id="header-left">
+        <img src="{{ environment.imgPathPrefix }}/gain-logo.png" alt="GPF Logo" id="header-logo" />
+        <span id="app-title">GAIn: Genomic Annotation Infrastructure</span>
+        <div id="page-links">
+          <a
+            routerLink="/single-annotation"
+            routerLinkActive="active-link"
+            [routerLinkActiveOptions]="{ exact: true }"
+            title="Single Annotation"
+            >Single Annotation</a
+          >
+          <a
+            routerLink="/annotation-jobs"
+            routerLinkActive="active-link"
+            [routerLinkActiveOptions]="{ exact: true }"
+            title="Annotation Jobs"
+            >Annotation Jobs</a
+          >
+          <a
+            routerLink="/about"
+            routerLinkActive="active-link"
+            [routerLinkActiveOptions]="{ exact: true }"
+            title="About"
+            >About</a
+          >
+        </div>
       </div>
+      <div id="header-right">
+        <a
+          id="quotas-link"
+          routerLink="/quotas"
+          routerLinkActive="active-link"
+          [routerLinkActiveOptions]="{ exact: true }"
+          title="Quotas"
+          >Quotas</a
+        >
+        @if(currentUserData.loggedIn) {
+        <div id="user-data">
+          <span id="user-email">{{ currentUserData.email }}</span>
+          <button id="logout-button" (click)="logout()">Logout</button>
+        </div>
+        } @if(!currentUserData.loggedIn) {
+        <div id="login-register-buttons">
+          <button id="login-button" (click)="login()">Login</button>
+          <button id="register-button" (click)="register()">Register</button>
+        </div>
+        }
+      </div>
+      <button
+        id="hamburger-button"
+        (click)="menuOpen = !menuOpen"
+        [attr.aria-expanded]="menuOpen"
+        [attr.aria-label]="menuOpen ? 'Close navigation menu' : 'Open navigation menu'"
+        aria-controls="mobile-menu">
+        <span class="material-symbols-outlined">{{ menuOpen ? 'close' : 'menu' }}</span>
+      </button>
     </div>
-    <div id="header-right">
+
+    @if(menuOpen) {
+    <div id="mobile-menu">
       <a
-        id="quotas-link"
+        routerLink="/single-annotation"
+        routerLinkActive="active-link"
+        [routerLinkActiveOptions]="{ exact: true }"
+        (click)="menuOpen = false"
+        >Single Annotation</a
+      >
+      <a
+        routerLink="/annotation-jobs"
+        routerLinkActive="active-link"
+        [routerLinkActiveOptions]="{ exact: true }"
+        (click)="menuOpen = false"
+        >Annotation Jobs</a
+      >
+      <a
+        routerLink="/about"
+        routerLinkActive="active-link"
+        [routerLinkActiveOptions]="{ exact: true }"
+        (click)="menuOpen = false"
+        >About</a
+      >
+      <a
         routerLink="/quotas"
         routerLinkActive="active-link"
         [routerLinkActiveOptions]="{ exact: true }"
-        title="Quotas"
+        (click)="menuOpen = false"
         >Quotas</a
       >
       @if(currentUserData.loggedIn) {
-      <div id="user-data">
-        <span id="user-email">{{ currentUserData.email }}</span>
+      <div id="mobile-user-data">
+        <span id="mobile-user-email">{{ currentUserData.email }}</span>
         <button id="logout-button" (click)="logout()">Logout</button>
       </div>
       } @if(!currentUserData.loggedIn) {
-      <div id="login-register-buttons">
+      <div class="mobile-auth-section">
         <button id="login-button" (click)="login()">Login</button>
         <button id="register-button" (click)="register()">Register</button>
       </div>
       }
     </div>
-    <button
-      id="hamburger-button"
-      (click)="menuOpen = !menuOpen"
-      [attr.aria-expanded]="menuOpen"
-      [attr.aria-label]="menuOpen ? 'Close navigation menu' : 'Open navigation menu'"
-      aria-controls="mobile-menu">
-      <span class="material-symbols-outlined">{{ menuOpen ? 'close' : 'menu' }}</span>
-    </button>
-  </div>
-
-  @if(menuOpen) {
-  <div id="mobile-menu">
-    <a
-      routerLink="/single-annotation"
-      routerLinkActive="active-link"
-      [routerLinkActiveOptions]="{ exact: true }"
-      (click)="menuOpen = false"
-      >Single Annotation</a
-    >
-    <a
-      routerLink="/annotation-jobs"
-      routerLinkActive="active-link"
-      [routerLinkActiveOptions]="{ exact: true }"
-      (click)="menuOpen = false"
-      >Annotation Jobs</a
-    >
-    <a
-      routerLink="/about"
-      routerLinkActive="active-link"
-      [routerLinkActiveOptions]="{ exact: true }"
-      (click)="menuOpen = false"
-      >About</a
-    >
-    <a
-      routerLink="/quotas"
-      routerLinkActive="active-link"
-      [routerLinkActiveOptions]="{ exact: true }"
-      (click)="menuOpen = false"
-      >Quotas</a
-    >
-    @if(currentUserData.loggedIn) {
-    <div id="mobile-user-data">
-      <span id="mobile-user-email">{{ currentUserData.email }}</span>
-      <button id="logout-button" (click)="logout()">Logout</button>
-    </div>
-    } @if(!currentUserData.loggedIn) {
-    <div class="mobile-auth-section">
-      <button id="login-button" (click)="login()">Login</button>
-      <button id="register-button" (click)="register()">Register</button>
-    </div>
     }
+
+    <div id="separator"></div>
+    }
+    <main>
+      <router-outlet></router-outlet>
+    </main>
   </div>
   }
-
-  <div id="separator"></div>
-  }
-  <router-outlet></router-outlet>
+  <app-footer></app-footer>
 </div>
-}
