@@ -98,8 +98,12 @@ test.describe('Footer', () => {
       // Abort the icon font, so that the status bar has its widest layout:
       // the ligature names of the icons in the fallback font.
       await page.route('**/materialsymbolsoutlined/**', route => route.abort());
+      const fontFailed = page.waitForEvent(
+        'requestfailed', request => request.url().includes('materialsymbolsoutlined')
+      );
       await page.goto('/single-annotation', { waitUntil: 'load' });
       await PipelineEditor.waitForLoaded(page);
+      await fontFailed;
       await expect(page.locator(FOOTER)).toBeVisible();
 
       const widths = await page.evaluate(() => ({
