@@ -20,6 +20,13 @@ async function boxOf(page: Page, selector: string): Promise<{ y: number; height:
   return box;
 }
 
+async function pageHeights(page: Page): Promise<{ scrollHeight: number; innerHeight: number }> {
+  return page.evaluate(() => ({
+    scrollHeight: document.documentElement.scrollHeight,
+    innerHeight: window.innerHeight,
+  }));
+}
+
 async function expectFooterAtBottomOfWindow(page: Page): Promise<void> {
   const footer = await boxOf(page, FOOTER);
   const innerHeight = await page.evaluate(() => window.innerHeight);
@@ -54,10 +61,7 @@ test.describe('Footer', () => {
     test('should put the footer at the bottom edge of the window', async({ page }) => {
       await openAboutPage(page);
 
-      const sizes = await page.evaluate(() => ({
-        scrollHeight: document.documentElement.scrollHeight,
-        innerHeight: window.innerHeight,
-      }));
+      const sizes = await pageHeights(page);
       expect(sizes.scrollHeight).toBe(sizes.innerHeight);
       await expectFooterAtBottomOfWindow(page);
     });
@@ -66,10 +70,7 @@ test.describe('Footer', () => {
   test('should put the footer after the content of a page longer than the window', async({ page }) => {
     await openAboutPage(page);
 
-    const sizes = await page.evaluate(() => ({
-      scrollHeight: document.documentElement.scrollHeight,
-      innerHeight: window.innerHeight,
-    }));
+    const sizes = await pageHeights(page);
     const content = await boxOf(page, '#page-content');
     const footer = await boxOf(page, FOOTER);
     expect(sizes.scrollHeight).toBeGreaterThan(sizes.innerHeight);
