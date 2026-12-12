@@ -14,10 +14,11 @@ import { filter, distinctUntilChanged, Subscription } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { MarkdownModule } from 'ngx-markdown';
 import { SocketNotificationsService } from './socket-notifications/socket-notifications.service';
+import { FooterComponent } from './footer/footer.component';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterModule, MarkdownModule],
+  imports: [RouterOutlet, RouterModule, MarkdownModule, FooterComponent],
   templateUrl: './app.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './app.component.css',

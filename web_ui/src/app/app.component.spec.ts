@@ -229,4 +229,15 @@ describe('AppComponent', () => {
     // @ts-expect-error - jsdom limitation: window.location cannot be properly typed
     window.location = originalLocation;
   });
+
+  it('should render the footer while there is no user data', () => {
+    usersServiceMock.userData.next(null);
+    component.currentUserData = null;
+
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    expect(component.currentUserData).toBeNull();
+    expect(element.querySelector('app-footer')).not.toBeNull();
+  });
 });
