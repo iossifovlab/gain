@@ -95,6 +95,9 @@ test.describe('Footer', () => {
     test.use({ viewport: { width: 375, height: 812 } });
 
     test('should not scroll the single annotation page horizontally', async({ page }) => {
+      // Abort the icon font, so that the status bar has its widest layout:
+      // the ligature names of the icons in the fallback font.
+      await page.route('**/materialsymbolsoutlined/**', route => route.abort());
       await page.goto('/single-annotation', { waitUntil: 'load' });
       await PipelineEditor.waitForLoaded(page);
       await expect(page.locator(FOOTER)).toBeVisible();
