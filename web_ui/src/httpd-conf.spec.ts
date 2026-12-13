@@ -476,6 +476,61 @@ describe('parseApacheLogConfig', () => {
   });
 });
 
+/** A section of the config that can set a header on a request. */
+interface HeaderSection {
+  kind: 'files' | 'location';
+  matches: (requestPath: string) => boolean;
+  cacheControl?: string;
+}
+
+/**
+ * The Cache-Control header that the config sets on a static file.
+ *
+ * A model of the section merge order of Apache: each <Files> and
+ * <FilesMatch> section merges before each <Location> section, and a later
+ * `Header set` replaces an earlier one. It reads only these three section
+ * kinds, and it throws on a `Header` directive in any other place.
+ */
+function cacheControlOf(conf: string, requestPath: string): string | undefined {
+  const sections: HeaderSection[] = [];
+  let current: HeaderSection | undefined;
+  for (const rawLine of conf.replace(/\\\r?\n/g, ' ').split('\n')) {
+    const line = rawLine.trim();
+    const open = /^<(Files|FilesMatch|Location)\s+"([^"]*)"\s*>$/i.exec(line);
+    if (open) {
+      const kind = open[1].toLowerCase();
+      const argument = open[2];
+      const fileName = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
+      current = kind === 'location'
+        ? { kind: 'location', matches: (p): boolean => p.startsWith(argument) }
+        : kind === 'files'
+          ? { kind: 'files', matches: (p): boolean => fileName(p) === argument }
+          : { kind: 'files', matches: (p): boolean => new RegExp(argument).test(fileName(p)) };
+      sections.push(current);
+      continue;
+    }
+    if (/^<\/(Files|FilesMatch|Location)>$/i.test(line)) {
+      current = undefined;
+      continue;
+    }
+    const tokens = tokenize(line);
+    if (tokens[0]?.toLowerCase() === 'header' && /^cache-control$/i.test(tokens[2] ?? '')) {
+      if (!current || tokens[1].toLowerCase() !== 'set') {
+        throw new Error(`cannot model the Cache-Control directive: ${line}`);
+      }
+      current.cacheControl = tokens[3];
+    }
+  }
+  const merged = [
+    ...sections.filter((section) => section.kind === 'files'),
+    ...sections.filter((section) => section.kind === 'location'),
+  ];
+  return merged
+    .filter((section) => section.cacheControl !== undefined && section.matches(requestPath))
+    .map((section) => section.cacheControl)
+    .pop();
+}
+
 // The test builder bundles the specs, so `__dirname` is not the directory of
 // this file. The tests run from the root of web_ui, which holds httpd.conf.
 const confText = fs.readFileSync(
@@ -661,5 +716,21 @@ describe('web_ui/httpd.conf log configuration', () => {
       (format) => !/%\{x-forwarded-for\}i/i.test(format));
 
     expect(missing).toStrictEqual([]);
+  });
+});
+
+describe('web_ui/httpd.conf Cache-Control', () => {
+  // The icon font of iossifovlab/gain#2641 keeps its file name across a
+  // refresh of the subset, so a browser must revalidate it after a deploy.
+  const ICON_FONT_PATH = '/assets/fonts/material-symbols-outlined-v391.woff2';
+
+  it('makes a browser revalidate the icon font', () => {
+    expect(cacheControlOf(confText, ICON_FONT_PATH)).toBe('no-cache');
+  });
+
+  it('keeps a hashed font of the build at the root immutable', () => {
+    // The pair proves that the model reads the extension rule, which the
+    // /assets/ block overrides.
+    expect(cacheControlOf(confText, '/media/roboto-ABCD1234.woff2')).toBe('public, immutable');
   });
 });
