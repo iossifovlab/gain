@@ -4,6 +4,8 @@ import { PipelineEditor } from '../pages/pipeline-editor.page';
 const FOOTER = 'app-footer';
 const FORM_CONTAINER = '#login-container';
 const FRONT_PAGES = ['/login', '/register'];
+// The icon font that the web UI serves itself (iossifovlab/gain#2641).
+const ICON_FONT_PATH = '/assets/fonts/material-symbols-outlined';
 
 async function openAboutPage(page: Page): Promise<void> {
   const aboutResponse = page.waitForResponse(
@@ -175,9 +177,9 @@ test.describe('Footer', () => {
     test('should not scroll the single annotation page horizontally', async({ page }) => {
       // Abort the icon font, so that the status bar has its widest layout:
       // the ligature names of the icons in the fallback font.
-      await page.route('**/materialsymbolsoutlined/**', route => route.abort());
+      await page.route(`**${ICON_FONT_PATH}*`, route => route.abort());
       const fontFailed = page.waitForEvent(
-        'requestfailed', request => request.url().includes('materialsymbolsoutlined')
+        'requestfailed', request => request.url().includes(ICON_FONT_PATH)
       );
       await page.goto('/single-annotation', { waitUntil: 'load' });
       await PipelineEditor.waitForLoaded(page);
