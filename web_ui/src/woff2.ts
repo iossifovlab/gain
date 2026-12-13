@@ -103,15 +103,15 @@ function charactersOfGlyphs(cmap: Buffer): Map<number, string> {
       const deltas = starts + segments * 2;
       const rangeOffsets = deltas + segments * 2;
       for (let s = 0; s < segments; s++) {
+        const start = cmap.readUInt16BE(starts + s * 2);
         const end = cmap.readUInt16BE(ends + s * 2);
         const delta = cmap.readUInt16BE(deltas + s * 2);
         const rangeOffset = cmap.readUInt16BE(rangeOffsets + s * 2);
-        for (let code = cmap.readUInt16BE(starts + s * 2); code <= end && code !== 0xffff; code++) {
+        for (let code = start; code <= end && code !== 0xffff; code++) {
           let glyph: number;
           if (rangeOffset === 0) {
             glyph = (code + delta) & 0xffff;
           } else {
-            const start = cmap.readUInt16BE(starts + s * 2);
             const at = rangeOffsets + s * 2 + rangeOffset + (code - start) * 2;
             const raw = cmap.readUInt16BE(at);
             glyph = raw === 0 ? 0 : (raw + delta) & 0xffff;

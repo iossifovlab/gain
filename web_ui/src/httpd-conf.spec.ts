@@ -492,6 +492,7 @@ interface HeaderSection {
  * kinds, and it throws on a `Header` directive in any other place.
  */
 function cacheControlOf(conf: string, requestPath: string): string | undefined {
+  const fileName = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
   const sections: HeaderSection[] = [];
   let current: HeaderSection | undefined;
   for (const rawLine of conf.replace(/\\\r?\n/g, ' ').split('\n')) {
@@ -500,7 +501,6 @@ function cacheControlOf(conf: string, requestPath: string): string | undefined {
     if (open) {
       const kind = open[1].toLowerCase();
       const argument = open[2];
-      const fileName = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
       current = kind === 'location'
         ? { kind: 'location', matches: (p): boolean => p.startsWith(argument) }
         : kind === 'files'
