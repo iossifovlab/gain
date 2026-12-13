@@ -106,12 +106,11 @@ pipeline {
         )
     }
 
-    // tb-7e7: cron lives in vep_annotator/jenkins-jobs/integration.groovy
-    // (the Job DSL), not here. A `triggers { cron(...) }` block in this
-    // Jenkinsfile only registers AFTER the pipeline runs once, and
-    // gain-seed re-applies the DSL on every master push — wiping the
-    // registration. Putting the cron in the DSL means each seed run
-    // re-asserts it explicitly.
+    // The job has no timer trigger (gain#2649). gain-nightly runs it
+    // each night from its `Run gain-vep-integration` stage. Do not add a
+    // `triggers` block here: gain-seed re-applies the Job DSL in
+    // vep_annotator/jenkins-jobs/integration.groovy on every master
+    // push and overwrites the job config.
 
     environment {
         // Persistent across builds — the VEP cache is multi-GB and
@@ -240,8 +239,8 @@ pipeline {
             // archives in `post`, so the stages above are the margin for
             // the parent to finish (the gain-conda-integration precedent).
             // gain-nightly passes the build and the commit of its master
-            // rebuild (gain#2412). The cron run and manual runs, with no
-            // UPSTREAM_BUILD, take the last successful
+            // rebuild (gain#2412). Manual runs and a nightly run with an
+            // empty pin, with no UPSTREAM_BUILD, take the last successful
             // iossifovlab/gain/master build. The recipe then comes from
             // the master tip, the wheel from that build.
             steps {

@@ -5,13 +5,15 @@
 //
 // The job is kicked off downstream from `iossifovlab/gain/master`'s
 // `Trigger VEP integration` stage whenever `vep_annotator/**` changes,
-// runs nightly via the cron below, and is safe to trigger manually.
+// and is safe to trigger manually. gain-nightly runs it each night,
+// from its `Run gain-vep-integration` stage, with UPSTREAM_BUILD
+// pinned to the master rebuild of the nightly (gain#2412).
 //
-// tb-7e7: cron MUST live in this DSL, not in Jenkinsfile.integration.
-// gain-seed re-applies the DSL on every master push and overwrites
-// the job config — wiping any cron trigger that the Jenkinsfile
-// registered on its previous run. Putting the cron here means each
-// seed run re-applies it explicitly.
+// No timer trigger here (gain#2649): a timer run would duplicate the
+// nightly run, and with no UPSTREAM_BUILD it copies the wheel from
+// the last successful master build, which can be a docs-only build
+// that archives no vep wheel. gain-spliceai-integration has no timer
+// trigger for the same reason.
 
 // Declared at the Jenkins root (not under `iossifovlab/`): that path
 // is a GitHub Organization Folder and rejects Job-DSL-managed
@@ -54,13 +56,6 @@ pipelineJob('gain-vep-integration') {
             'conda channel. Takes effect only when UPSTREAM_PROJECT is ' +
             'iossifovlab/gain/master.',
         )
-    }
-
-    triggers {
-        // Nightly hash-spread in the 00:00–05:59 UTC window so
-        // regressions against a live VEP + GRR surface even when
-        // vep_annotator/ itself hasn't changed on master.
-        cron('H H(0-5) * * *')
     }
 
     definition {
