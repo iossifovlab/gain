@@ -2,6 +2,8 @@ import { test, expect, Page } from '@playwright/test';
 import { PipelineEditor } from '../pages/pipeline-editor.page';
 
 const FOOTER = 'app-footer';
+const FORM_CONTAINER = '#login-container';
+const FRONT_PAGES = ['/login', '/register'];
 
 async function openAboutPage(page: Page): Promise<void> {
   const aboutResponse = page.waitForResponse(
@@ -25,6 +27,19 @@ async function pageHeights(page: Page): Promise<{ scrollHeight: number; innerHei
     scrollHeight: document.documentElement.scrollHeight,
     innerHeight: window.innerHeight,
   }));
+}
+
+async function pageWidths(page: Page): Promise<{ scrollWidth: number; clientWidth: number }> {
+  return page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+}
+
+async function openFrontPage(page: Page, path: string): Promise<void> {
+  await page.goto(path, { waitUntil: 'load' });
+  await expect(page.locator(`${FORM_CONTAINER} form`)).toBeVisible();
+  await expect(page.locator(FOOTER)).toBeVisible();
 }
 
 async function expectFooterAtBottomOfWindow(page: Page): Promise<void> {
@@ -91,6 +106,53 @@ test.describe('Footer', () => {
     await expectFooterAtBottomOfWindow(page);
   });
 
+  for (const frontPage of FRONT_PAGES) {
+    test.describe(`on the ${frontPage} page`, () => {
+      test('should put the footer at the bottom edge of the window', async({ page }) => {
+        await openFrontPage(page, frontPage);
+
+        const sizes = await pageHeights(page);
+        expect(sizes.scrollHeight).toBe(sizes.innerHeight);
+        await expectFooterAtBottomOfWindow(page);
+      });
+
+      test.describe('in a window lower than the form', () => {
+        // The acceptance criteria of #2634 name a 1920x400 window. The
+        // registration form and the footer together are about 370 px high,
+        // so a 400 px window holds them both without a scroll and the
+        // scroll assertion below would fail on a correct layout. A 300 px
+        // window is lower than the form on both pages. The PR body of
+        // #2634 states this change from 400 px to 300 px.
+        test.use({ viewport: { width: 1920, height: 300 } });
+
+        test('should scroll to the whole form and put the footer after it', async({ page }) => {
+          await openFrontPage(page, frontPage);
+
+          const sizes = await pageHeights(page);
+          expect(sizes.scrollHeight).toBeGreaterThan(sizes.innerHeight);
+          const submitButton = page.locator(`${FORM_CONTAINER} #login-button`);
+          await submitButton.scrollIntoViewIfNeeded();
+          await expect(submitButton).toBeVisible();
+          await expect(submitButton).toBeInViewport();
+          const formContainer = await boxOf(page, FORM_CONTAINER);
+          const footer = await boxOf(page, FOOTER);
+          expect(footer.y).toBeGreaterThanOrEqual(formContainer.y + formContainer.height);
+        });
+      });
+
+      test.describe('on a narrow screen', () => {
+        test.use({ viewport: { width: 375, height: 812 } });
+
+        test('should not scroll horizontally', async({ page }) => {
+          await openFrontPage(page, frontPage);
+
+          const widths = await pageWidths(page);
+          expect(widths.scrollWidth).toBeLessThanOrEqual(widths.clientWidth);
+        });
+      });
+    });
+  }
+
   test.describe('on a narrow screen', () => {
     test.use({ viewport: { width: 375, height: 812 } });
 
@@ -106,10 +168,7 @@ test.describe('Footer', () => {
       await fontFailed;
       await expect(page.locator(FOOTER)).toBeVisible();
 
-      const widths = await page.evaluate(() => ({
-        scrollWidth: document.documentElement.scrollWidth,
-        clientWidth: document.documentElement.clientWidth,
-      }));
+      const widths = await pageWidths(page);
       expect(widths.scrollWidth).toBeLessThanOrEqual(widths.clientWidth);
     });
   });
