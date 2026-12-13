@@ -1,7 +1,7 @@
 #wrapper-container {
   display: flex;
   justify-content: flex-start;
-  margin: 60px 2%;
+  margin: 20px 2%;
   max-width: 3000px;
 }
 

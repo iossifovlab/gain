@@ -153,6 +153,22 @@ test.describe('Footer', () => {
     });
   }
 
+  for (const viewport of [{ width: 1920, height: 1080 }, { width: 1676, height: 996 }]) {
+    test.describe(`on the single annotation page in a ${viewport.width}x${viewport.height} window`, () => {
+      test.use({ viewport });
+
+      test('should fit the page and put the footer at the bottom edge of the window', async({ page }) => {
+        await page.goto('/single-annotation', { waitUntil: 'load' });
+        await PipelineEditor.waitForLoaded(page);
+        await expect(page.locator(FOOTER)).toBeVisible();
+
+        const sizes = await pageHeights(page);
+        expect(sizes.scrollHeight).toBe(sizes.innerHeight);
+        await expectFooterAtBottomOfWindow(page);
+      });
+    });
+  }
+
   test.describe('on a narrow screen', () => {
     test.use({ viewport: { width: 375, height: 812 } });
 
