@@ -801,16 +801,58 @@ EOF
                                 "\$FRONTEND_IMAGE"
                         """
                     } else {
-                        if (params.UPSTREAM_PROJECT?.trim()) {
+                        if (params.UPSTREAM_PROJECT?.trim() &&
+                                params.UPSTREAM_BUILD?.trim()) {
+                            // The parent triggers this job with
+                            // `wait: false` and archives the wheels
+                            // only in its top-level `post` block. So
+                            // a copy from `specific(UPSTREAM_BUILD)`
+                            // can run before the archive, copy one
+                            // wheel or none, and fail the build on
+                            // `lstat /dist/web_api` (gain#2640).
+                            // Poll until both wheels are here, as
+                            // `Copy conda artefact` of
+                            // core/Jenkinsfile.conda-integration does
+                            // for the same race (gain#2544). The echo
+                            // with the number of tries shows in the
+                            // console whether the poll waited.
+                            int tries = 0
+                            timeout(time: 10, unit: 'MINUTES') {
+                                waitUntil(quiet: true) {
+                                    tries++
+                                    copyArtifacts(
+                                        filter: 'dist/core/*.whl, ' +
+                                                'dist/web_api/*.whl',
+                                        fingerprintArtifacts: true,
+                                        projectName:
+                                            params.UPSTREAM_PROJECT,
+                                        selector: specific(
+                                            params.UPSTREAM_BUILD),
+                                        optional: true,
+                                    )
+                                    return sh(
+                                        returnStatus: true,
+                                        script: 'ls dist/core/*.whl' +
+                                                ' >/dev/null 2>&1 &&' +
+                                                ' ls dist/web_api/*.whl' +
+                                                ' >/dev/null 2>&1',
+                                    ) == 0
+                                }
+                            }
+                            echo "Copied the wheels of " +
+                                 "${params.UPSTREAM_PROJECT} build " +
+                                 "${params.UPSTREAM_BUILD} after " +
+                                 "${tries} tries"
+                        } else if (params.UPSTREAM_PROJECT?.trim()) {
+                            // `lastSuccessful()` picks a finished
+                            // build only, so its wheels are archived
+                            // and one plain copy is enough.
                             copyArtifacts(
                                 filter: 'dist/core/*.whl, ' +
                                         'dist/web_api/*.whl',
                                 fingerprintArtifacts: true,
                                 projectName: params.UPSTREAM_PROJECT,
-                                selector:
-                                    params.UPSTREAM_BUILD?.trim()
-                                        ? specific(params.UPSTREAM_BUILD)
-                                        : lastSuccessful(),
+                                selector: lastSuccessful(),
                             )
                         } else {
                             // Run as root inside the container so
