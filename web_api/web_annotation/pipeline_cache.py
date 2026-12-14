@@ -56,19 +56,26 @@ def _load_test_build_delay() -> float:
 
 
 def _warn_if_slow_build(
-    pipeline_id: str, seconds: float, outcome: str,
+    pipeline_id: str, seconds: float, outcome: str, detail: str = "",
 ) -> None:
-    """Log one Zulip warning when a build ran longer than the setting."""
+    """Log one Zulip warning when a build ran longer than the setting.
+
+    ``detail`` goes on the second line of the message.
+    """
     limit = float(settings.PIPELINE_BUILD_WARN_SECONDS)
     if limit <= 0.0 or seconds <= limit:
         return
     # A build exception can copy text of the pipeline config into its
     # message, so the text is escaped before it reaches the log (gain#655).
-    zulip_logger().warning(
-        "%s",
-        escape_unsafe_characters(
-            f"slow pipeline build: pipeline {pipeline_id} took "
-            f"{seconds:.2f} s (limit {limit:g} s), {outcome}"))
+    # ZulipHandler renders the first line of a message as a markdown
+    # heading outside its code fence, so the exception text goes on the
+    # second line, inside the fence.
+    message = escape_unsafe_characters(
+        f"slow pipeline build: pipeline {pipeline_id} took "
+        f"{seconds:.2f} s (limit {limit:g} s), {outcome}")
+    if detail:
+        message = f"{message}\n{escape_unsafe_characters(detail)}"
+    zulip_logger().warning("%s", message)
 
 
 class PipelineNotCached(Exception):
@@ -559,7 +566,7 @@ class LRUPipelineCache:
             first_line = str(exc).split("\n", 1)[0]
             _warn_if_slow_build(
                 pipeline_id, time.monotonic() - started,
-                f"failed: {type(exc).__name__}: {first_line}")
+                f"failed: {type(exc).__name__}", first_line)
             raise
         _warn_if_slow_build(
             pipeline_id, time.monotonic() - started,

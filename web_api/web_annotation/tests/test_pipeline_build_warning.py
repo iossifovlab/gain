@@ -102,6 +102,8 @@ def test_slow_failed_build_logs_one_warning_with_the_first_line(
     assert "ValueError" in message
     assert "bad\\x1bvalue" in message
     assert "second line" not in message
+    # Zulip renders the first line as a heading outside the code fence.
+    assert "bad" not in message.splitlines()[0]
     assert _build_seconds(message) >= 0.2
     assert failures == [error]
 
@@ -160,13 +162,15 @@ def test_fast_build_with_the_default_setting_logs_no_warning(
     ]
 
 
-def test_setting_of_zero_turns_the_warning_off(
+@pytest.mark.parametrize("limit", [0, -1])
+def test_setting_of_zero_or_less_turns_the_warning_off(
     test_grr: GenomicResourceRepo,
     settings: SettingsWrapper,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    limit: float,
 ) -> None:
-    settings.PIPELINE_BUILD_WARN_SECONDS = 0
+    settings.PIPELINE_BUILD_WARN_SECONDS = limit
     monkeypatch.setattr(
         LRUPipelineCache, "_load_pipeline_raw", _slow_build(0.2))
     cache = LRUPipelineCache(test_grr, 2)
