@@ -197,11 +197,10 @@ def test_setup_cluster_from_config_simple(
         "type": "local",
     }, number_of_workers=2)
 
-    # pylint: disable=no-member
-    gain.dask.named_cluster\
-        .set_up_local_cluster.assert_called_once_with({  # type: ignore
-            "number_of_workers": 2,
-        })
+    assert gain.dask.named_cluster.set_up_local_cluster is mocked_factory
+    mocked_factory.assert_called_once_with({
+        "number_of_workers": 2,
+    })
 
 
 def test_setup_sge_cluster(mocker: pytest_mock.MockerFixture) -> None:

@@ -35,21 +35,21 @@ def test_cli_cluster_with_config_file(
 
     args = parser.parse_args(argv)
 
-    mocker.patch(
+    mocked_client = mocker.patch(
         "gain.dask.named_cluster.Client",
         autospec=True)
-    mocker.patch(
+    mocked_local_cluster = mocker.patch(
         "dask.distributed.LocalCluster",
         autospec=True)
 
     TaskGraphCli.create_executor(**vars(args))
 
-    dask.distributed\
-        .LocalCluster.assert_called_once_with(  # type: ignore
-            scheduler_options={"dashboard_address": ":8898"},
-            memory="2GB",
-            threads_per_worker=1,
-        )
-    cluster_mock = gain.dask.named_cluster\
-        .Client.call_args.args[0]  # type: ignore
+    assert gain.dask.named_cluster.Client is mocked_client
+    assert dask.distributed.LocalCluster is mocked_local_cluster
+    mocked_local_cluster.assert_called_once_with(
+        scheduler_options={"dashboard_address": ":8898"},
+        memory="2GB",
+        threads_per_worker=1,
+    )
+    cluster_mock = mocked_client.call_args.args[0]
     cluster_mock.scale.assert_called_once_with(n=20)

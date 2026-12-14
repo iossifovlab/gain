@@ -1,5 +1,6 @@
 # pylint: disable=C0114,C0116
 import math
+from typing import Any
 
 import numpy as np
 import pytest
@@ -20,7 +21,8 @@ def test_str2bool_none_is_false() -> None:
 def test_str2bool_passes_a_bool_through(value: bool) -> None:
     # The annotation of str2bool omits bool, but its isinstance branch
     # returns a bool unchanged, and this test covers that branch.
-    assert str2bool(value) is value  # type: ignore[arg-type]
+    passed: Any = value
+    assert str2bool(passed) is value
 
 
 @pytest.mark.parametrize("value", ["yes", "YES", "1", "1.0", "t", "Y"])

@@ -186,9 +186,11 @@ class _StubMetafunc:
         def a_test() -> None:
             """Stand-in for a marked test function."""
 
-        a_test.pytestmark = [  # type: ignore[attr-defined]
-            getattr(pytest.mark, name).mark for name in marks]
-        return a_test
+        # Each mark decorator appends its mark to ``a_test.pytestmark``.
+        marked: Any = a_test
+        for name in marks:
+            marked = getattr(pytest.mark, name)(marked)
+        return marked
 
     def parametrize(self, argnames: str, argvalues: Any, **_kwargs: Any,
                     ) -> None:

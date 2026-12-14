@@ -83,14 +83,13 @@ def test_process_graph_run_executes_tasks(
             calls["entered"] = True
             return "executor"
 
-        def __exit__(  # type: ignore
+        def __exit__(
             self,
             exc_type: type[BaseException] | None,
             exc: BaseException | None,
             tb: TracebackType | None,
-        ) -> bool:
+        ) -> None:
             calls["exited"] = True
-            return False
 
     monkeypatch.setattr(
         TaskGraphCli, "create_executor",
@@ -199,7 +198,7 @@ def test_process_graph_prunes_requested_tasks(
         prune_calls.append(list(tasks_to_keep))
         return replacement_graph
 
-    graph.prune = prune_stub  # type: ignore
+    monkeypatch.setattr(graph, "prune", prune_stub)
 
     cache = object()
     monkeypatch.setattr(
@@ -226,13 +225,13 @@ def test_process_graph_prunes_requested_tasks(
         def __enter__(self) -> str:
             return "executor"
 
-        def __exit__(  # type: ignore
+        def __exit__(
             self,
             exc_type: type[BaseException] | None,
             exc: BaseException | None,
             tb: TracebackType | None,
-        ) -> bool:
-            return False
+        ) -> None:
+            pass
 
     monkeypatch.setattr(
         TaskGraphCli, "create_executor",

@@ -31,10 +31,12 @@ def _foreign_method(level: int) -> Callable[..., None]:
 
 def install_foreign_registrant() -> None:
     """Replace the class-level methods and re-register the level names."""
-    logging.Logger.trace = (  # type: ignore[attr-defined]
-        _foreign_method(FOREIGN_TRACE))
-    logging.Logger.user_info = (  # type: ignore[attr-defined]
-        _foreign_method(FOREIGN_USER_INFO))
+    foreign_methods = (
+        ("trace", FOREIGN_TRACE),
+        ("user_info", FOREIGN_USER_INFO),
+    )
+    for name, level in foreign_methods:
+        setattr(logging.Logger, name, _foreign_method(level))
     logging.addLevelName(FOREIGN_TRACE, "TRACE")
     logging.addLevelName(FOREIGN_USER_INFO, "USER_INFO")
 

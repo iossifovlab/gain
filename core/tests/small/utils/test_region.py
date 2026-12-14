@@ -4,7 +4,7 @@ import logging
 import pathlib
 import textwrap
 from collections.abc import Iterator
-from typing import cast
+from typing import Any, cast
 
 import pysam
 import pytest
@@ -700,11 +700,13 @@ def test_region_isin_with_none_boundaries() -> None:
 
 
 def test_region_init_invalid_types() -> None:
+    text_ten: Any = "10"
+    text_twenty: Any = "20"
     with pytest.raises(TypeError):
-        Region("chr1", "10", 20)  # type: ignore[arg-type]
+        Region("chr1", text_ten, 20)
 
     with pytest.raises(TypeError):
-        Region("chr1", 10, "20")  # type: ignore[arg-type]
+        Region("chr1", 10, text_twenty)
 
 
 def test_region_init_invalid_range() -> None:
@@ -1148,7 +1150,8 @@ def test_region_equality_with_non_region() -> None:
 def test_region_make_region_edge_cases() -> None:
     """Test _make_region static method edge cases."""
     # Test with None chrom
-    result = Region._make_region(None, 10, 20)  # type: ignore[arg-type]
+    no_chrom: Any = None
+    result = Region._make_region(no_chrom, 10, 20)
     assert result is None
 
     # Test with start > stop

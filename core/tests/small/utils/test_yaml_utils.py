@@ -18,11 +18,11 @@ def _record_loaders(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     loaders: list[str] = []
 
     def recording(name: str) -> type:
-        base = getattr(yaml, name)
-
         # The test picks the base class at run time, from ``yaml.SafeLoader``
         # or ``yaml.CSafeLoader``, so mypy cannot type it as a class.
-        class _Recording(base):  # type: ignore[valid-type,misc]
+        base: Any = getattr(yaml, name)
+
+        class _Recording(base):
             def __init__(self, stream: Any) -> None:
                 loaders.append(name)
                 super().__init__(stream)

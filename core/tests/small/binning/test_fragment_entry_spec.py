@@ -397,8 +397,9 @@ def test_a_filter_without_an_operand_is_refused() -> None:
 def test_a_filter_value_that_is_not_text_is_refused() -> None:
     # A cell matches by its text, so a number would never match.  The
     # parser turns a YAML number into its text: see the test below.
+    number: Any = 2
     with pytest.raises(RunDefinitionError) as built:
-        MetaFilter("batch", value=2)  # type: ignore[arg-type]
+        MetaFilter("batch", value=number)
 
     assert str(built.value) == "value must be a non-empty string, not 2"
 

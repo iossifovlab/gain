@@ -4,11 +4,11 @@ import multiprocessing
 import pathlib
 import pickle  # ruff: ignore[suspicious-pickle-import]
 
-import fsspec
 import pytest
 from gain.task_graph.base_executor import TaskGraphExecutorBase
 from gain.task_graph.cli_tools import TaskGraphCli
 from gain.task_graph.graph import Task, TaskDesc, TaskGraph
+from gain.utils.fs_utils import read_bytes
 
 
 def add_to_list(what: int, where: list[int]) -> list[int]:
@@ -127,8 +127,7 @@ def test_exec_forked_simple(
     result_fn = TaskGraphExecutorBase._result_fn(
         "test_task", {"task_status_dir": str(tmp_path)})
     assert pathlib.Path(result_fn).exists()
-    with fsspec.open(result_fn, "rb") as infile:
-        result = pickle.load(infile)  # pyright: ignore
+    result = pickle.loads(read_bytes(result_fn))
     assert result == [1]
 
 
@@ -185,8 +184,7 @@ def test_exec_forked_exception(
     result_fn = TaskGraphExecutorBase._result_fn(
         "test_task", {"task_status_dir": str(tmp_path)})
     assert pathlib.Path(result_fn).exists()
-    with fsspec.open(result_fn, "rb") as infile:
-        result = pickle.load(infile)  # pyright: ignore
+    result = pickle.loads(read_bytes(result_fn))
     assert isinstance(result, ValueError)
     assert str(result) == "Test exception"
 
