@@ -1,4 +1,5 @@
 # pylint: disable=C0114,C0116
+import pytest
 from gain import logging
 
 
@@ -29,6 +30,21 @@ def test_getlogger_returns_logger_with_custom_methods() -> None:
     logger = logging.getLogger("gain.test.proxy")
     assert callable(logger.trace)
     assert callable(logger.user_info)
+
+
+def test_getlogger_trace_and_user_info_emit_records(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    logger = logging.getLogger("gain.test.proxy.emit")
+
+    with caplog.at_level(logging.TRACE, logger="gain.test.proxy.emit"):
+        logger.trace("trace through the proxy")
+        logger.user_info("user info through the proxy")
+
+    assert [(r.levelno, r.message) for r in caplog.records] == [
+        (logging.TRACE, "trace through the proxy"),
+        (logging.USER_INFO, "user info through the proxy"),
+    ]
 
 
 def test_getlevelnamesmapping_reexported() -> None:

@@ -270,3 +270,11 @@ def test_setting_the_sums_replaces_the_accumulators() -> None:
 
     assert moments.sum == 2.5
     assert moments.sum_of_squares == 3.5
+
+
+def test_moments_is_unhashable() -> None:
+    """A ``Moments`` is mutable, so ``hash`` refuses it."""
+    moments = Moments()
+
+    with pytest.raises(TypeError, match="unhashable"):
+        hash(moments)

@@ -189,9 +189,8 @@ class Moments:
                 (self.sum_of_squares, other.sum_of_squares),
             ))
 
-    # Mutable, so unhashable, as the former ``@dataclass`` was.  typeshed
-    # types ``__hash__`` as a method, so mypy rejects the ``None``.
-    __hash__ = None  # type: ignore[assignment]
+    # Mutable, so unhashable: a class that defines ``__eq__`` and no
+    # ``__hash__`` gets ``__hash__ = None`` from Python.
 
     def __repr__(self) -> str:
         return (

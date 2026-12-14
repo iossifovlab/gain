@@ -215,7 +215,7 @@ class AnnotationEffect:  # pylint: disable=too-many-instance-attributes
     @classmethod
     def transcript_effects(
         cls, effects: list[AnnotationEffect],
-    ) -> tuple[list[str], list[str | None], list[str | None], list[str]]:
+    ) -> tuple[list[str], list[str], list[str], list[str]]:
         """Build parallel lists of transcripts, genes, effects and details.
 
         Consider deprecating this.
@@ -236,16 +236,16 @@ class AnnotationEffect:  # pylint: disable=too-many-instance-attributes
                 ["no-mutation"],
             )
 
-        transcripts = []
-        genes = []
-        gene_effects = []
-        details = []
+        transcripts: list[str] = []
+        genes: list[str] = []
+        gene_effects: list[str] = []
+        details: list[str] = []
         for effect in effects:
             transcripts.append(effect.transcript_id or "intergenic")
             genes.append(effect.gene or "intergenic")
             gene_effects.append(effect.effect)
             details.append(effect.create_effect_details())
-        return (transcripts, genes, gene_effects, details)  # type: ignore
+        return (transcripts, genes, gene_effects, details)
 
     @classmethod
     def simplify_effects(

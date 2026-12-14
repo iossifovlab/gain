@@ -524,7 +524,7 @@ def _chrom_start_key(region: Region) -> tuple[str, int]:
 
 
 def intersection(
-    regions1: list[Region], regions2: list[Region],
+    regions1: Sequence[Region], regions2: Sequence[Region],
 ) -> list[Region]:
     """Compute intersection of two list of regions.
 
@@ -584,7 +584,7 @@ def _intersect_overlapping(
     return k + 1, False
 
 
-def union(*r: list[Region]) -> list[Region]:
+def union(*r: Sequence[Region]) -> list[Region]:
     """Collapse many lists of regions."""
     r_sum = [el for rlist in r for el in rlist]
     return collapse(r_sum)
@@ -647,8 +647,8 @@ def _diff(
 
 
 def difference(
-    regions1: list[Region],
-    regions2: list[Region], *,
+    regions1: Sequence[Region],
+    regions2: Sequence[Region], *,
     symmetric: bool = False,
 ) -> list[Region]:
     """Compute difference between two list of regions."""

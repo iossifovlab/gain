@@ -1,5 +1,6 @@
 import datetime
 import os
+import posixpath
 import re
 import shutil
 from collections.abc import Sequence
@@ -205,6 +206,26 @@ def strip_compression_suffix(filename: str) -> str:
     """Return the filename without its compression suffix, if any."""
     suffix = compression_suffix(filename)
     return filename[:-len(suffix)] if suffix else filename
+
+
+def read_bytes(url: str) -> bytes:
+    """Return the content of the file at ``url``."""
+    fs, path = url_to_fs(url)
+    with fs.open(path, "rb") as infile:
+        content: bytes = infile.read()
+    return content
+
+
+def write_bytes(url: str, content: bytes) -> None:
+    """Write ``content`` to the file at ``url``.
+
+    The parent directory is created when it is missing, as
+    ``fsspec.open`` does in a write mode.
+    """
+    fs, path = url_to_fs(url)
+    fs.makedirs(posixpath.dirname(path), exist_ok=True)
+    with fs.open(path, "wb") as outfile:
+        outfile.write(content)
 
 
 def rm_file(path: str) -> None:

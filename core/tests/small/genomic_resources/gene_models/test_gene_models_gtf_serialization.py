@@ -546,6 +546,19 @@ def test_collect_gtf_cds_regions(
     assert [(sc.start, sc.end) for sc in start_codons] == expected
 
 
+def test_collect_gtf_cds_regions_returns_bed_regions() -> None:
+    cds_regions = [
+        BedRegion("chr1", 1, 1),
+        BedRegion("chr1", 10, 10),
+        BedRegion("chr1", 20, 25),
+    ]
+
+    result = collect_gtf_cds_regions("+", cds_regions)
+
+    assert result
+    assert all(isinstance(region, BedRegion) for region in result)
+
+
 def test_find_exon_for_gtf_cds_feature(
     gencode_46_calml6_example: GeneModels,
 ) -> None:

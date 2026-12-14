@@ -156,7 +156,7 @@ def _add_record_values(
 
         try:
             result[scr_id].add_value(
-                rec[scr_index],  # type: ignore
+                rec[scr_index],
                 weight,
             )
         except TypeError as err:

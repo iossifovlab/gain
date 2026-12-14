@@ -243,7 +243,7 @@ def test_add_batch_is_not_a_per_value_add_value_loop() -> None:
     original = CategoricalHistogram.add_value
 
     def counting_add_value(
-        self: CategoricalHistogram, value: str | int | None, count: int = 1,
+        self: CategoricalHistogram, value: str | float | None, count: int = 1,
     ) -> None:
         nonlocal calls
         calls += 1

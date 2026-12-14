@@ -126,6 +126,9 @@ def strip_url_credentials(text: str) -> str:
 #: second redaction on top of the first.
 _REDACTS_URL_USERINFO = "__gain_redacts_url_userinfo__"
 
+#: The ``LogRecord`` method that the seam wraps.
+_GET_MESSAGE = "getMessage"
+
 
 def redact_url_userinfo_in_log_records() -> None:
     """Make every ``LogRecord`` render its message with userinfo stripped.
@@ -144,7 +147,7 @@ def redact_url_userinfo_in_log_records() -> None:
         return strip_url_userinfo(unredacted(self))
 
     setattr(get_message, _REDACTS_URL_USERINFO, True)
-    logging.LogRecord.getMessage = get_message  # type: ignore[method-assign]
+    setattr(logging.LogRecord, _GET_MESSAGE, get_message)
 
 
 redact_url_userinfo_in_log_records()

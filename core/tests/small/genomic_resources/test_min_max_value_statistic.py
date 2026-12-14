@@ -20,7 +20,7 @@ def test_min_max_value_refuses_text_naming_the_value_and_its_type() -> None:
     min_max_value = MinMaxValue("test_score")
 
     with pytest.raises(TypeError, match=r"non numerical value.*aaa.*str"):
-        min_max_value.add_value("aaa")  # type: ignore[arg-type]
+        min_max_value.add_value("aaa")
 
 
 def test_min_max_value_still_skips_none_after_the_refusal_is_stated() -> None:

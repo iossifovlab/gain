@@ -180,7 +180,7 @@ class GeneModelsImpl(
         return gene_models_stats
 
     @lru_cache(maxsize=64)
-    def get_statistics(self) -> GeneModelsStatistics | None:  # type: ignore
+    def get_statistics(self) -> GeneModelsStatistics | None:
         try:
             with self.resource.proto.open_raw_file(
                     self.resource,

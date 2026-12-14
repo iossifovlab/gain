@@ -27,7 +27,7 @@ from gain.genomic_resources.testing import (
 
 def test_chromosome_annotator_creation(tmp_path: Path) -> None:
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -40,7 +40,7 @@ def test_chromosome_annotator_creation(tmp_path: Path) -> None:
     assert annotator is not None
 
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -64,7 +64,7 @@ def test_chromosome_annotator_annotation_add_prefix(
     tmp_path: Path,
 ) -> None:
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -97,7 +97,7 @@ def test_chromosome_annotator_annotation_del_prefix(
     tmp_path: Path,
 ) -> None:
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],

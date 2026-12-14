@@ -16,7 +16,9 @@ from gain.genomic_resources.utils import build_chrom_mapping
 class ChromMappingAnnotator(AnnotatorBase):
     """Annotator for adjusting chromosome values."""
 
-    def __init__(self, pipeline: AnnotationPipeline, info: AnnotatorInfo):
+    def __init__(
+        self, pipeline: AnnotationPipeline | None, info: AnnotatorInfo,
+    ):
 
         mapping = info.parameters.get("mapping")
         add_prefix = info.parameters.get("add_prefix")
@@ -74,6 +76,6 @@ Annotator that maps chromsomes from one naming convention to another.
 
 
 def build_chrom_mapping_annotator(
-    pipeline: AnnotationPipeline, info: AnnotatorInfo,
+    pipeline: AnnotationPipeline | None, info: AnnotatorInfo,
 ) -> Annotator:
     return ChromMappingAnnotator(pipeline, info)

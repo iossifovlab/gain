@@ -742,14 +742,15 @@ class NumberHistogram(Statistic):
         return f"[{self.min_value:0.3g}, {self.max_value:0.3g}]"
 
     def add_value(
-        self, value: float | np.generic | None, count: int = 1,
+        self, value: float | str | np.generic | None, count: int = 1,
     ) -> None:
         """Add a value to the histogram.
 
         Parameters
         ----------
-        value : float | np.generic | None
+        value : float | str | np.generic | None
             The value. ``None`` and NaN are skipped and nothing is counted.
+            Text is refused with ``TypeError``.
         count : int
             The weight of the value.
 
@@ -1437,15 +1438,17 @@ class CategoricalHistogram(Statistic):
         self.y_log_scale = config.y_log_scale
 
     def add_value(
-        self, value: str | int | None,
+        self, value: str | float | None,
         count: int = 1,
     ) -> None:
         """Add a value to the categorical histogram.
 
         Parameters
         ----------
-        value : str | int | None
-            The value. ``None`` is skipped and nothing is counted.
+        value : str | float | None
+            The value. ``None`` is skipped and nothing is counted. A value
+            that is neither text nor an integer is refused with
+            ``TypeError``.
         count : int
             The weight of the value.
 

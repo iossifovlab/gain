@@ -4,7 +4,7 @@ from typing import Any
 
 import dask.config
 from distributed.client import Client
-from distributed.deploy import Cluster  # pyright: ignore
+from distributed.deploy.cluster import Cluster
 
 from gain import logging
 from gain.dask.config import check_named_cluster_config, clusters_shape_error
@@ -44,7 +44,7 @@ def set_up_sge_cluster(cluster_conf: dict[str, Any]) -> Cluster:
     :meta private:
     """
     # pylint: disable=import-outside-toplevel
-    from dask_jobqueue import SGECluster  # pyright: ignore
+    from dask_jobqueue.sge import SGECluster
     kwargs = {
         key: value for key, value in cluster_conf.items()
         if key != "number_of_workers"}
@@ -57,7 +57,7 @@ def set_up_slurm_cluster(cluster_conf: dict[str, Any]) -> Cluster:
     :meta private:
     """
     # pylint: disable=import-outside-toplevel
-    from dask_jobqueue import SLURMCluster  # pyright: ignore
+    from dask_jobqueue.slurm import SLURMCluster
     kwargs = {
         key: value for key, value in cluster_conf.items()
         if key != "number_of_workers"}
@@ -212,7 +212,7 @@ def _adjust_default_distributed_config() -> None:
 def _named_clusters() -> dict[str, dict[str, Any]]:
     """Return the named clusters, checked for the dict shape."""
     check_named_cluster_config()
-    clusters = dask.config.get(  # pyright: ignore
+    clusters = dask.config.get(
         "gain_named_cluster.clusters")
     if not isinstance(clusters, dict):
         # ValueError, not the TypeError that TRY004 asks for: the wrong
@@ -265,7 +265,7 @@ def setup_client(
     settings.
     """
     if cluster_name is None:
-        cluster_name = dask.config.get(  # pyright: ignore
+        cluster_name = dask.config.get(
             "gain_named_cluster.default")
 
     clusters = _named_clusters()

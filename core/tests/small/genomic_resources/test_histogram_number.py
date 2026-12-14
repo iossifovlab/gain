@@ -41,7 +41,7 @@ def test_number_histogram_refuses_text_with_its_own_message() -> None:
     histogram = _a_number_histogram()
 
     with pytest.raises(TypeError, match=r"non numerical value.*aaa.*str"):
-        histogram.add_value("aaa")  # type: ignore[arg-type]
+        histogram.add_value("aaa")
 
 
 def test_number_histogram_still_skips_none_after_stating_the_refusal() -> None:

@@ -27,7 +27,7 @@ class MinMaxValue(Statistic):
         self.min = min_value
         self.max = max_value
 
-    def add_value(self, value: float | np.generic | None) -> None:
+    def add_value(self, value: float | str | np.generic | None) -> None:
         """Fold one value into the running extremum.
 
         The same numeric contract as ``NumberHistogram.add_value``, stated
@@ -144,7 +144,7 @@ class NullMinMaxValue(MinMaxValue):
 
     def add_value(
         self,
-        value: float | np.generic | None,  # ruff: ignore[unused-method-argument]
+        value: float | str | np.generic | None,  # ruff: ignore[unused-method-argument]
     ) -> None:
         # pylint: disable=unused-argument
         return

@@ -2,7 +2,7 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-import dask
+import dask.config
 
 from gain.utils.yaml_utils import parse_yaml
 
@@ -107,26 +107,26 @@ def reconfigure() -> None:
     """Load default config into dask."""
     global _deferred_error  # pylint: disable=global-statement
     filename = os.path.join(os.path.dirname(__file__), "named_cluster.yaml")
-    dask.config.ensure_file(source=filename)  # pyright: ignore
+    dask.config.ensure_file(source=filename)
 
     with open(filename) as file:
         defaults = parse_yaml(file)
 
     _deferred_error = _check_user_clusters_shape(
-        dask.config.config)  # pyright: ignore
+        dask.config.config)
     _keep_user_number_of_threads(
-        dask.config.config)  # pyright: ignore[reportPrivateImportUsage]
-    dask.config.update_defaults(defaults)  # pyright: ignore
+        dask.config.config)
+    dask.config.update_defaults(defaults)
 
     distributed_config = {}
     distributed_config["distributed"] = defaults.get(
         NAMED_CLUSTER_KEY, {}).get(
         "distributed", {})
-    dask.config.update_defaults(distributed_config)  # pyright: ignore
+    dask.config.update_defaults(distributed_config)
 
     if _deferred_error is None:
         _deferred_error = _check_legacy_named_cluster(
-            dask.config.config)  # pyright: ignore
+            dask.config.config)
 
 
 def _spellings(config: dict[str, Any], key: str) -> list[str]:

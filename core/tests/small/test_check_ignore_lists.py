@@ -109,3 +109,38 @@ def test_a_file_in_two_lists_fails(tmp_path: pathlib.Path) -> None:
     assert "pkg/tests/ignore_comments_lib.txt:1" in failures[0]
     assert "pkg/tests/ignore_comments_other.txt:1" in failures[0]
     assert ADR in failures[0]
+
+
+def test_a_missing_list_file_counts_as_an_empty_list(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A list file that does not exist holds no file."""
+    _write(tmp_path / "pkg/lib/clean.py", "x = 1\n")
+    _write(tmp_path / "pkg/tests/b.py", "x = 1  # type: ignore\n")
+    lists = [
+        IgnoreList(tmp_path / "pkg/tests/ignore_comments_lib.txt",
+                   prefixes=("pkg/lib/",)),
+        IgnoreList(_write(tmp_path / "pkg/tests/ignore_comments_other.txt",
+                          "pkg/tests/b.py\n")),
+    ]
+
+    failures = check_ignore_lists(tmp_path, [tmp_path / "pkg"], lists)
+
+    assert not failures
+
+
+def test_a_file_of_a_missing_list_fails(tmp_path: pathlib.Path) -> None:
+    """An ignore form in the prefix of a missing list fails."""
+    _write(tmp_path / "pkg/lib/a.py", "x = 1  # type: ignore\n")
+    lists = [
+        IgnoreList(tmp_path / "pkg/tests/ignore_comments_lib.txt",
+                   prefixes=("pkg/lib/",)),
+        IgnoreList(_write(tmp_path / "pkg/tests/ignore_comments_other.txt",
+                          "")),
+    ]
+
+    failures = check_ignore_lists(tmp_path, [tmp_path / "pkg"], lists)
+
+    assert len(failures) == 1
+    assert "pkg/lib/a.py:1" in failures[0]
+    assert ADR in failures[0]

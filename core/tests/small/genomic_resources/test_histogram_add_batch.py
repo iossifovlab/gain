@@ -238,7 +238,7 @@ def test_add_batch_log_scale_is_vectorized_not_a_per_value_loop() -> None:
     original = NumberHistogram.add_value
 
     def counting_add_value(
-        self: NumberHistogram, value: float | np.generic | None,
+        self: NumberHistogram, value: float | str | np.generic | None,
         count: int = 1,
     ) -> None:
         nonlocal calls

@@ -111,7 +111,8 @@ class IgnoreList:
 
     Each line of the file holds one path relative to the repo root. The list
     holds the files whose path starts with one of ``prefixes``. A list with no
-    prefixes holds each file that no other list of the guard holds.
+    prefixes holds each file that no other list of the guard holds. A list
+    file that does not exist counts as an empty list.
     """
 
     path: Path
@@ -231,6 +232,8 @@ def _list_entries(
 ) -> dict[str, list[_ListEntry]]:
     entries: dict[str, list[_ListEntry]] = {}
     for ignore_list in lists:
+        if not ignore_list.path.exists():
+            continue
         list_name = _list_name(repo_root, ignore_list)
         text = ignore_list.path.read_text(encoding="utf-8")
         for number, line in enumerate(text.splitlines(), start=1):

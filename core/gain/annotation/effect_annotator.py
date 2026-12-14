@@ -85,7 +85,7 @@ Annotator to identify the effect of the variant on protein coding.
         self._region_length_cutoff = info.parameters.get_integer(
             "region_length_cutoff", default=15_000_000, minimum=0)
 
-        self.effect_annotator = EffectAnnotator(
+        self.effect_annotator: EffectAnnotator | None = EffectAnnotator(
             self.genome,
             self.gene_models,
             promoter_len=self._promoter_len,
@@ -204,7 +204,7 @@ Annotator to identify the effect of the variant on protein coding.
         self.gene_models.close()
         assert self.effect_annotator is not None
         self.effect_annotator.close()
-        self.effect_annotator = None  # type: ignore
+        self.effect_annotator = None
         super().close()
 
     def open(self) -> Annotator:

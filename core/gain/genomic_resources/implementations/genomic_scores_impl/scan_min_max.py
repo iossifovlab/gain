@@ -98,7 +98,7 @@ def do_min_max(
             for score_index, score_id in enumerate(score_ids):
                 try:
                     result[score_id].add_value(
-                        rec[score_index],  # type: ignore
+                        rec[score_index],
                     )
                 except TypeError as err:
                     # The containment ``do_histogram`` has had all along: one
