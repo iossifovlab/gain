@@ -1,7 +1,9 @@
 """The memo of gain#1059 answers a liftover chain.
 
 ``LiftoverChain`` validates its resource config with a resource config model
-(gain#2569).  These tests count the calls of the model validation.  The
+(gain#2569).  These tests count the calls of the model validation.  A memo
+hit is a deep copy, so an edit of a nested value of a hit leaves the memo
+unchanged.  The
 other claims of the memo are in ``test_resource_config_validator_cache.py``.
 """
 from __future__ import annotations
@@ -82,6 +84,23 @@ def test_each_construction_gets_a_detached_copy(
     assert second.config["meta"]["labels"] == {"source_genome": "hg19"}
     assert a_chain.get_config()["meta"]["labels"] == {
         "source_genome": "hg19"}
+
+
+def test_an_edit_of_a_memo_hit_leaves_the_memo_unchanged(
+    model_validations: MagicMock,
+    a_chain: GenomicResource,
+) -> None:
+    LiftoverChain(a_chain)
+    hit = LiftoverChain(a_chain)
+    hit.config["chrom_prefix"]["variant_coordinates"]["del_prefix"] = "x"
+    hit.config["meta"]["labels"]["source_genome"] = "clobbered"
+
+    third = LiftoverChain(a_chain)
+
+    assert model_validations.call_count == 1
+    assert third.config["chrom_prefix"]["variant_coordinates"] == {
+        "del_prefix": "chr"}
+    assert third.config["meta"]["labels"] == {"source_genome": "hg19"}
 
 
 def test_a_second_equal_config_object_is_validated_again(
