@@ -186,3 +186,32 @@ def test_reloading_a_settings_module_does_not_grow_installed_apps() -> None:
     importlib.reload(settings_e2e)
 
     assert list(settings.INSTALLED_APPS).count("admin_panel") == before
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("0.5", 0.5), ("not-a-number", 60.0), ("nan", 60.0), ("inf", 60.0)],
+)
+def test_pipeline_build_warn_seconds_reads_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    restore_settings_default: None,
+    raw: str,
+    expected: float,
+) -> None:
+    monkeypatch.setenv("GPFWA_PIPELINE_BUILD_WARN_SECONDS", raw)
+
+    importlib.reload(settings_default)
+
+    warn_seconds = settings_default.PIPELINE_BUILD_WARN_SECONDS
+    assert warn_seconds == expected
+
+
+def test_pipeline_build_warn_seconds_defaults_to_60(
+    monkeypatch: pytest.MonkeyPatch,
+    restore_settings_default: None,
+) -> None:
+    monkeypatch.delenv("GPFWA_PIPELINE_BUILD_WARN_SECONDS", raising=False)
+
+    importlib.reload(settings_default)
+
+    assert settings_default.PIPELINE_BUILD_WARN_SECONDS == 60.0

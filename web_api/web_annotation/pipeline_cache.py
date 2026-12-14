@@ -23,6 +23,8 @@ from gain.annotation.annotation_config import (
 from gain.annotation.annotation_factory import load_pipeline_from_yaml
 from gain.annotation.annotation_pipeline import AnnotationPipeline, Annotator
 from gain.genomic_resources.repository import GenomicResourceRepo
+from gain.utils.log_safety import escape_unsafe_characters
+from gain.utils.zulip_logging import zulip_logger
 
 from web_annotation.executor import TaskExecutor, ThreadedTaskExecutor
 
@@ -51,6 +53,29 @@ def _load_test_build_delay() -> float:
             "ignoring invalid GPFWA_BUILD_DELAY_SECONDS=%r (not a float)", raw)
         return 0.0
     return max(0.0, delay)
+
+
+def _warn_if_slow_build(
+    pipeline_id: str, seconds: float, outcome: str, detail: str = "",
+) -> None:
+    """Log one Zulip warning when a build ran longer than the setting.
+
+    ``detail`` goes on the second line of the message.
+    """
+    limit = float(settings.PIPELINE_BUILD_WARN_SECONDS)
+    if limit <= 0.0 or seconds <= limit:
+        return
+    # A build exception can copy text of the pipeline config into its
+    # message, so the text is escaped before it reaches the log (gain#655).
+    # ZulipHandler renders the first line of a message as a markdown
+    # heading outside its code fence, so the exception text goes on the
+    # second line, inside the fence.
+    message = escape_unsafe_characters(
+        f"slow pipeline build: pipeline {pipeline_id} took "
+        f"{seconds:.2f} s (limit {limit:g} s), {outcome}")
+    if detail:
+        message = f"{message}\n{escape_unsafe_characters(detail)}"
+    zulip_logger().warning("%s", message)
 
 
 class PipelineNotCached(Exception):
@@ -518,6 +543,37 @@ class LRUPipelineCache:
             "thread %s finished loading pipeline %s", thread, pipeline_id)
         return pipeline
 
+    def _timed_load_pipeline_raw(
+        self,
+        raw: str,
+        grr: GenomicResourceRepo,
+        pipeline_id: str = "unknown",
+    ) -> ThreadSafePipeline:
+        """Build a pipeline and warn on Zulip when the build is slow.
+
+        Runs on the loader thread, so the measured time is the build
+        itself and not the wait in the queue of the loader pool. A build
+        that runs longer than ``settings.PIPELINE_BUILD_WARN_SECONDS``
+        logs one warning through ``zulip_logger()`` when it ends. A value
+        of 0 or less turns the warning off. The result of the build, or
+        its exception, passes through unchanged.
+        """
+        started = time.monotonic()
+        try:
+            pipeline = self._load_pipeline_raw(
+                raw=raw, grr=grr, pipeline_id=pipeline_id)
+        except Exception as exc:
+            first_line = str(exc).split("\n", 1)[0]
+            _warn_if_slow_build(
+                pipeline_id, time.monotonic() - started,
+                f"failed: {type(exc).__name__}", first_line)
+            raise
+        _warn_if_slow_build(
+            pipeline_id, time.monotonic() - started,
+            "loaded; resources: "
+            f"{', '.join(sorted(pipeline.get_resource_ids()))}")
+        return pipeline
+
     def _evictable_pipeline_id(self) -> str | None:
         """Return the LRU pipeline id that is not pinned in-use.
 
@@ -617,7 +673,7 @@ class LRUPipelineCache:
                     fail=fail_load_callback,
                 )
                 pipeline_future = self._load_executor.execute(
-                    self._load_pipeline_raw,
+                    self._timed_load_pipeline_raw,
                     raw=pipeline_config,
                     grr=self._grr,
                     pipeline_id=pipeline_id,
