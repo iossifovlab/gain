@@ -1,6 +1,49 @@
 Release Notes
 =============
 
+* 2026.12.0
+    * ``grr_manage``: in a git work tree, ``repo-repair`` checks only
+      the resources that git reports as changed since the last repair,
+      and a repair that finds no change skips the repository-wide
+      files. YAML is parsed with the libyaml loader, and
+      ``find_resource`` reads only the resources of the asked id.
+    * GRR pages: the root page has an extended search dialog, set up by
+      ``search.yaml``, whose long facets show all values with a filter
+      box. The tree counts the extended search under each folder, and
+      the resource list download names the ticked terms.
+    * Annotation API: ``build_annotation_pipeline`` and the
+      ``load_pipeline_from_yaml`` functions require an explicit
+      ``work_dir``. The aliases of the moved names that 2026.11.2
+      deprecated are removed, so an import of an old name fails. The
+      configs of every resource kind validate with pydantic models.
+    * ``binning_tool``: a track stem over 150 characters is shortened
+      with a digest, so task ids and chunk file names stay short and
+      unique.
+    * SpliceAI: an annotator chooses its backend with a ``backend:``
+      key, and ``SPLICEAI_BACKEND`` applies only to an annotator
+      without one. The new ``torch`` backend runs on CUDA when it is
+      available and on the CPU otherwise; ``SPLICEAI_TORCH_DEVICE=cpu``
+      forces the CPU. The conda metapackages
+      ``gain-spliceai-annotator-torch`` and
+      ``gain-spliceai-annotator-tensorflow`` add each backend.
+    * gainweb: a user can turn off the job-success and job-failure
+      mails. Every page has a license footer, the login, registration
+      and single annotation pages fit above it, and the status bar of
+      the pipeline editor wraps on a narrow screen. The web UI serves
+      its own subset of the Material Symbols icon font.
+    * Packaging: each ``master`` build publishes ``gain-core``,
+      ``gain-demo-annotator``, ``gain-spliceai-annotator`` and
+      ``gain-vep-annotator`` to the dev conda channel
+      ``https://wheels.seqpipe.org/conda-dev``. ``gain-release``
+      publishes a GitHub release of the tag with the notes in Markdown.
+    * **Issues closed in this release:** `all issues
+      <https://github.com/iossifovlab/gain/issues?q=is%3Aissue+is%3Aclos
+      ed+reason%3Acompleted+closed%3A2026-11-24T11%3A33%3A18Z..2026-12-1
+      3T18%3A25%3A34Z>`__, `bug issues
+      <https://github.com/iossifovlab/gain/issues?q=is%3Aissue+label%3Ab
+      ug+is%3Aclosed+reason%3Acompleted+closed%3A2026-11-24T11%3A33%3A18
+      Z..2026-12-13T18%3A25%3A34Z>`__.
+
 * 2026.11.2
     * ``binning_tool``: a binner is now a track kind. A run definition
       and ``tracks_annotator`` take a ``tracks:`` list of
