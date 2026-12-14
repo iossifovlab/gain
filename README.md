@@ -81,7 +81,6 @@ Other:
 - **`scripts/`** — helper scripts (lint output
   conversion, `wait-for-it.sh`, the `environment.yml`
   generator `conda_env.py`).
-- **`typings/`** — type stubs.
 
 Primary stack: Python 3.12, dask, pandas, pyarrow,
 duckdb, pysam, pytest, mypy, ruff.

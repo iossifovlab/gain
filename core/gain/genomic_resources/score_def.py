@@ -44,11 +44,7 @@ from gain.genomic_resources.genomic_position_table.record import (
 )
 from gain.genomic_resources.histogram import build_histogram_config
 from gain.genomic_resources.resource_errors import score_configuration_error
-from gain.genomic_resources.resource_implementation import (
-    get_base_resource_schema,
-    get_required_filename_schema,
-)
-from gain.genomic_resources.score_resource import ScoreDef, ScoreResource
+from gain.genomic_resources.score_resource import ScoreDef
 
 if TYPE_CHECKING:
     # Annotation-only: the two things ``validate_scoredefs`` is handed are
@@ -678,112 +674,6 @@ def parse_scoredef_config(
 
         scores[score_conf["id"]] = score_def
     return scores
-
-
-def build_genomic_score_schema() -> dict[str, Any]:
-    """Declare the config every genomic score kind accepts.
-
-    The kinds' ``get_schema`` overrides deep-copy this and splice in
-    their ``aggregator``, so it must build a fresh dict per call.
-    """
-    scores_schema = {
-        "type": "list", "schema": {
-            "type": "dict",
-            "schema": {
-                "id": {"type": "string", "required": True},
-                "index": {"type": "integer"},
-                "name": {"type": "string", "excludes": "index"},
-                "column_index": {
-                    "type": "integer",
-                    "excludes": ["index", "name", "column_name"],
-                },
-                "column_name": {
-                    "type": "string",
-                    "excludes": ["name", "index", "column_index"],
-                },
-                "type": {"type": "string"},
-                "desc": {"type": "string"},
-                "na_values": {"type": ["string", "list"]},
-                "large_values_desc": {"type": "string"},
-                "small_values_desc": {"type": "string"},
-                "histogram": ScoreResource.histogram_schema(),
-            },
-        },
-    }
-    return {
-        **get_base_resource_schema(),
-        # The block, and the one key in it the table builder reads
-        # unconditionally, are required: a score without either is refused
-        # here, naming itself, rather than on first use of the table with
-        # a bare KeyError naming nothing (gain#1567).
-        "table": {"type": "dict", "required": True, "schema": {
-            **get_required_filename_schema(),
-            "index_filename": {"type": "string"},
-            "zero_based": {"type": "boolean"},
-            "desc": {"type": "string"},
-            "format": {"type": "string"},
-            "header_mode": {"type": "string"},
-            "header": {"type": ["string", "list"]},
-            "chrom": {"type": "dict", "schema": {
-                "index": {"type": "integer"},
-                "name": {"type": "string", "excludes": "index"},
-                "column_index": {
-                    "type": "integer",
-                    "excludes": ["index", "name", "column_name"],
-                },
-                "column_name": {
-                    "type": "string",
-                    "excludes": ["name", "index", "column_index"],
-                },
-            }},
-            "pos_begin": {"type": "dict", "schema": {
-                "index": {"type": "integer"},
-                "name": {"type": "string", "excludes": "index"},
-                "column_index": {
-                    "type": "integer",
-                    "excludes": ["index", "name", "column_name"],
-                },
-                "column_name": {
-                    "type": "string",
-                    "excludes": ["name", "index", "column_index"],
-                },
-            }},
-            "pos_end": {"type": "dict", "schema": {
-                "index": {"type": "integer"},
-                "name": {"type": "string", "excludes": "index"},
-                "column_index": {
-                    "type": "integer",
-                    "excludes": ["index", "name", "column_name"],
-                },
-                "column_name": {
-                    "type": "string",
-                    "excludes": ["name", "index", "column_index"],
-                },
-            }},
-            "chrom_mapping": {"type": "dict", "schema": {
-                "filename": {
-                    "type": "string",
-                    "excludes": ["add_prefix", "del_prefix"],
-                },
-                "add_prefix": {"type": "string"},
-                "del_prefix": {"type": "string", "excludes": "add_prefix"},
-            }},
-            # bigWig fetch tuning.  ``fetch_size`` is a budget in
-            # RECORDS per range query -- the bigWig backend adapts its
-            # base-pair window toward it (see ``table_bigwig``).
-            "fetch_size": {"type": "integer", "min": 1},
-            # Accepted and ignored: they configure no capability.  They
-            # stay in the schema because refusing the resource would take
-            # it offline merely to report a dead key, and there is nothing
-            # to rename them to.  ``build_genomic_position_table`` warns.
-            "buffer_fetch_size": {"type": "integer", "min": 1},
-            "use_buffered_threshold": {"type": "integer", "min": 0},
-        }},
-        "scores": scores_schema,
-        "default_annotation": {
-            "type": ["dict", "list"], "allow_unknown": True,
-        },
-    }
 
 
 def validate_scoredefs(

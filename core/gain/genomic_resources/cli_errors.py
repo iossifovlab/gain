@@ -12,8 +12,6 @@ suite pins the allowlist and says what the cycle is (gain#1293).
 """
 from __future__ import annotations
 
-from cerberus.schema import SchemaError
-
 from gain import logging
 from gain.genomic_resources.dvc import UnsupportedDvcDirectoryOutputError
 from gain.genomic_resources.resource_errors import HistogramError
@@ -36,7 +34,7 @@ logger = logging.getLogger("grr_manage")
 # report on the healthy ones. (The repository-index walk handles the same
 # refusal itself, in `_manifest_for_repository_index`.)
 RESOURCE_ERRORS = (
-    ValueError, SchemaError, OSError, HistogramError,
+    ValueError, OSError, HistogramError,
     UnsupportedDvcDirectoryOutputError)
 
 

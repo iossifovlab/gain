@@ -22,8 +22,6 @@ from gain.genomic_resources.resource_config_model import (
 )
 from gain.genomic_resources.resource_implementation import (
     ResourceConfigValidationMixin,
-    get_base_resource_schema,
-    get_required_filename_schema,
 )
 from gain.genomic_resources.resource_types import warn_retired_config_key
 from gain.utils.fs_utils import COMPRESSED_EXTENSIONS, endswith_ci
@@ -581,43 +579,6 @@ class ReferenceGenome(
             return in_any_region(
                 chrom, pos, pars_regions)
         return False
-
-    @staticmethod
-    def get_schema() -> dict[str, Any]:
-        """Return the cerberus schema of the config of a genome.
-
-        Production validates with ``ReferenceGenomeConfig``.  The schema is
-        the oracle that the tests compare the model with.
-
-        Returns
-        -------
-        dict[str, Any]
-            The base resource schema, with the keys ``filename``,
-            ``index_file``, ``PARS`` and ``chrom_prefix``.
-        """
-        # The retired ``chrom_prefix`` key is still accepted, and the
-        # constructor announces it, until ``LEGACY_VOCABULARY_REMOVAL_RELEASE``.
-        return {
-            **get_base_resource_schema(),
-            **get_required_filename_schema(),
-            # Not nullable: only a MISSING key defaults to
-            # `<filename>.fai`, so `index_file: ~` would reach
-            # `get_file_content` as None.
-            "index_file": {"type": "string"},
-            "chrom_prefix": {"type": "string", "nullable": True},
-            # `_parse_pars` subscripts both keys, and branches on Y being
-            # None for an assembly whose Y carries no PARS.
-            "PARS": {"type": "dict", "schema": {
-                "X": {
-                    "type": "list", "schema": {"type": "string"},
-                    "required": True,
-                },
-                "Y": {
-                    "type": "list", "schema": {"type": "string"},
-                    "required": True, "nullable": True,
-                },
-            }},
-        }
 
 
 def build_reference_genome_from_file(filename: str) -> ReferenceGenome:

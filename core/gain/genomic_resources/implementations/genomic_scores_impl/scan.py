@@ -103,9 +103,9 @@ def _score_for(
     once instead of at each of the six sites that would otherwise write
     the same conditional.
 
-    **Why the parameter exists.** ``GenomicScore.__init__`` is ~98% the
-    cerberus normalize-and-validate pass over the resource's config, and
-    that pass scales with the score count -- milliseconds for a wide
+    **Why the parameter exists.** ``GenomicScore.__init__`` is mostly the
+    validation and normalization of the resource's config, and that pass
+    scales with the score count -- milliseconds for a wide
     resource.  A scan task used to pay it three or four times per region
     (gain#1038): once for the allele probe, once in each gate it asks,
     and once more in the scan that serves the region.  The config does

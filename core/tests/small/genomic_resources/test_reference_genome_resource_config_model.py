@@ -1,8 +1,9 @@
-"""The resource config model of a reference genome states the cerberus rules.
+"""The resource config model of a reference genome.
 
 ``ReferenceGenome`` validates its resource config with a pydantic resource
-config model (gain#2570).  Its cerberus schema stays as the oracle, and each
-row of the table below runs through both paths.
+config model (gain#2570).  A valid row of the tables below states the
+normalized resource config as a literal, and a refused row expects the
+refusal.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
 from gain.genomic_resources.testing import build_inmemory_test_repository
 
-from .resource_config_harness import assert_both_paths_agree
+from .resource_config_harness import assert_normalizes_to, assert_refused
 
 A_RESOURCE_ID = "genomes/hg38"
 
@@ -34,20 +35,53 @@ def _without(key: str) -> dict[str, Any]:
 
 
 VALID = [
-    pytest.param(_a_genome(), id="only-filename"),
-    pytest.param(_a_genome(index_file="genome.fa.idx"), id="index-file"),
-    pytest.param(_a_genome(chrom_prefix="chr"), id="chrom-prefix-chr"),
-    pytest.param(_a_genome(chrom_prefix=None), id="chrom-prefix-null"),
-    pytest.param(_a_genome(PARS={"X": _X, "Y": _Y}), id="pars-x-and-y"),
-    pytest.param(_a_genome(PARS={"X": _X, "Y": None}), id="pars-y-null"),
-    pytest.param(_a_genome(PARS={"X": [], "Y": []}), id="pars-empty-lists"),
+    pytest.param(
+        _a_genome(),
+        {"type": "genome", "filename": "genome.fa"},
+        id="only-filename"),
+    pytest.param(
+        _a_genome(index_file="genome.fa.idx"),
+        {"type": "genome", "filename": "genome.fa",
+         "index_file": "genome.fa.idx"},
+        id="index-file"),
+    pytest.param(
+        _a_genome(chrom_prefix="chr"),
+        {"type": "genome", "filename": "genome.fa", "chrom_prefix": "chr"},
+        id="chrom-prefix-chr"),
+    pytest.param(
+        _a_genome(chrom_prefix=None),
+        {"type": "genome", "filename": "genome.fa", "chrom_prefix": None},
+        id="chrom-prefix-null"),
+    pytest.param(
+        _a_genome(PARS={"X": _X, "Y": _Y}),
+        {"type": "genome", "filename": "genome.fa",
+         "PARS": {
+             "X": ["chrX:10001-2781479", "chrX:155701383-156030895"],
+             "Y": ["chrY:10001-2781479", "chrY:56887903-57217415"]}},
+        id="pars-x-and-y"),
+    pytest.param(
+        _a_genome(PARS={"X": _X, "Y": None}),
+        {"type": "genome", "filename": "genome.fa",
+         "PARS": {
+             "X": ["chrX:10001-2781479", "chrX:155701383-156030895"],
+             "Y": None}},
+        id="pars-y-null"),
+    pytest.param(
+        _a_genome(PARS={"X": [], "Y": []}),
+        {"type": "genome", "filename": "genome.fa",
+         "PARS": {"X": [], "Y": []}},
+        id="pars-empty-lists"),
     pytest.param(
         _a_genome(meta={"summary": "A genome.", "extra": {"x": [1]}}),
+        {"type": "genome", "filename": "genome.fa",
+         "meta": {"summary": "A genome.", "extra": {"x": [1]}}},
         id="meta-unknown-key"),
     pytest.param(
         _a_genome(meta={"labels": {"assembly": "hg38", 2024: "release"}}),
+        {"type": "genome", "filename": "genome.fa",
+         "meta": {"labels": {"assembly": "hg38", 2024: "release"}}},
         id="meta-labels"),
-    pytest.param(_without("type"), id="no-type"),
+    pytest.param(_without("type"), {"filename": "genome.fa"}, id="no-type"),
 ]
 
 REFUSED = [
@@ -93,9 +127,18 @@ def test_the_genome_declares_a_resource_config_model() -> None:
     assert ReferenceGenome.resource_config_model is not None
 
 
-@pytest.mark.parametrize("config", [*VALID, *REFUSED])
-def test_both_paths_agree_on_a_reference_genome_config(
+@pytest.mark.parametrize(("config", "expected"), VALID)
+def test_the_model_normalizes_a_reference_genome_config(
+    config: dict[str, Any],
+    expected: dict[str, Any],
+    a_resource: GenomicResource,
+) -> None:
+    assert_normalizes_to(ReferenceGenome, config, expected, a_resource)
+
+
+@pytest.mark.parametrize("config", REFUSED)
+def test_the_model_refuses_a_reference_genome_config(
     config: dict[str, Any],
     a_resource: GenomicResource,
 ) -> None:
-    assert_both_paths_agree(ReferenceGenome, config, a_resource)
+    assert_refused(ReferenceGenome, config, a_resource)

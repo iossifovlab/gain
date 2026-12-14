@@ -8,10 +8,9 @@ import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, ClassVar, NamedTuple, cast
+from typing import Any, ClassVar, NamedTuple
 
 import apsw
-from cerberus import Validator
 from pydantic import BaseModel, ValidationError
 
 from gain import logging
@@ -79,40 +78,6 @@ _INDEX_RESERVED_COLUMNS = frozenset({"rank", "rowid", "contents"})
 _RESERVED_FIELD_NAMES = frozenset(
     name.lower() for name in GR_INDEX_NON_LABEL_COLUMNS
 )
-
-
-def get_base_resource_schema() -> dict[str, Any]:
-    return {
-        "type": {"type": "string"},
-        "meta": {
-            "type": "dict",
-            "allow_unknown": True,
-            "schema": {
-                "description": {"type": "string"},
-                # The keys of `labels` are constrained -- each one becomes a
-                # column of the repository's search index -- but deliberately
-                # NOT here: this schema is run by every implementation that
-                # validates, and for scores it runs inside
-                # ScoreResource.__init__, on the annotation path.  A key that
-                # cannot name an index column would then make an otherwise
-                # sound resource unusable for annotation too.  The rule is
-                # enforced where it bites, in collect_index_info() (gain#464).
-                "labels": {"type": "dict", "nullable": True},
-            },
-        },
-    }
-
-
-def get_required_filename_schema() -> dict[str, Any]:
-    """The required ``filename`` config-schema fragment.
-
-    Spliced into a schema -- or a nested block of one -- wherever the loader
-    reads ``filename`` unconditionally.  Not part of
-    ``get_base_resource_schema()``, since not every implementation has a
-    file.  Built fresh on every call: cerberus rewrites nested rule dicts
-    in place, on ``Validator`` construction and on every ``validate()``.
-    """
-    return {"filename": {"type": "string", "required": True}}
 
 
 def _index_column_problem(column: object, taken: set[str]) -> str | None:
@@ -807,9 +772,10 @@ class _Memo(NamedTuple):
 class _ConfigValidatorCache:
     """The normalized resource configs, memoized per resource and class.
 
-    The memo answers both validation paths, the resource config model and
-    the cerberus schema.  The normalized document depends on the config and
-    not only on the class, so it is keyed per (resource, class) -- and only
+    The memo answers ``validate_and_normalize_schema``, which runs the
+    resource config model of the class.  The normalized document depends on
+    the config and not only on the class, so it is keyed per (resource,
+    class) -- and only
     a run whose tasks share a process collects on that: a resource that
     crosses a process boundary is unpickled into a new object, which is a
     new key and so a fresh normalization.
@@ -877,12 +843,10 @@ class _ConfigValidatorCache:
     ) -> None:
         """Memoize ``document`` as the normalization of ``config``.
 
-        Stored as a copy, so that an entry is a value rather than a view:
-        cerberus rebuilds only the mappings its schema describes, so
-        ``document`` still holds the resource's own objects for fields like
-        ``meta.labels``.  Callers are handed copies too, so nothing can
-        observe the difference -- the copy buys the invariant, at 1.8% of a
-        cold pass over a whole GRR, paid once per entry.
+        Stored as a copy, so that an entry is a value rather than a view of
+        a document that a caller holds.  Callers are handed copies too, so
+        nothing can observe the difference -- the copy buys the invariant,
+        paid once per entry.
 
         Two threads may both fill an entry and one overwrite the other; the
         documents are equal.  No lock.  A lost or duplicated entry is a miss
@@ -898,8 +862,8 @@ class _ConfigValidatorCache:
         """Forget every memoized document.
 
         Exists for tests.  The memo is process-wide, and tests share one
-        process: a document normalized while ``Validator`` was monkeypatched
-        would otherwise answer for a later test.
+        process: a document normalized while a resource config model was
+        monkeypatched would otherwise answer for a later test.
         """
         self._documents.clear()
 
@@ -912,20 +876,12 @@ class ResourceConfigValidationMixin:
     """Mixin that provides validation of resource configuration.
 
     A class declares a resource config model in ``resource_config_model``,
-    or a cerberus schema in ``get_schema()``.  ``validate_and_normalize_schema``
-    runs the model when the class declares one, and the schema otherwise.
+    and ``validate_and_normalize_schema`` runs it.
     """
 
-    #: The pydantic model that validates the resource config of the class,
-    #: or ``None`` for a class that validates with its cerberus schema.
+    #: The pydantic model that validates the resource config of the class.
+    #: ``validate_and_normalize_schema`` refuses to run while it is ``None``.
     resource_config_model: ClassVar[type[BaseModel] | None] = None
-
-    @staticmethod
-    def get_schema() -> dict:
-        """Return the cerberus schema of a class with no config model."""
-        raise TypeError(
-            "the class declares neither a resource_config_model "
-            "nor a get_schema()")
 
     @classmethod
     def validate_and_normalize_schema(
@@ -951,31 +907,25 @@ class ResourceConfigValidationMixin:
             return memoized
 
         model = cls.resource_config_model
-        if model is not None:
-            document = cls._normalize_with_model(model, config, resource)
-        else:
-            # pylint: disable=not-callable
-            validator = Validator(cls.get_schema())
-            if not validator.validate(config):
-                raise cls._refusal(resource, validator.errors)
-            document = cast("dict", validator.document)
+        if model is None:
+            raise TypeError(
+                f"{cls.__name__} declares no resource_config_model")
+        document = cls._normalize_with_model(model, config, resource)
 
         CONFIG_VALIDATOR_CACHE.remember_document(
             cls, resource, config, document)
-        # Copied even where the document is freshly made.  Cerberus copies
-        # the config shallowly and rebuilds only the mappings its schema
-        # describes, so a field with no sub-schema -- `meta.labels`,
-        # `default_annotation` -- comes back as the very object in the
-        # resource's config.  Handing that to the caller who missed, and a
-        # detached copy to everyone who hits, would make "whose dict is
-        # this" depend on cache state.
+        # Copied even where the document is freshly made.  A field that the
+        # model keeps as an extra value, for example a key of `meta`, can
+        # come back as the very object in the resource's config.  Handing
+        # that to the caller who missed, and a detached copy to everyone
+        # who hits, would make "whose dict is this" depend on cache state.
         return copy.deepcopy(document)
 
     @classmethod
     def _normalize_with_model(
         cls, model: type[BaseModel], config: dict, resource: GenomicResource,
     ) -> dict:
-        """Run ``model`` on ``config``, and refuse as the schema path does."""
+        """Run ``model`` on ``config``, and refuse a config it refuses."""
         try:
             return normalize_with_model(model, config)
         except ValidationError as error:
@@ -988,11 +938,7 @@ class ResourceConfigValidationMixin:
     def _refusal(
         resource: GenomicResource, errors: object,
     ) -> MalformedResourceError:
-        """Log the errors of a refused config and return the refusal.
-
-        Both the model path and the schema path refuse here, so an operator
-        reads one log line and one message for both.
-        """
+        """Log the errors of a refused config and return the refusal."""
         logger.error(
             "Resource %s of type %s has an invalid configuration. %s",
             resource.resource_id,

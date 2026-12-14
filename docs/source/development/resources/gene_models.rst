@@ -116,7 +116,6 @@ The classes below are defined in the module
    GeneModels.gene_models_by_gene_name
    GeneModels.gene_models_by_location
    GeneModels.gene_names
-   GeneModels.get_schema
    GeneModels.has_chromosome
    GeneModels.is_loaded
    GeneModels.join_gene_models

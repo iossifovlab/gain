@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from threading import RLock
-from typing import Any, ClassVar, cast
+from typing import ClassVar, cast
 
 from pydantic import BaseModel, Field
 from pyliftover import LiftOver
@@ -23,8 +23,6 @@ from gain.genomic_resources.resource_config_model import (
 )
 from gain.genomic_resources.resource_implementation import (
     ResourceConfigValidationMixin,
-    get_base_resource_schema,
-    get_required_filename_schema,
 )
 from gain.genomic_resources.utils import read_resource_id_label
 
@@ -236,37 +234,6 @@ class LiftoverChain(ResourceConfigValidationMixin):
         coordinates[1] += 1
         assert coordinates[2] in {"+", "-"}
         return cast(tuple[str, int, str, int], tuple(coordinates))
-
-    @staticmethod
-    def get_schema() -> dict[str, Any]:
-        """Return the cerberus schema of the resource configuration.
-
-        Production validates with ``LiftoverChainConfig``.  The schema is
-        the oracle that the tests compare the model with.
-
-        Returns
-        -------
-        dict
-            The schema. It has the ``filename`` key and the optional
-            ``chrom_prefix`` block with ``variant_coordinates`` and
-            ``target_coordinates``.
-        """
-        return {
-            **get_base_resource_schema(),
-            **get_required_filename_schema(),
-            # Nullable for the bare `chrom_prefix:` line a curator leaves
-            # when commenting its subsections out; it reads as absent.
-            "chrom_prefix": {"type": "dict", "nullable": True, "schema": {
-                "variant_coordinates": {"type": "dict", "schema": {
-                    "del_prefix": {"type": "string"},
-                    "add_prefix": {"type": "string"},
-                }},
-                "target_coordinates": {"type": "dict", "schema": {
-                    "del_prefix": {"type": "string"},
-                    "add_prefix": {"type": "string"},
-                }},
-            }},
-        }
 
 
 _INMEMORY_CACHE: Memo[tuple[str, str, str], LiftoverChain] = Memo()

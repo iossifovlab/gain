@@ -119,7 +119,6 @@ and ``grr.build_reference_genome_from_resource``.
    ReferenceGenome.fetch
    ReferenceGenome.get_all_chrom_lengths
    ReferenceGenome.get_chrom_length
-   ReferenceGenome.get_schema
    ReferenceGenome.get_sequence
    ReferenceGenome.is_open
    ReferenceGenome.is_pseudoautosomal

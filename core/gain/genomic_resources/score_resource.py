@@ -122,8 +122,9 @@ class ScoreResource[ScoreDefT: ScoreDef](ResourceConfigValidationMixin):
     ``GenomicScoreDef`` for genomic scores, a ``GeneScoreDef`` for gene
     scores) without either side having to override it.
 
-    Constructing one keeps the resource and validates its config against the
-    family's ``get_schema()``, so ``config`` is the normalized document. A
+    Constructing one keeps the resource and validates its config with the
+    family's ``resource_config_model``, so ``config`` is the normalized
+    document. A
     concrete subclass calls ``super().__init__(resource)`` and then sets
     ``score_definitions`` -- the ``score_id -> definition`` mapping -- itself.
 
@@ -451,62 +452,3 @@ class ScoreResource[ScoreDefT: ScoreDef](ResourceConfigValidationMixin):
         return self._histogram_image_url(
             self._resolve_score_id(score_id),
             self.resource.get_public_url())
-
-    @staticmethod
-    def histogram_schema() -> dict[str, Any]:
-        """The ``histogram`` config-schema fragment shared by both families.
-
-        Contributed into each family's ``get_schema()`` instead of pasted into
-        both -- the two blocks used to be byte-identical modulo line-wrapping.
-        Built fresh on every call so a caller that mutates the returned schema
-        (e.g. a ``copy.deepcopy`` then in-place edit) cannot affect another.
-        """
-        return {"type": "dict", "schema": {
-            "type": {
-                "type": "string",
-                "allowed": ["number", "categorical", "null"],
-                "required": True,
-            },
-            "plot_function": {"type": "string"},
-            "number_of_bins": {
-                "type": "number",
-                "dependencies": {"type": "number"},
-            },
-            "view_range": {"type": "dict", "schema": {
-                "min": {"type": "number"},
-                "max": {"type": "number"},
-            }, "dependencies": {"type": "number"}},
-            "x_log_scale": {
-                "type": "boolean",
-                "dependencies": {"type": "number"},
-            },
-            "y_log_scale": {
-                "type": "boolean",
-                "dependencies": {"type": ["number", "categorical"]},
-            },
-            "x_min_log": {
-                "type": "number",
-                "dependencies": {"type": ["number", "categorical"]},
-            },
-            "label_rotation": {
-                "type": "integer",
-                "dependencies": {"type": "categorical"},
-            },
-            "value_order": {
-                "type": "list",
-                "schema": {"type": ["string", "integer"]},
-                "dependencies": {"type": "categorical"},
-            },
-            "displayed_values_count": {
-                "type": "integer",
-                "dependencies": {"type": "categorical"},
-            },
-            "displayed_values_percent": {
-                "type": "number",
-                "dependencies": {"type": "categorical"},
-            },
-            "reason": {
-                "type": "string",
-                "dependencies": {"type": "null"},
-            },
-        }}

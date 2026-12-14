@@ -48,9 +48,6 @@ ALLOWED_PUBLIC_METHODS = {
     "get_histogram_image_filename",
     "get_histogram_image_url",
     "get_histogram_image_public_url",
-    # The shared histogram config-schema fragment, contributed into both
-    # families' ``get_schema()`` -- a catalogue-plane concern, not lifecycle.
-    "histogram_schema",
     # The raw ``default_annotation`` entries of either family; the
     # annotation layer parses them (gain#310).
     "get_default_annotation_attributes",

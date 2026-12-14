@@ -7,10 +7,8 @@ aggregated region queries built on them.
 
 from __future__ import annotations
 
-import copy
 from collections.abc import Generator, Iterator, Sequence
 from typing import (
-    Any,
     ClassVar,
 )
 
@@ -33,7 +31,6 @@ from gain.utils.regions import (
 )
 
 from ..aggregators import (
-    AGGREGATOR_SCHEMA,
     Aggregator,
     PositionScoreAggregationQuery,
 )
@@ -154,25 +151,6 @@ class PositionScore(GenomicScore):
         :meta private:
         """
         return right - left + 1
-
-    @staticmethod
-    def get_schema() -> dict[str, Any]:
-        """Return the cerberus schema of the config of a position score.
-
-        The schema is the one of :class:`GenomicScore`, with an
-        ``aggregator`` key added to the definition of each score.
-        Production validates with ``GenomicScoreConfig``.  The schema is
-        the oracle that the tests compare the model with.
-
-        Returns
-        -------
-        dict[str, Any]
-            A new Cerberus schema dictionary, which the caller may modify.
-        """
-        schema = copy.deepcopy(GenomicScore.get_schema())
-        scores_schema = schema["scores"]["schema"]["schema"]
-        scores_schema["aggregator"] = AGGREGATOR_SCHEMA
-        return schema
 
     # -- The logical read plane (#727) -------------------------------------
     #

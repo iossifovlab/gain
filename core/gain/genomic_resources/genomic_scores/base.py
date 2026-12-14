@@ -77,7 +77,6 @@ from gain.genomic_resources.score_def import (
     GenomicScoreDef,
     ScoreValue,
     ValueExtractor,
-    build_genomic_score_schema,
     finish_scoredefs,
     parse_scoredef_config,
     refuse_unbuildable_aggregators,
@@ -233,21 +232,6 @@ class GenomicScore(ScoreResource[GenomicScoreDef]):
         self.score_definitions = self._build_scoredefs()
         # Loaded by open() when current, dropped by close(); None: live.
         self._stored_chrom_lengths: StoredChromLengths | None = None
-
-    @staticmethod
-    def get_schema() -> dict[str, Any]:
-        """Return the Cerberus schema of the resource config.
-
-        Each kind of score extends this schema.
-
-        Returns
-        -------
-        dict[str, Any]
-            The schema of the config that this kind of score accepts.
-
-        :meta private:
-        """
-        return build_genomic_score_schema()
 
     def _build_scoredefs(self) -> dict[str, GenomicScoreDef]:
         """Route this resource's definitions through their construction path.

@@ -8,12 +8,10 @@ announces it through
 
 from __future__ import annotations
 
-import copy
 import functools
 from collections.abc import Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass
 from typing import (
-    Any,
     ClassVar,
 )
 
@@ -42,7 +40,6 @@ from gain.genomic_resources.score_filter import (
 )
 
 from ..aggregators import (
-    AGGREGATOR_SCHEMA,
     ScoreAggregationQuery,
     validate_aggregator,
 )
@@ -326,25 +323,6 @@ class FragmentScore(GenomicScore):
         :meta private:
         """
         return 1
-
-    # The GenomicScore schema plus a per-score ``aggregator``.
-    @staticmethod
-    def get_schema() -> dict[str, Any]:
-        """Return the cerberus schema of the config of a fragment score.
-
-        Production validates with ``GenomicScoreConfig``.  The schema is
-        the oracle that the tests compare the model with.
-
-        Returns
-        -------
-        dict[str, Any]
-            The schema of a genomic score, with an ``aggregator`` entry added to
-            each score definition.
-        """
-        schema = copy.deepcopy(GenomicScore.get_schema())
-        scores_schema = schema["scores"]["schema"]["schema"]
-        scores_schema["aggregator"] = AGGREGATOR_SCHEMA
-        return schema
 
     # **Private to the fragment plane.**
     # :meth:`~.base.GenomicScore.fetch_region_segments_scores` through

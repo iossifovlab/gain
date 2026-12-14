@@ -1,8 +1,10 @@
 # 31. Declaring a config schema obliges a type to run it
 
 - **Status:** accepted; decisions 1, 2 and 6 amended by
-  [ADR 0046](0046-a-resource-kind-validates-with-a-pydantic-resource-config-model.md)
-  for the port from cerberus to pydantic
+  [ADR 0046](0046-a-resource-kind-validates-with-a-pydantic-resource-config-model.md):
+  a resource kind that validates declares a resource config model, and gain
+  has no cerberus schema
+  ([gain#2575](https://github.com/iossifovlab/gain/issues/2575))
 - **Date:** 2026-09-17
 - **Issues:** [gain#1075](https://github.com/iossifovlab/gain/issues/1075)
   (this record); [gain#1067](https://github.com/iossifovlab/gain/issues/1067)
@@ -60,6 +62,12 @@ Two things had been decided per type that this record decides for all:
   holds `labels` to a mapping.
 
 ## Decision
+
+The decisions below speak of a cerberus schema and `get_schema()`. ADR 0046
+replaced both: a resource kind that validates declares a resource config
+model in `resource_config_model`, and `validate_and_normalize_schema` runs
+it. gain#2575 removed the cerberus schemas, `get_schema()` and the cerberus
+dependency from gain. The obligation of decision 1 stands for the model.
 
 **1. A type that inherits `ResourceConfigValidationMixin` runs
 `validate_and_normalize_schema` in its constructor**, and reads its config

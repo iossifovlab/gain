@@ -1,8 +1,7 @@
 """The ``chrom_mapping`` block admits at most one of its three keys.
 
 Gene models and genomic scores share the model of the block (gain#2571).
-The cerberus schema states the rule with ``excludes``, which checks the
-presence of a key, not its value.
+The rule checks the presence of a key, not its value.
 """
 from __future__ import annotations
 

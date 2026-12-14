@@ -144,7 +144,6 @@ and ``grr.build_gene_score_from_resource``.
    GeneScore.get_genes
    GeneScore.get_max
    GeneScore.get_min
-   GeneScore.get_schema
    GeneScore.get_score_df
    GeneScore.get_values
    GeneScore.get_x_scale

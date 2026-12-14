@@ -1,8 +1,8 @@
-"""The resource config model of gene models states the cerberus rules.
+"""The resource config model of gene models.
 
 ``GeneModels`` validates its resource config with a pydantic resource config
-model (gain#2571).  Its cerberus schema stays as the oracle, and each row of
-the table below runs through both paths.
+model (gain#2571).  A valid row of the tables below states the normalized
+resource config as a literal, and a refused row expects the refusal.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
 from gain.genomic_resources.testing import build_inmemory_test_repository
 
-from .resource_config_harness import assert_both_paths_agree
+from .resource_config_harness import assert_normalizes_to, assert_refused
 
 A_RESOURCE_ID = "gene_models/refGene"
 
@@ -31,27 +31,46 @@ def _without(key: str) -> dict[str, Any]:
 
 
 VALID = [
-    pytest.param(_gene_models(), id="only-filename"),
+    pytest.param(
+        _gene_models(),
+        {"type": "gene_models", "filename": "genes.txt"},
+        id="only-filename"),
     pytest.param(
         _gene_models(format="refflat", gene_mapping="mapping.txt"),
+        {"type": "gene_models", "filename": "genes.txt",
+         "format": "refflat", "gene_mapping": "mapping.txt"},
         id="format-and-gene-mapping"),
     pytest.param(
         _gene_models(chrom_mapping={"filename": "chroms.txt"}),
+        {"type": "gene_models", "filename": "genes.txt",
+         "chrom_mapping": {"filename": "chroms.txt"}},
         id="chrom-mapping-filename"),
     pytest.param(
         _gene_models(chrom_mapping={"add_prefix": "chr"}),
+        {"type": "gene_models", "filename": "genes.txt",
+         "chrom_mapping": {"add_prefix": "chr"}},
         id="chrom-mapping-add-prefix"),
     pytest.param(
         _gene_models(chrom_mapping={"del_prefix": "chr"}),
+        {"type": "gene_models", "filename": "genes.txt",
+         "chrom_mapping": {"del_prefix": "chr"}},
         id="chrom-mapping-del-prefix"),
     pytest.param(
         _gene_models(chrom_mapping={"add_prefix": ""}),
+        {"type": "gene_models", "filename": "genes.txt",
+         "chrom_mapping": {"add_prefix": ""}},
         id="chrom-mapping-empty-prefix"),
-    pytest.param(_gene_models(chrom_mapping={}), id="chrom-mapping-empty"),
+    pytest.param(
+        _gene_models(chrom_mapping={}),
+        {"type": "gene_models", "filename": "genes.txt",
+         "chrom_mapping": {}},
+        id="chrom-mapping-empty"),
     pytest.param(
         _gene_models(meta={"summary": "Genes.", "extra": {"x": [1]}}),
+        {"type": "gene_models", "filename": "genes.txt",
+         "meta": {"summary": "Genes.", "extra": {"x": [1]}}},
         id="meta-unknown-key"),
-    pytest.param(_without("type"), id="no-type"),
+    pytest.param(_without("type"), {"filename": "genes.txt"}, id="no-type"),
 ]
 
 REFUSED = [
@@ -114,9 +133,18 @@ def test_the_gene_models_declare_a_resource_config_model() -> None:
     assert GeneModels.resource_config_model is not None
 
 
-@pytest.mark.parametrize("config", [*VALID, *REFUSED])
-def test_both_paths_agree_on_a_gene_models_config(
+@pytest.mark.parametrize(("config", "expected"), VALID)
+def test_the_model_normalizes_a_gene_models_config(
+    config: dict[str, Any],
+    expected: dict[str, Any],
+    a_resource: GenomicResource,
+) -> None:
+    assert_normalizes_to(GeneModels, config, expected, a_resource)
+
+
+@pytest.mark.parametrize("config", REFUSED)
+def test_the_model_refuses_a_gene_models_config(
     config: dict[str, Any],
     a_resource: GenomicResource,
 ) -> None:
-    assert_both_paths_agree(GeneModels, config, a_resource)
+    assert_refused(GeneModels, config, a_resource)

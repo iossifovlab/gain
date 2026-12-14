@@ -1,9 +1,10 @@
-"""A class that declares a resource config model needs no ``get_schema()``.
+"""The mixin runs the resource config model that a class declares.
 
 The gpf enrichment backgrounds have the shape of ``ModelOnlyBackground``
-below once they drop their cerberus schemas (iossifovlab/gpf#1632).  mypy
-checks the construction of the class, so the mixin must not declare
-``get_schema()`` abstract (gain#2657).
+below (iossifovlab/gpf#1632).  mypy checks the construction of the class, so
+the mixin must not make ``resource_config_model`` abstract or required
+(gain#2657).  A class that declares no model gets a ``TypeError`` at the
+call of ``validate_and_normalize_schema``.
 """
 from __future__ import annotations
 
@@ -38,7 +39,7 @@ class _BaseBackground(abc.ABC):
 
 
 class ModelOnlyBackground(_BaseBackground, ResourceConfigValidationMixin):
-    """A model and no ``get_schema()``."""
+    """A class that declares a resource config model."""
 
     resource_config_model: ClassVar[type[BaseModel] | None] = (
         _BackgroundConfig)
@@ -51,8 +52,8 @@ class ModelOnlyBackground(_BaseBackground, ResourceConfigValidationMixin):
         return "model-only"
 
 
-class NoModelNoSchema(ResourceConfigValidationMixin):
-    """Neither a model nor a ``get_schema()``."""
+class NoModel(ResourceConfigValidationMixin):
+    """A class that declares no resource config model."""
 
 
 @pytest.fixture(autouse=True)
@@ -69,7 +70,7 @@ def _a_resource() -> GenomicResource:
     }).get_resource("background")
 
 
-def test_a_class_with_a_model_and_no_get_schema_validates() -> None:
+def test_a_class_with_a_model_validates() -> None:
     resource = _a_resource()
 
     background = ModelOnlyBackground(resource)
@@ -77,9 +78,9 @@ def test_a_class_with_a_model_and_no_get_schema_validates() -> None:
     assert background.config == {"type": "x", "filename": "a.txt"}
 
 
-def test_a_class_with_no_model_and_no_get_schema_refuses() -> None:
+def test_a_class_with_no_model_refuses() -> None:
     resource = _a_resource()
 
     with pytest.raises(TypeError, match="resource_config_model"):
-        NoModelNoSchema.validate_and_normalize_schema(
+        NoModel.validate_and_normalize_schema(
             resource.get_config(), resource)

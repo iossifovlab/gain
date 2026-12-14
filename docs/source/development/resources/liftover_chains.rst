@@ -82,7 +82,6 @@ and ``grr.build_liftover_chain_from_resource``.
    LiftoverChain.close
    LiftoverChain.convert_coordinate
    LiftoverChain.files
-   LiftoverChain.get_schema
    LiftoverChain.is_open
    LiftoverChain.map_chromosome
    LiftoverChain.open

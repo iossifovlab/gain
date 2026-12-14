@@ -1,10 +1,8 @@
 """The resource config models of the table-backed genomic scores.
 
 A position score and a fragment score share one resource config model,
-:class:`GenomicScoreConfig`.  It states the rules of
-``build_genomic_score_schema()`` and of ``AGGREGATOR_SCHEMA`` (ADR 0046).
-An allele score adds its own keys to the same parts, in
-:class:`AlleleScoreConfig`.
+:class:`GenomicScoreConfig` (ADR 0046).  An allele score adds its own keys
+to the same parts, in :class:`AlleleScoreConfig`.
 
 The parts are these:
 
@@ -65,7 +63,7 @@ def _aggregator_patterns() -> list[re.Pattern[str]]:
     ]
 
 
-#: Built once at import, as ``AGGREGATOR_SCHEMA`` is.
+#: Built once at import.
 _AGGREGATOR_PATTERNS = _aggregator_patterns()
 
 
@@ -88,7 +86,7 @@ class KeyOrderedConfig(ResourceConfigModel):
     The statistics hash of a genomic score serializes the normalized
     ``table`` block with ``json.dumps``, so the order of its keys is part of
     the hash.  The model dumps the keys in the order that the config wrote
-    them, as cerberus does.
+    them.
     """
 
     _key_order: list[str] = PrivateAttr(default_factory=list)

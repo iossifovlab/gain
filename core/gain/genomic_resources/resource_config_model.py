@@ -4,21 +4,20 @@ A resource config model validates the resource config of one kind: the
 content of the ``genomic_resource.yaml`` of a resource.  A kind composes its
 model from the parts here:
 
-- :class:`BaseResourceConfig` holds ``type`` and ``meta``, with the rules of
-  ``get_base_resource_schema()``.
-- :class:`RequiredFilename` holds the required ``filename``, with the rule of
-  ``get_required_filename_schema()``.  A kind adds it at the top level, or
-  to the model of a nested block.
+- :class:`BaseResourceConfig` holds ``type`` and ``meta``, the keys that
+  each kind accepts.
+- :class:`RequiredFilename` holds the required ``filename``.  A kind adds it
+  at the top level, or to the model of a nested block.
 
-Each model is strict and forbids unknown keys, as the cerberus schemas do.
+Each model is strict and forbids unknown keys.
 :func:`normalize_with_model` gives the normalized resource config as a plain
 dict.  A key that the config leaves out stays out, and an explicit ``null``
 stays ``null``.
 
-A field with a default is the exception.  A model states a cerberus default
+A field with a default is the exception.  A model states such a default
 with :func:`filled_default`.  When the config leaves the key out or gives
 ``null``, the model fills the default, and the normalized resource config
-holds the default value, as cerberus gives it.
+holds the default value.
 """
 from __future__ import annotations
 
@@ -55,7 +54,7 @@ _FILLED_DEFAULT = "filled_default"
 
 
 def filled_default(*, default: Any) -> Any:
-    """Return the default of a field that the model fills, as cerberus does.
+    """Return the default of a field that the model fills.
 
     Give it to a field of a :class:`ResourceConfigModel`.  When the config
     leaves the key out or gives ``null``, the model validates ``default`` in
@@ -116,7 +115,7 @@ class ResourceMeta(BaseModel):
     def _keep_keys_that_are_not_strings(
         cls, data: Any, handler: ModelWrapValidatorHandler[ResourceMeta],
     ) -> ResourceMeta:
-        """Keep the unknown keys that are not strings, as cerberus does.
+        """Keep the unknown keys that are not strings.
 
         Pydantic refuses an extra key that is not a string, and YAML gives
         an int, float, bool or null key.  The keys that are not strings
