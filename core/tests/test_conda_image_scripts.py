@@ -224,3 +224,19 @@ def test_the_image_copies_each_script_that_its_tests_name() -> None:
             f"scripts/{name}: " + ", ".join(
                 str(path.relative_to(CORE)) for path in named[name])
             for name in sorted(missing)))
+
+
+def test_the_image_run_leaves_out_the_ignore_comments_guard() -> None:
+    """The image does not run the guard on ignore comments.
+
+    The guard scans the source tree and the repo-root ``scripts/``, and
+    the test bed of the image holds neither (ADR 0050).
+    """
+    guard = CORE / "tests" / "test_ignore_comments_guard.py"
+
+    runs = files_the_image_runs(RUN_SH.read_text(), CORE)
+
+    assert guard.is_file()
+    assert guard not in runs, (
+        f"{RUN_SH} runs {guard.relative_to(CORE)}; add an --ignore= for "
+        "it to the small-tier pytest call")

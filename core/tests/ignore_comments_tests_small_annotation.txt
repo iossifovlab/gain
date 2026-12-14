@@ -1,0 +1,11 @@
+core/tests/small/annotation/test_annotation_factory.py
+core/tests/small/annotation/test_annotator_attribute_names.py
+core/tests/small/annotation/test_annotator_decorator_batch.py
+core/tests/small/annotation/test_chrom_mapping_annotator.py
+core/tests/small/annotation/test_chrom_mapping_annotator_expanded.py
+core/tests/small/annotation/test_docs_annotators.py
+core/tests/small/annotation/test_effect_annotator.py
+core/tests/small/annotation/test_liftover_allele.py
+core/tests/small/annotation/test_pipeline.py
+core/tests/small/annotation/test_regions_effect_annotation.py
+core/tests/small/annotation/test_wildcard_annotator_map.py

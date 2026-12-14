@@ -1,0 +1,3 @@
+core/tests/integration/effect_annotation/test_original_variant_annotation_fixed_tests.py
+core/tests/integration/effect_annotation/test_original_variant_annotation_wrong_tests.py
+core/tests/integration/effect_annotation/test_variant_annotation_tests.py

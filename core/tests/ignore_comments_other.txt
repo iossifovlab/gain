@@ -1,0 +1,16 @@
+core/tests/dask_guard.py
+core/tests/small/binning/test_fragment_entry_spec.py
+core/tests/small/dask/test_named_cluster.py
+core/tests/small/effect_annotation/test_genomic_sequence_tests.py
+core/tests/small/effect_annotation/test_protein_change_tests.py
+core/tests/small/gene_scores/test_gene_scores_impl.py
+core/tests/small/task_graph/test_cli_executor.py
+core/tests/small/task_graph/test_cli_tools.py
+core/tests/small/task_graph/test_fork_tasks.py
+core/tests/small/utils/foreign_level_registrant.py
+core/tests/small/utils/test_helpers.py
+core/tests/small/utils/test_log_levels.py
+core/tests/small/utils/test_region.py
+core/tests/small/utils/test_yaml_utils.py
+core/tests/small/utils/test_zulip_logging.py
+core/tests/test_grr_scheme_parametrization.py
