@@ -153,10 +153,9 @@ def test_input_annotatable_decorator_used_context_attributes(
     assert not annotator.used_context_attributes
 
     annotator._info.parameters._data["input_annotatable"] = "dummy_annotatable"
-    annotator = \
-        InputAnnotableAnnotatorDecorator.decorate(annotator)  # type: ignore
+    decorated = InputAnnotableAnnotatorDecorator.decorate(annotator)
 
-    assert annotator.used_context_attributes == ("dummy_annotatable",)
+    assert decorated.used_context_attributes == ("dummy_annotatable",)
 
 
 def test_pipeline_with_wildcards(

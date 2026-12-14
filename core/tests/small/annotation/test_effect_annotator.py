@@ -8,6 +8,7 @@ import pytest_mock
 from gain.annotation.annotatable import VCFAllele
 from gain.annotation.annotation_config import AnnotationConfigurationError
 from gain.annotation.annotation_factory import load_pipeline_from_yaml
+from gain.annotation.effect_annotator import EffectAnnotatorAdapter
 from gain.effect_annotation.effect import AnnotationEffect
 from gain.genomic_resources.genomic_context_base import (
     SimpleGenomicContext,
@@ -353,8 +354,9 @@ def test_effect_annotator_gene_lists(
     with annotation_pipeline.open() as pipeline:
         annotate_context: dict[str, Any] = {}
         annotator = pipeline.annotators[0]
+        assert isinstance(annotator, EffectAnnotatorAdapter)
         mocker.patch.object(
-            annotator.effect_annotator, "annotate_allele",  # type: ignore
+            annotator.effect_annotator, "annotate_allele",
             return_value=annotation_effects,
         )
         annotatable = VCFAllele("chr1", 1, "A", "T")
@@ -450,8 +452,9 @@ def test_effect_annotator_gene_lists_aggregator(
     with annotation_pipeline.open() as pipeline:
         annotate_context: dict[str, Any] = {}
         annotator = pipeline.annotators[0]
+        assert isinstance(annotator, EffectAnnotatorAdapter)
         mocker.patch.object(
-            annotator.effect_annotator, "annotate_allele",  # type: ignore
+            annotator.effect_annotator, "annotate_allele",
             return_value=annotation_effects,
         )
         annotatable = VCFAllele("chr1", 1, "A", "T")

@@ -320,7 +320,7 @@ def test_chrom_mapping_default_name(tmp_path: pathlib.Path) -> None:
             - source: renamed_chromosome
               name: renamed_chromosome
               internal: false
-    """), None, work_dir=tmp_path)  # type: ignore[arg-type]
+    """), build_inmemory_test_repository({}), work_dir=tmp_path)
     with pipeline.open() as p:
         result = p.annotate(Position("1", 5))
     assert result["renamed_chromosome"].chrom == "chr1"
@@ -334,7 +334,7 @@ def test_chrom_mapping_renamed_attribute(tmp_path: pathlib.Path) -> None:
             - source: renamed_chromosome
               name: my_chrom
               internal: false
-    """), None, work_dir=tmp_path)  # type: ignore[arg-type]
+    """), build_inmemory_test_repository({}), work_dir=tmp_path)
     with pipeline.open() as p:
         result = p.annotate(Position("1", 5))
     assert result["my_chrom"].chrom == "chr1"
@@ -555,7 +555,7 @@ def test_fragment_score_renamed_attribute(
 def test_debug_annotator_default_name(tmp_path: pathlib.Path) -> None:
     pipeline = load_pipeline_from_yaml(textwrap.dedent("""
         - debug_annotator: {}
-    """), None, work_dir=tmp_path)  # type: ignore[arg-type]
+    """), build_inmemory_test_repository({}), work_dir=tmp_path)
     with pipeline.open() as p:
         result = p.annotate(Position("chr1", 4))
     assert result["hi"] == "hello world"
@@ -567,7 +567,7 @@ def test_debug_annotator_renamed_attribute(tmp_path: pathlib.Path) -> None:
             attributes:
             - source: hi
               name: my_greeting
-    """), None, work_dir=tmp_path)  # type: ignore[arg-type]
+    """), build_inmemory_test_repository({}), work_dir=tmp_path)
     with pipeline.open() as p:
         result = p.annotate(Position("chr1", 4))
     assert result["my_greeting"] == "hello world"

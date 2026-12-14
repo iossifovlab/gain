@@ -18,6 +18,7 @@ from gain.annotation.chrom_mapping_annotator import (
     ChromMappingAnnotator,
     build_chrom_mapping_annotator,
 )
+from gain.genomic_resources.testing import build_inmemory_test_repository
 
 # Test __init__ method
 
@@ -480,7 +481,7 @@ def test_pipeline_initialization_with_add_prefix(tmp_path: Path) -> None:
 
     pipeline = load_pipeline_from_yaml(
         pipeline_config,
-        None,  # type: ignore
+        build_inmemory_test_repository({}),
         work_dir=tmp_path,
     )
 
@@ -499,7 +500,7 @@ def test_pipeline_initialization_with_del_prefix(tmp_path: Path) -> None:
 
     pipeline = load_pipeline_from_yaml(
         pipeline_config,
-        None,  # type: ignore
+        build_inmemory_test_repository({}),
         work_dir=tmp_path,
     )
 
@@ -519,7 +520,7 @@ def test_pipeline_initialization_with_mapping(tmp_path: Path) -> None:
 
     pipeline = load_pipeline_from_yaml(
         pipeline_config,
-        None,  # type: ignore
+        build_inmemory_test_repository({}),
         work_dir=tmp_path,
     )
 
@@ -537,7 +538,7 @@ def test_pipeline_end_to_end_annotation(tmp_path: Path) -> None:
 
     pipeline = load_pipeline_from_yaml(
         pipeline_config,
-        None,  # type: ignore
+        build_inmemory_test_repository({}),
         work_dir=tmp_path,
     )
 

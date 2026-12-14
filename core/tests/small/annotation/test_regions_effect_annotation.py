@@ -7,6 +7,7 @@ import pytest
 from gain.annotation.annotatable import Annotatable, CNVAllele, Position, Region
 from gain.annotation.annotation_config import AnnotationConfigurationError
 from gain.annotation.annotation_factory import load_pipeline_from_yaml
+from gain.annotation.effect_annotator import EffectAnnotatorAdapter
 from gain.genomic_resources.repository import GenomicResourceProtocolRepo
 from gain.genomic_resources.testing import (
     build_filesystem_test_repository,
@@ -209,6 +210,8 @@ def test_promoter_len_reaches_the_effect_engine_as_an_int(
         pipeline_config, fixture_repo, work_dir=tmp_path)
 
     annotator = pipeline.annotators[0]
-    promoter_len = annotator.effect_annotator.promoter_len  # type: ignore
+    assert isinstance(annotator, EffectAnnotatorAdapter)
+    assert annotator.effect_annotator is not None
+    promoter_len = annotator.effect_annotator.promoter_len
     assert promoter_len == 100
     assert isinstance(promoter_len, int)

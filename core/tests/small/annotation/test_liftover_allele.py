@@ -868,6 +868,7 @@ def test_liftover_allele_none_allele(
 
 def test_basic_liftover_allele_coordinates_none(
     liftover_grr_fixture: GenomicResourceRepo,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     res = liftover_grr_fixture.get_resource("liftover_chain")
     liftover_chain = build_liftover_chain_from_resource(res).open()
@@ -881,8 +882,9 @@ def test_basic_liftover_allele_coordinates_none(
     target_genome = build_reference_genome_from_resource(res).open()
     assert target_genome is not None
 
-    liftover_chain.convert_coordinate = MagicMock(  # type: ignore
-        return_value=None)
+    convert_coordinate = MagicMock(return_value=None)
+    monkeypatch.setattr(
+        liftover_chain, "convert_coordinate", convert_coordinate)
 
     chrom = "chrFoo"
     pos = 1000
@@ -895,7 +897,7 @@ def test_basic_liftover_allele_coordinates_none(
     )
 
     assert result is None
-    liftover_chain.convert_coordinate.assert_called_once_with(chrom, pos)
+    convert_coordinate.assert_called_once_with(chrom, pos)
 
 
 def test_liftover_variant_allele_none(
