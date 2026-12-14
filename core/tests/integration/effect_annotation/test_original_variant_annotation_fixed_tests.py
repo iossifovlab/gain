@@ -24,7 +24,7 @@ def test_chr12_130827138_del_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "PIWIL1"
     assert effects_sorted[0].transcript_id == "NM_001190971_1"
@@ -75,7 +75,7 @@ def test_chr1_95712170_del_var(
 
     assert len(effects) == 7
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "RWDD3"
     assert effects_sorted[0].transcript_id == "NM_001128142_1"
@@ -195,7 +195,7 @@ def test_chr1_156786466_ins_var(
 
     assert len(effects) == 5
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "NTRK1"
     assert effects_sorted[0].transcript_id == "NM_001007792_1"
@@ -280,7 +280,7 @@ def test_chr1_21050866_del_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "SH2D5"
     assert effects_sorted[0].transcript_id == "NM_001103160_1"
@@ -377,7 +377,7 @@ def test_chr13_21729291_ins_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "SKA3"
     assert effects_sorted[0].transcript_id == "NM_001166017_1"
@@ -420,7 +420,7 @@ def test_chr12_93792633_ins_var(
 
     assert len(effects) == 4
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "NUDT4"
     assert effects_sorted[0].transcript_id == "NM_019094_1"
@@ -477,7 +477,7 @@ def test_chr17_4086688_del_var(
 
     assert len(effects) == 3
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "ANKFY1"
     assert effects_sorted[0].transcript_id == "NM_001257999_1"
@@ -529,7 +529,7 @@ def test_chr21_11049623_sub_var(
 
     assert len(effects) == 4
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "BAGE4"
     assert effects_sorted[0].transcript_id == "NM_181704_1"
@@ -598,7 +598,7 @@ def test_chr1_71530819_del_var(
 
     assert len(effects) == 3
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "ZRANB2"
     assert effects_sorted[0].transcript_id == "NM_005455_1"
@@ -650,7 +650,7 @@ def test_chr1_43917074_del_var(
 
     assert len(effects) == 4
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "HYI"
     assert effects_sorted[0].transcript_id == "NM_001190880_1"
@@ -715,7 +715,7 @@ def test_chr1_1653031_del_var(
 
     assert len(effects) == 8
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "CDK11A"
     assert effects_sorted[0].transcript_id == "NM_024011_1"
@@ -840,7 +840,7 @@ def test_chr3_56627768_del_var(
 
     assert len(effects) == 3
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "CCDC66"
     assert effects_sorted[0].transcript_id == "NM_001012506_1"
@@ -891,7 +891,7 @@ def test_chr3_172538026_del_var(
 
     assert len(effects) == 3
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "ECT2"
     assert effects_sorted[0].transcript_id == "NM_001258315_1"
@@ -930,7 +930,7 @@ def test_chr1_29447418_ins_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "TMEM200B"
     assert effects_sorted[0].transcript_id == "NM_001003682_1"
@@ -1001,7 +1001,7 @@ def test_chr10_104629323_del_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "AS3MT"
     assert effects_sorted[0].transcript_id == "NM_020682_1"
@@ -1116,7 +1116,7 @@ def test_chr6_109954111_del_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "AK9"
     assert effects_sorted[0].transcript_id == "NM_001145128_1"
@@ -1174,7 +1174,7 @@ def test_chr1_115316880_del_var(
 
     assert len(effects) == 4
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "SIKE1"
     assert effects_sorted[0].transcript_id == "NM_001102396_1"
@@ -1221,7 +1221,7 @@ def test_chr2_47630333_ins_var(
     assert len(effects) == 2
 
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "MSH2"
     assert effects_sorted[0].transcript_id == "NM_000251_1"
@@ -1252,7 +1252,7 @@ def test_chr2_32853362_ins_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "TTC27"
     assert effects_sorted[0].transcript_id == "NM_001193509_1"
@@ -1283,7 +1283,7 @@ def test_chr20_44518889_ins_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "NEURL2"
     assert effects_sorted[0].transcript_id == "NM_001278535_1"
@@ -1330,7 +1330,7 @@ def test_chr1_17313765_ins_var(
 
     assert len(effects) == 3
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "ATP13A2"
     assert effects_sorted[0].transcript_id == "NM_001141973_1"
@@ -1386,7 +1386,7 @@ def test_chr1_906785_ins_var(
     assert len(effects) == 2
 
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "PLEKHN1"
     assert effects_sorted[0].transcript_id == "NM_001160184_1"
@@ -1413,7 +1413,7 @@ def test_chr1_45446840_ins_var(
 
     assert len(effects) == 3
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "EIF2B3"
     assert effects_sorted[0].transcript_id == "NM_001166588_1"
@@ -1471,7 +1471,7 @@ def test_chr1_47775990_del_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "STIL"
     assert effects_sorted[0].transcript_id == "NM_001048166_1"
@@ -1525,7 +1525,7 @@ def test_chr11_128868319_ins_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "ARHGAP32"
     assert effects_sorted[0].transcript_id == "NM_001142685_1"
@@ -1619,7 +1619,7 @@ def test_chr1_11740658_ins_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "MAD2L2"
     assert effects_sorted[0].transcript_id == "NM_001127325_1"
@@ -1692,7 +1692,7 @@ def test_chr1_26158517_ins_var(
 
     assert len(effects) == 4
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "MTFR1L"
     assert effects_sorted[0].transcript_id == "NM_001099625_1"
@@ -1779,7 +1779,7 @@ def test_chr1_44686290_ins_var(
 
     assert len(effects) == 3
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "DMAP1"
     assert effects_sorted[0].transcript_id == "NM_001034023_1"
@@ -1821,7 +1821,7 @@ def test_chr1_26142208_ins_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "SEPN1"
     assert effects_sorted[0].transcript_id == "NM_020451_1"
@@ -1894,7 +1894,7 @@ def test_chr1_20440608_ins_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "PLA2G2D"
     assert effects_sorted[0].transcript_id == "NM_001271814_1"
@@ -1968,7 +1968,7 @@ def test_chr13_21729290_ins_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "SKA3"
     assert effects_sorted[0].transcript_id == "NM_001166017_1"

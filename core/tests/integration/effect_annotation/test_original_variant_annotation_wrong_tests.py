@@ -51,7 +51,7 @@ def test_chr1_802610_867930_cnv_var(
     )
     assert len(effects) == 3
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "SAMD11"
     assert effects_sorted[0].transcript_id == "NM_152486_1"
