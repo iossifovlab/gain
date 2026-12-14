@@ -33,7 +33,7 @@ from gain.genomic_resources.resource_implementation import (
 )
 from gain.genomic_resources.testing import build_inmemory_test_repository
 
-from .resource_config_harness import assert_both_paths_agree
+from .resource_config_harness import assert_normalizes_to, assert_refused
 
 A_RESOURCE_ID = "scores/phastcons"
 
@@ -169,14 +169,18 @@ def _column_key_pairs() -> list[Any]:
 
 
 def _single_column_keys() -> list[Any]:
-    """Return a row for each column key alone, in each place."""
+    """Return a valid row for each column key alone, in each place."""
     rows = []
     for key, value in COLUMN_KEYS.items():
         rows.append(pytest.param(
-            _with_score(id="s", **{key: value}), id=f"score-{key}-alone"))
+            _with_score(id="s", **{key: value}),
+            {"table": {"filename": "data.tsv.gz"},
+             "scores": [{"id": "s", key: value}]},
+            id=f"score-{key}-alone"))
         rows.extend(
             pytest.param(
                 _with_table(**{block: {key: value}}),
+                {"table": {"filename": "data.tsv.gz", block: {key: value}}},
                 id=f"{block}-{key}-alone")
             for block in COLUMN_BLOCKS)
     return rows
@@ -195,13 +199,26 @@ def _chrom_mapping_pairs() -> list[Any]:
 
 
 def _registered_aggregators() -> list[Any]:
-    return [
-        pytest.param(
-            _with_aggregator(
-                f"{name}(, )" if aggregator_class.parametrized else name),
-            id=f"aggregator-{name}")
-        for name, aggregator_class in AGGREGATOR_CLASS_DICT.items()
-    ]
+    """Return a valid row for each registered aggregator."""
+    rows = []
+    for name, aggregator_class in AGGREGATOR_CLASS_DICT.items():
+        aggregator = f"{name}(, )" if aggregator_class.parametrized else name
+        rows.append(pytest.param(
+            _with_aggregator(aggregator),
+            {"table": {"filename": "data.tsv.gz"},
+             "scores": [
+                 {"id": "s", "column_name": "s", "aggregator": aggregator}]},
+            id=f"aggregator-{name}"))
+    return rows
+
+
+def _an_aggregator_row(aggregator: str, row_id: str) -> Any:
+    return pytest.param(
+        _with_aggregator(aggregator),
+        {"table": {"filename": "data.tsv.gz"},
+         "scores": [
+             {"id": "s", "column_name": "s", "aggregator": aggregator}]},
+        id=row_id)
 
 
 def _without_table() -> dict[str, Any]:
@@ -210,23 +227,162 @@ def _without_table() -> dict[str, Any]:
     return config
 
 
-CONFIGS = [
-    pytest.param(_a_score_config(), id="minimal"),
-    pytest.param(_every_key(), id="every-key"),
-    *_single_column_keys(),
-    *_column_key_pairs(),
-    *[
-        pytest.param(
-            _with_table(chrom_mapping={key: value}),
-            id=f"chrom-mapping-{key}-alone")
-        for key, value in CHROM_MAPPING_KEYS.items()
-    ],
-    *_chrom_mapping_pairs(),
-    *_registered_aggregators(),
-    pytest.param(_with_aggregator("join(, )"), id="aggregator-join-comma"),
-    pytest.param(_with_aggregator("join()"), id="aggregator-join-empty"),
+#: The configs that each kind accepts, and the normalized config of each.
+#: The allele score also fills ``merge_vcf_scores`` (ADR 0046, decision 13).
+VALID = [
     pytest.param(
-        _with_aggregator("join(a)(b)"), id="aggregator-join-twice"),
+        _a_score_config(), {"table": {"filename": "data.tsv.gz"}},
+        id="minimal"),
+    pytest.param(
+        _every_key(),
+        {
+            "type": "position_score",
+            "meta": {
+                "description": "A score.",
+                "labels": {"reference_genome": "hg38"},
+            },
+            "table": {
+                "filename": "data.tsv.gz",
+                "index_filename": "data.tsv.gz.tbi",
+                "zero_based": True,
+                "desc": "The table.",
+                "format": "tabix",
+                "header_mode": "list",
+                "header": ["chrom", "pos_begin", "pos_end", "score"],
+                "chrom": {"column_name": "chrom"},
+                "pos_begin": {"index": 1},
+                "pos_end": {"column_index": 2},
+                "chrom_mapping": {"add_prefix": "chr"},
+                "fetch_size": 1,
+                "buffer_fetch_size": 1,
+                "use_buffered_threshold": 0,
+            },
+            "scores": [
+                {
+                    "id": "s1",
+                    "name": "score",
+                    "type": "float",
+                    "desc": "The score.",
+                    "na_values": ["NA", "."],
+                    "large_values_desc": "large",
+                    "small_values_desc": "small",
+                    "histogram": {
+                        "type": "number",
+                        "plot_function": "plot.py",
+                        "number_of_bins": 100,
+                        "view_range": {"min": 0, "max": 1.5},
+                        "x_log_scale": True,
+                        "y_log_scale": False,
+                        "x_min_log": 0.001,
+                    },
+                    "aggregator": "max",
+                },
+                {"id": "s2", "index": 4},
+                {"id": "s3", "column_index": 5},
+                {"id": "s4", "column_name": "s4"},
+            ],
+            "default_annotation": [{"source": "s1"}],
+        },
+        id="every-key"),
+    *_single_column_keys(),
+    pytest.param(
+        _with_table(chrom_mapping={"filename": "mapping.txt"}),
+        {"table": {
+            "filename": "data.tsv.gz",
+            "chrom_mapping": {"filename": "mapping.txt"}}},
+        id="chrom-mapping-filename-alone"),
+    pytest.param(
+        _with_table(chrom_mapping={"add_prefix": "chr"}),
+        {"table": {
+            "filename": "data.tsv.gz",
+            "chrom_mapping": {"add_prefix": "chr"}}},
+        id="chrom-mapping-add_prefix-alone"),
+    pytest.param(
+        _with_table(chrom_mapping={"del_prefix": "chr"}),
+        {"table": {
+            "filename": "data.tsv.gz",
+            "chrom_mapping": {"del_prefix": "chr"}}},
+        id="chrom-mapping-del_prefix-alone"),
+    *_registered_aggregators(),
+    _an_aggregator_row("join(, )", "aggregator-join-comma"),
+    _an_aggregator_row("join()", "aggregator-join-empty"),
+    _an_aggregator_row("join(a)(b)", "aggregator-join-twice"),
+    pytest.param(
+        _with_score(id="s", na_values="-1"),
+        {"table": {"filename": "data.tsv.gz"},
+         "scores": [{"id": "s", "na_values": "-1"}]},
+        id="na-values-string"),
+    pytest.param(
+        _with_score(id="s", na_values=["-1", "NA"]),
+        {"table": {"filename": "data.tsv.gz"},
+         "scores": [{"id": "s", "na_values": ["-1", "NA"]}]},
+        id="na-values-list"),
+    pytest.param(
+        _with_table(header="chrom pos score"),
+        {"table": {"filename": "data.tsv.gz", "header": "chrom pos score"}},
+        id="header-string"),
+    pytest.param(
+        _with_table(header=["chrom", "pos", "score"]),
+        {"table": {
+            "filename": "data.tsv.gz",
+            "header": ["chrom", "pos", "score"]}},
+        id="header-list"),
+    pytest.param(
+        _a_score_config(default_annotation={"unknown": {"x": 1}, 5: None}),
+        {"table": {"filename": "data.tsv.gz"},
+         "default_annotation": {"unknown": {"x": 1}, 5: None}},
+        id="default-annotation-dict-unknown-keys"),
+    pytest.param(
+        _a_score_config(default_annotation=[{"source": "s"}]),
+        {"table": {"filename": "data.tsv.gz"},
+         "default_annotation": [{"source": "s"}]},
+        id="default-annotation-list"),
+    pytest.param(
+        _with_score(
+            id="s", histogram=copy.deepcopy(FULL_HISTOGRAMS["number"])),
+        {"table": {"filename": "data.tsv.gz"},
+         "scores": [{"id": "s", "histogram": {
+             "type": "number",
+             "plot_function": "plot.py",
+             "number_of_bins": 100,
+             "view_range": {"min": 0, "max": 1.5},
+             "x_log_scale": True,
+             "y_log_scale": False,
+             "x_min_log": 0.001}}]},
+        id="number-histogram"),
+    pytest.param(
+        _with_score(
+            id="s",
+            histogram=copy.deepcopy(FULL_HISTOGRAMS["categorical"])),
+        {"table": {"filename": "data.tsv.gz"},
+         "scores": [{"id": "s", "histogram": {
+             "type": "categorical",
+             "plot_function": "plot.py",
+             "y_log_scale": True,
+             "x_min_log": 1,
+             "label_rotation": 90,
+             "value_order": ["low", 2, "high"],
+             "displayed_values_count": 10,
+             "displayed_values_percent": 50.0}}]},
+        id="categorical-histogram"),
+    pytest.param(
+        _with_score(id="s", histogram=copy.deepcopy(FULL_HISTOGRAMS["null"])),
+        {"table": {"filename": "data.tsv.gz"},
+         "scores": [{"id": "s", "histogram": {
+             "type": "null",
+             "plot_function": "plot.py",
+             "reason": "No histogram for this score."}}]},
+        id="null-histogram"),
+    pytest.param(
+        _a_score_config(scores=[]),
+        {"table": {"filename": "data.tsv.gz"}, "scores": []},
+        id="scores-empty"),
+]
+
+#: The configs that each kind refuses.
+REFUSED = [
+    *_column_key_pairs(),
+    *_chrom_mapping_pairs(),
     pytest.param(_with_aggregator("join"), id="aggregator-bare-join"),
     pytest.param(_with_aggregator("count()"), id="aggregator-count-empty"),
     pytest.param(
@@ -251,22 +407,9 @@ CONFIGS = [
         id="use-buffered-threshold-minus-1"),
     pytest.param(_with_table(fetch_size=1.5), id="fetch-size-float"),
     pytest.param(_with_table(fetch_size="10"), id="fetch-size-string"),
-    pytest.param(
-        _with_score(id="s", na_values="-1"), id="na-values-string"),
-    pytest.param(
-        _with_score(id="s", na_values=["-1", "NA"]), id="na-values-list"),
     pytest.param(_with_score(id="s", na_values=-1), id="na-values-int"),
-    pytest.param(_with_table(header="chrom pos score"), id="header-string"),
-    pytest.param(
-        _with_table(header=["chrom", "pos", "score"]), id="header-list"),
     pytest.param(_with_table(header=5), id="header-int"),
     pytest.param(_with_table(zero_based=1), id="zero-based-int"),
-    pytest.param(
-        _a_score_config(default_annotation={"unknown": {"x": 1}, 5: None}),
-        id="default-annotation-dict-unknown-keys"),
-    pytest.param(
-        _a_score_config(default_annotation=[{"source": "s"}]),
-        id="default-annotation-list"),
     pytest.param(
         _a_score_config(default_annotation="s"),
         id="default-annotation-string"),
@@ -277,16 +420,9 @@ CONFIGS = [
         id="unknown-column-block-key"),
     pytest.param(
         _with_score(id="s", unknown=1), id="unknown-score-key"),
-    *[
-        pytest.param(
-            _with_score(id="s", histogram=copy.deepcopy(histogram)),
-            id=f"{hist_type}-histogram")
-        for hist_type, histogram in FULL_HISTOGRAMS.items()
-    ],
     pytest.param(
         _with_score(id="s", histogram={"type": "null", "number_of_bins": 5}),
         id="histogram-key-under-the-wrong-type"),
-    pytest.param(_a_score_config(scores=[]), id="scores-empty"),
     pytest.param(_a_score_config(scores=None), id="scores-null"),
     pytest.param(_a_score_config(scores=["s"]), id="score-string"),
     pytest.param(_with_table(chrom=None), id="column-block-null"),
@@ -347,14 +483,28 @@ def test_the_kind_declares_a_resource_config_model(
     assert kind.resource_config_model is not None
 
 
-@pytest.mark.parametrize("config", CONFIGS)
+@pytest.mark.parametrize(("config", "expected"), VALID)
 @pytest.mark.parametrize("kind", KINDS)
-def test_both_paths_agree_on_a_score_config(
+def test_the_model_normalizes_a_score_config(
+    kind: type[ResourceConfigValidationMixin],
+    config: dict[str, Any],
+    expected: dict[str, Any],
+    a_resource: GenomicResource,
+) -> None:
+    if kind is AlleleScore:
+        expected = {**expected, "merge_vcf_scores": False}
+
+    assert_normalizes_to(kind, config, expected, a_resource)
+
+
+@pytest.mark.parametrize("config", REFUSED)
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_model_refuses_a_score_config(
     kind: type[ResourceConfigValidationMixin],
     config: dict[str, Any],
     a_resource: GenomicResource,
 ) -> None:
-    assert_both_paths_agree(kind, config, a_resource)
+    assert_refused(kind, config, a_resource)
 
 
 def _assert_only_the_schema_accepts(

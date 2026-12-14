@@ -14,7 +14,7 @@ from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
 from gain.genomic_resources.testing import build_inmemory_test_repository
 
-from .resource_config_harness import assert_both_paths_agree
+from .resource_config_harness import assert_normalizes_to, assert_refused
 
 A_RESOURCE_ID = "chains/hg19_to_hg38"
 
@@ -33,35 +33,81 @@ def _without(key: str) -> dict[str, Any]:
 
 
 VALID = [
-    pytest.param(_a_chain(), id="no-chrom-prefix"),
-    pytest.param(_a_chain(chrom_prefix=None), id="chrom-prefix-null"),
+    pytest.param(
+        _a_chain(),
+        {"type": "liftover_chain", "filename": "chain.gz"},
+        id="no-chrom-prefix"),
+    pytest.param(
+        _a_chain(chrom_prefix=None),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "chrom_prefix": None},
+        id="chrom-prefix-null"),
     pytest.param(
         _a_chain(chrom_prefix={"variant_coordinates": _COORDINATES}),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "chrom_prefix": {"variant_coordinates": {
+             "del_prefix": "chr", "add_prefix": "Chr"}}},
         id="chrom-prefix-variant-coordinates-only"),
     pytest.param(
         _a_chain(chrom_prefix={
             "variant_coordinates": {"del_prefix": "chr"},
             "target_coordinates": {"add_prefix": "chr"},
         }),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "chrom_prefix": {
+             "variant_coordinates": {"del_prefix": "chr"},
+             "target_coordinates": {"add_prefix": "chr"}}},
         id="chrom-prefix-both-sides"),
-    pytest.param(_a_chain(meta={"labels": None}), id="meta-labels-null"),
+    pytest.param(
+        _a_chain(meta={"labels": None}),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "meta": {"labels": None}},
+        id="meta-labels-null"),
     pytest.param(
         _a_chain(meta={
             "description": "A chain.",
             "labels": {"source_genome": "hg19", 2024: "release"},
         }),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "meta": {
+             "description": "A chain.",
+             "labels": {"source_genome": "hg19", 2024: "release"}}},
         id="meta-description-and-labels"),
-    pytest.param(_without("type"), id="no-type"),
-    pytest.param(_a_chain(), id="no-meta"),
+    pytest.param(
+        _without("type"), {"filename": "chain.gz"}, id="no-type"),
+    pytest.param(
+        _a_chain(),
+        {"type": "liftover_chain", "filename": "chain.gz"},
+        id="no-meta"),
     pytest.param(
         _a_chain(meta={"summary": "A chain.", "extra": {"x": [1]}}),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "meta": {"summary": "A chain.", "extra": {"x": [1]}}},
         id="meta-unknown-key"),
-    pytest.param(_a_chain(meta={2024: "release"}), id="meta-int-key"),
-    pytest.param(_a_chain(meta={None: "x"}), id="meta-null-key"),
-    pytest.param(_a_chain(meta={1.5: "x"}), id="meta-float-key"),
-    pytest.param(_a_chain(meta={True: "x"}), id="meta-bool-key"),
+    pytest.param(
+        _a_chain(meta={2024: "release"}),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "meta": {2024: "release"}},
+        id="meta-int-key"),
+    pytest.param(
+        _a_chain(meta={None: "x"}),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "meta": {None: "x"}},
+        id="meta-null-key"),
+    pytest.param(
+        _a_chain(meta={1.5: "x"}),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "meta": {1.5: "x"}},
+        id="meta-float-key"),
+    pytest.param(
+        _a_chain(meta={True: "x"}),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "meta": {True: "x"}},
+        id="meta-bool-key"),
     pytest.param(
         _a_chain(meta={"description": "A chain.", 2024: "release"}),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "meta": {"description": "A chain.", 2024: "release"}},
         id="meta-description-and-int-key"),
 ]
 
@@ -118,9 +164,18 @@ def test_the_chain_declares_a_resource_config_model() -> None:
     assert LiftoverChain.resource_config_model is not None
 
 
-@pytest.mark.parametrize("config", [*VALID, *REFUSED])
-def test_both_paths_agree_on_a_liftover_chain_config(
+@pytest.mark.parametrize(("config", "expected"), VALID)
+def test_the_model_normalizes_a_liftover_chain_config(
+    config: dict[str, Any],
+    expected: dict[str, Any],
+    a_resource: GenomicResource,
+) -> None:
+    assert_normalizes_to(LiftoverChain, config, expected, a_resource)
+
+
+@pytest.mark.parametrize("config", REFUSED)
+def test_the_model_refuses_a_liftover_chain_config(
     config: dict[str, Any],
     a_resource: GenomicResource,
 ) -> None:
-    assert_both_paths_agree(LiftoverChain, config, a_resource)
+    assert_refused(LiftoverChain, config, a_resource)
