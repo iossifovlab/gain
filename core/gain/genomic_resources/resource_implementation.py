@@ -921,10 +921,11 @@ class ResourceConfigValidationMixin:
     resource_config_model: ClassVar[type[BaseModel] | None] = None
 
     @staticmethod
-    @abstractmethod
     def get_schema() -> dict:
-        """Return schema to be used for config validation."""
-        raise NotImplementedError
+        """Return the cerberus schema of a class with no config model."""
+        raise TypeError(
+            "the class declares neither a resource_config_model "
+            "nor a get_schema()")
 
     @classmethod
     def validate_and_normalize_schema(
