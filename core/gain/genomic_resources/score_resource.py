@@ -132,11 +132,6 @@ class ScoreResource[ScoreDefT: ScoreDef](ResourceConfigValidationMixin):
     lifted here -- see the module docstring and the API-surface guard test.
     """
 
-    # An abstract intermediate base: it is never instantiated directly, and
-    # the abstract ``get_schema`` inherited from ResourceConfigValidationMixin
-    # is provided by each concrete family (GenomicScore, GeneScore), not here.
-    # pylint: disable=abstract-method
-
     resource: GenomicResource
     config: dict[str, Any]
     score_definitions: dict[str, ScoreDefT]
