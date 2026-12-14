@@ -99,6 +99,7 @@ def test_lru_pipeline_cache_uses_executor(
 ) -> None:
     lru_cache = LRUPipelineCache(test_grr, 2)
     execute_spy = mocker.spy(lru_cache._load_executor, "execute")
+    build_spy = mocker.spy(LRUPipelineCache, "_load_pipeline_raw")
 
     assert len(lru_cache._cache) == 0  # pylint: disable=protected-access
 
@@ -108,10 +109,17 @@ def test_lru_pipeline_cache_uses_executor(
     assert len(execute_spy.call_args_list) == 1
     call_args = execute_spy.call_args_list[0]
     assert call_args[0][0] == \
-        lru_cache._load_pipeline_raw  # pylint: disable=comparison-with-callable
+        lru_cache._timed_load_pipeline_raw  # pylint: disable=comparison-with-callable
     assert call_args[1]["raw"] == \
         "- position_score: scores/pos1"
     assert call_args[1]["grr"] == test_grr
+
+    lru_cache.get_pipeline_future("pipeline1").result(timeout=30)
+    build_spy.assert_called_once_with(
+        raw="- position_score: scores/pos1",
+        grr=test_grr,
+        pipeline_id="pipeline1",
+    )
 
 
 def test_lru_pipeline_cache_basic_sources(

@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 import logging
+import math
 import os
 import pathlib
 import socket
@@ -96,6 +97,25 @@ def _parse_ttl_hours(raw: str, default: int = 24) -> int:
 
 ANONYMOUS_JOB_TTL_HOURS = _parse_ttl_hours(
     os.environ.get("GPFWA_ANONYMOUS_JOB_TTL_HOURS", "24"))
+
+
+# Seconds a pipeline build may run on its loader thread before the build,
+# when it ends, logs one warning through ``zulip_logger()``. The wait in the
+# queue of the loader pool is not counted. 0 or a negative value turns the
+# warning off. A value that is not a finite number gives the default, so a
+# typo cannot stop the settings import.
+def _parse_build_warn_seconds(raw: str, default: float = 60.0) -> float:
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    if not math.isfinite(value):
+        return default
+    return value
+
+
+PIPELINE_BUILD_WARN_SECONDS = _parse_build_warn_seconds(
+    os.environ.get("GPFWA_PIPELINE_BUILD_WARN_SECONDS", "60"))
 
 
 # Number of reverse proxies in front of this application, i.e. how many
