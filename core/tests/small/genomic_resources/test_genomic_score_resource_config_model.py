@@ -196,16 +196,11 @@ def _chrom_mapping_pairs() -> list[Any]:
 
 def _registered_aggregators() -> list[Any]:
     """Return a valid row for each registered aggregator."""
-    rows = []
-    for name, aggregator_class in AGGREGATOR_CLASS_DICT.items():
-        aggregator = f"{name}(, )" if aggregator_class.parametrized else name
-        rows.append(pytest.param(
-            _with_aggregator(aggregator),
-            {"table": {"filename": "data.tsv.gz"},
-             "scores": [
-                 {"id": "s", "column_name": "s", "aggregator": aggregator}]},
-            id=f"aggregator-{name}"))
-    return rows
+    return [
+        _an_aggregator_row(
+            f"{name}(, )" if aggregator_class.parametrized else name,
+            f"aggregator-{name}")
+        for name, aggregator_class in AGGREGATOR_CLASS_DICT.items()]
 
 
 def _an_aggregator_row(aggregator: str, row_id: str) -> Any:
