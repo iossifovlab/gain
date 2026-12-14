@@ -25,6 +25,8 @@ can actually build is pinned from the score's side, at the higher
 """
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from gain.genomic_resources.genomic_position_table.table import PayloadKind
 from gain.genomic_resources.genomic_scores.value_extraction import (
@@ -55,17 +57,19 @@ class _UndeclaredTable:
 
 
 def test_a_table_that_has_not_declared_its_payload_kind_is_refused() -> None:
+    table: Any = _UndeclaredTable()
     with pytest.raises(AttributeError, match="payload_kind"):
         select_value_extractor(
             score_definitions={},
-            table=_UndeclaredTable(),  # type: ignore[arg-type]
+            table=table,
         )
 
 
 def test_a_row_table_is_routed_on_its_kind_alone() -> None:
+    table: Any = _RowTable()
     extractor = select_value_extractor(
         score_definitions={},
-        table=_RowTable(),  # type: ignore[arg-type]
+        table=table,
     )
 
     assert extractor is extract_column_value

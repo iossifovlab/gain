@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import pathlib
 import textwrap
+from collections.abc import Callable
 
 import pytest
 import pytest_mock
@@ -344,7 +345,7 @@ def test_a_closed_table_refuses_the_contigs_it_derived_while_open(
     pytest.param(_a_mapped_vcf_table, id="vcf"),
 ])
 def test_a_never_opened_table_refuses_its_contigs_as_the_base_class_does(
-    build: object,
+    build: Callable[[pathlib.Path], GenomicPositionTable],
     tmp_path: pathlib.Path,
 ) -> None:
     """One refusal, from the base class, on the backends that used to have two.
@@ -363,7 +364,7 @@ def test_a_never_opened_table_refuses_its_contigs_as_the_base_class_does(
     this through and hand back the FILE's contigs -- unmapped -- where an open
     table answers in reference space (gain#358).
     """
-    table = build(tmp_path)  # type: ignore[operator]
+    table = build(tmp_path)
 
     with pytest.raises(ValueError, match="genomic table not open"):
         table.get_chromosomes()

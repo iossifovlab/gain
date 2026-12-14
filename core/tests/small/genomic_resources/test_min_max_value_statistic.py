@@ -39,7 +39,9 @@ def test_min_max_value_still_skips_none_after_the_refusal_is_stated() -> None:
 @pytest.mark.parametrize("value", [
     np.float32(3.0), np.float64(3.0), np.True_, True, 3,
 ])
-def test_min_max_value_folds_every_numeric_flavour(value: object) -> None:
+def test_min_max_value_folds_every_numeric_flavour(
+    value: float | np.generic,
+) -> None:
     """Refusing non-numbers must not refuse numpy's numeric scalars.
 
     ``np.float32`` is not a ``float`` and ``np.bool_`` is not an
@@ -50,7 +52,7 @@ def test_min_max_value_folds_every_numeric_flavour(value: object) -> None:
     """
     min_max_value = MinMaxValue("test_score", 5, 10)
 
-    min_max_value.add_value(value)  # type: ignore[arg-type]
+    min_max_value.add_value(value)
 
     assert min_max_value.min == value
 

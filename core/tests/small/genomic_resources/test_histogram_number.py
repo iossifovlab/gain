@@ -442,10 +442,10 @@ def test_default_histogram_conf_for_a_number_has_no_view_range() -> None:
 
 def test_default_histogram_conf_refuses_an_unknown_keyword() -> None:
     # An undeclared keyword is refused, not swallowed into a default.
+    unknown: dict[str, Any] = {"min_max": MinMaxValue("score", 0, 1)}
     with pytest.raises(TypeError, match="min_max"):
         build_default_histogram_conf(  # pylint: disable=unexpected-keyword-arg
-            "float",
-            min_max=MinMaxValue("score", 0, 1))  # type: ignore[call-arg]
+            "float", **unknown)
 
 
 def test_number_histogram_log_scale_without_x_min_log_raises() -> None:

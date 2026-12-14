@@ -9,6 +9,7 @@ method it cannot honour.
 # pylint: disable=C0116,W0212,W0621
 import pathlib
 from collections.abc import Iterator
+from typing import Any
 
 import numpy as np
 import pytest
@@ -19,6 +20,7 @@ from gain.genomic_resources.genomic_position_table.record import (
 from gain.genomic_resources.genomic_scores import (
     AlleleScore,
     PositionScore,
+    RecordArrays,
 )
 from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.testing.bigwig_score_builder import a_bigwig_score
@@ -190,10 +192,12 @@ def test_eligible_scan_uses_the_array_producer_not_the_record_path(
     calls = 0
     original = PositionScore.fetch_region_value_arrays
 
-    def counting_fetch(self: PositionScore, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+    def counting_fetch(
+        self: PositionScore, *args: Any, **kwargs: Any,
+    ) -> Iterator[RecordArrays]:
         nonlocal calls
         calls += 1
-        return original(self, *args, **kwargs)  # type: ignore[arg-type]
+        return original(self, *args, **kwargs)
 
     monkeypatch.setattr(
         PositionScore, "fetch_region_value_arrays", counting_fetch)

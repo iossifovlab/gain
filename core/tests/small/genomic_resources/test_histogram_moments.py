@@ -3,6 +3,7 @@
 bars, and the ``count`` / ``mean`` / ``std`` read off them (gain#1589)."""
 import json
 import logging
+from typing import Any
 
 import numpy as np
 import pytest
@@ -109,7 +110,8 @@ def test_a_numpy_weight_still_serializes() -> None:
     # absorb a numpy int, and the stored accumulators must too.
     hist = NumberHistogram(_a_config())
     # The numpy count is outside the declared ``int`` on purpose.
-    hist.add_value(2.0, np.int64(3))  # type: ignore[arg-type]
+    count: Any = np.int64(3)
+    hist.add_value(2.0, count)
 
     stored = json.loads(hist.serialize())
 

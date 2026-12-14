@@ -343,10 +343,13 @@ def test_repo_repair_keeps_the_traceback_recoverable_at_debug(
         if record.levelno == logging.DEBUG and record.exc_info is not None
     ]
     assert with_traceback
+    errors = [
+        record.exc_info[1] for record in with_traceback if record.exc_info
+    ]
     assert any(
-        isinstance(record.exc_info[1], ValueError)  # type: ignore[index]
-        and "header_mode: none" in str(record.exc_info[1])  # type: ignore
-        for record in with_traceback
+        isinstance(error, ValueError)
+        and "header_mode: none" in str(error)
+        for error in errors
     )
 
 

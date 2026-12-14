@@ -184,7 +184,9 @@ _GET_PARSER_CASES = [
 
 
 @pytest.mark.parametrize("format_name,expected_parser", _GET_PARSER_CASES)
-def test_get_parser(format_name: str, expected_parser) -> None:  # type: ignore
+def test_get_parser(
+    format_name: str, expected_parser: Callable[..., Any],
+) -> None:
     """Test get_parser returns correct parser for supported formats."""
     parser = get_parser(format_name)
     assert parser is expected_parser

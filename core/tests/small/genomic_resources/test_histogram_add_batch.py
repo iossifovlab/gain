@@ -1,5 +1,6 @@
 # pylint: disable=C0114,C0116,W0212
 import numpy as np
+import pytest
 from gain.genomic_resources.histogram import (
     NumberHistogram,
     NumberHistogramConfig,
@@ -223,7 +224,9 @@ def test_add_batch_weighted_counts_use_int64() -> None:
     assert batched.bars[5] == 5_000_000_000
 
 
-def test_add_batch_log_scale_is_vectorized_not_a_per_value_loop() -> None:
+def test_add_batch_log_scale_is_vectorized_not_a_per_value_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The log path must not fall back to looping ``add_value``.
 
     Equivalence alone cannot catch a regression here: a fallback that calls
@@ -245,12 +248,9 @@ def test_add_batch_log_scale_is_vectorized_not_a_per_value_loop() -> None:
         calls += 1
         original(self, value, count)
 
-    NumberHistogram.add_value = counting_add_value  # type: ignore[method-assign]
-    try:
-        hist.add_batch(
-            np.array([0.05, 0.5, 10.0, 1000.0]), np.array([1, 2, 3, 4]))
-    finally:
-        NumberHistogram.add_value = original  # type: ignore[method-assign]
+    monkeypatch.setattr(NumberHistogram, "add_value", counting_add_value)
+    hist.add_batch(
+        np.array([0.05, 0.5, 10.0, 1000.0]), np.array([1, 2, 3, 4]))
 
     assert calls == 0, f"add_batch fell back to {calls} add_value calls"
 

@@ -1,5 +1,6 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613
 import pathlib
+from typing import Any
 
 import pytest
 from gain.genomic_resources.aggregators import ScoreAggregationQuery
@@ -358,8 +359,9 @@ def test_the_region_read_drops_the_alleles_the_filter_rejects(
             score_filter=score_filter)
 
     # ``pytest.approx`` stands in for a score value on purpose.
+    freq: Any = pytest.approx(0.2)
     assert aggregate == AlleleAggregate(
-        values=([pytest.approx(0.2)],),  # type: ignore[list-item]
+        values=([freq],),
         allele_keys=("1:10:A:C",))
 
 

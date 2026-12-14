@@ -131,8 +131,9 @@ def test_a_name_that_stayed_does_not_warn() -> None:
 
 
 def test_an_unknown_name_raises_attribute_error() -> None:
+    unknown_name = "no_such_name"
     with pytest.raises(AttributeError):
-        _ = repository.no_such_name  # type: ignore[attr-defined]
+        getattr(repository, unknown_name)
 
 
 def moved_name_imports(root: pathlib.Path, package: str) -> list[str]:

@@ -90,7 +90,7 @@ import pathlib
 import pkgutil
 import textwrap
 import weakref
-from collections.abc import Sized
+from collections.abc import Callable, Sized
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
@@ -196,7 +196,9 @@ _LIFETIME_BACKENDS = [
 ]
 
 
-def _open_scan_close(build: object, tmp_path: pathlib.Path) -> weakref.ref:
+def _open_scan_close(
+    build: Callable[[pathlib.Path], Backend], tmp_path: pathlib.Path,
+) -> weakref.ref:
     """Run one region task's worth of work, return a ref to its table.
 
     Deliberately the whole cycle a repair task performs -- build, open, scan,
@@ -204,7 +206,7 @@ def _open_scan_close(build: object, tmp_path: pathlib.Path) -> weakref.ref:
     pinned only fire on ``open()`` (``_build_chrom_mapping``) or on the first
     fetch, so a test that never opened one would miss them.
     """
-    score, region = build(tmp_path)  # type: ignore[operator]
+    score, region = build(tmp_path)
     chrom, pos_begin, pos_end = region
     with score.open():
         # exercise the fetch path: some retention is only established once a
@@ -218,7 +220,7 @@ def _open_scan_close(build: object, tmp_path: pathlib.Path) -> weakref.ref:
 
 @pytest.mark.parametrize("build,_score_line", _LIFETIME_BACKENDS)
 def test_a_closed_and_dropped_table_is_collected(
-    build: object,
+    build: Callable[[pathlib.Path], Backend],
     _score_line: object,
     tmp_path: pathlib.Path,
 ) -> None:
@@ -243,7 +245,7 @@ def test_a_closed_and_dropped_table_is_collected(
 
 @pytest.mark.parametrize("build,_score_line", _LIFETIME_BACKENDS)
 def test_tables_do_not_accumulate_over_repeated_open_close_cycles(
-    build: object,
+    build: Callable[[pathlib.Path], Backend],
     _score_line: object,
     tmp_path: pathlib.Path,
 ) -> None:
@@ -723,7 +725,7 @@ def _held(value: object) -> int | None:
 
 @pytest.mark.parametrize("build,_score_line", _LIFETIME_BACKENDS)
 def test_a_closed_table_releases_what_open_established(
-    build: object,
+    build: Callable[[pathlib.Path], Backend],
     _score_line: object,
     tmp_path: pathlib.Path,
 ) -> None:
@@ -772,7 +774,7 @@ def test_a_closed_table_releases_what_open_established(
     ``chrom_mapping`` both stay ``None`` from construction to close, and the
     policy holds for them vacuously.
     """
-    score, region = build(tmp_path)  # type: ignore[operator]
+    score, region = build(tmp_path)
     table = score.table
 
     retained = _retained_after_close(table, region)
@@ -847,12 +849,14 @@ def test_the_release_check_sees_a_field_filled_in_place(
     """
     score, region = _build_bigwig(tmp_path)
     table = score.table
-    table._contig_index = SimpleNamespace()  # type: ignore[attr-defined]
+    # No backend declares the field, so it goes on by name.
+    field = "_contig_index"
+    setattr(table, field, SimpleNamespace())
     real_open = BigWigTable.open
 
     def open_and_pin_the_contigs(self: BigWigTable) -> BigWigTable:
         real_open(self)
-        pinned = self._contig_index  # type: ignore[attr-defined]
+        pinned = getattr(self, field)
         pinned.data = dict(self.chroms)
         return self
 
@@ -945,10 +949,11 @@ def test_a_closed_table_releases_the_header_it_read_off_the_file(
 ])
 @pytest.mark.parametrize("build,_score_line", _LIFETIME_BACKENDS)
 def test_a_failed_open_releases_what_it_had_established(
-    build: object,
+    build: Callable[[pathlib.Path], Backend],
     _score_line: object,
     error: BaseException,
     tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A raise from ``open()``'s setup releases what the open established.
 
@@ -967,7 +972,7 @@ def test_a_failed_open_releases_what_it_had_established(
     ``BaseException`` a dask-cancelled open arrives as; a guard that sees
     only ``Exception`` leaks on it.
     """
-    score, _region = build(tmp_path)  # type: ignore[operator]
+    score, _region = build(tmp_path)
     table = score.table
     constructed = _Constructed(table)
     at_raise: dict[str, object] = {}
@@ -976,7 +981,7 @@ def test_a_failed_open_releases_what_it_had_established(
         at_raise.update(vars(table))
         raise error
 
-    table._build_chrom_mapping = raise_after_snapshot
+    monkeypatch.setattr(table, "_build_chrom_mapping", raise_after_snapshot)
 
     with pytest.raises(type(error)) as raised:
         table.open()
@@ -1002,7 +1007,7 @@ def test_a_failed_open_releases_what_it_had_established(
 
 @pytest.mark.parametrize("build,_score_line", _LIFETIME_BACKENDS)
 def test_an_open_table_answers_its_contigs_out_of_chrom_order(
-    build: object,
+    build: Callable[[pathlib.Path], Backend],
     _score_line: object,
     tmp_path: pathlib.Path,
 ) -> None:
@@ -1034,7 +1039,7 @@ def test_an_open_table_answers_its_contigs_out_of_chrom_order(
     STORED list and that callers must copy before mutating, which is precisely
     the promise that there is no defensive copy between the two.
     """
-    score, _region = build(tmp_path)  # type: ignore[operator]
+    score, _region = build(tmp_path)
     table = score.table
 
     table.open()
@@ -1055,7 +1060,7 @@ def test_an_open_table_answers_its_contigs_out_of_chrom_order(
 
 @pytest.mark.parametrize("build,_score_line", _MAPPED_BACKENDS)
 def test_the_mapped_fixtures_really_build_a_chromosome_map(
-    build: object,
+    build: Callable[[pathlib.Path], Backend],
     _score_line: object,
     tmp_path: pathlib.Path,
 ) -> None:
@@ -1069,7 +1074,7 @@ def test_the_mapped_fixtures_really_build_a_chromosome_map(
     a builder rename, a dropped ``with_chrom_mapping`` -- so the premise is
     asserted rather than assumed.
     """
-    score, region = build(tmp_path)  # type: ignore[operator]
+    score, region = build(tmp_path)
     table = score.table
     with table:
         assert table.chrom_map, "fixture builds no chromosome map"
@@ -1194,7 +1199,7 @@ _MULTI_CONTIG_BACKENDS = [
 
 @pytest.mark.parametrize("build,_score_line", _MULTI_CONTIG_BACKENDS)
 def test_the_multi_contig_fixtures_read_beyond_the_first_contig(
-    build: object,
+    build: Callable[[pathlib.Path], Backend],
     _score_line: object,
     tmp_path: pathlib.Path,
 ) -> None:
@@ -1204,7 +1209,7 @@ def test_the_multi_contig_fixtures_read_beyond_the_first_contig(
     contig would be answered by a half-rebuilt chromosome state exactly as by
     a whole one.
     """
-    score, region = build(tmp_path)  # type: ignore[operator]
+    score, region = build(tmp_path)
     with score.open():
         chromosomes = score.table.get_chromosomes()
         assert len(chromosomes) > 1, "fixture has one contig"
@@ -1218,7 +1223,7 @@ def test_the_multi_contig_fixtures_read_beyond_the_first_contig(
     *_MULTI_CONTIG_BACKENDS,
 ])
 def test_a_reopened_table_answers_exactly_as_before_it_was_closed(
-    build: object,
+    build: Callable[[pathlib.Path], Backend],
     _score_line: object,
     tmp_path: pathlib.Path,
 ) -> None:
@@ -1239,7 +1244,7 @@ def test_a_reopened_table_answers_exactly_as_before_it_was_closed(
     test_a_reopen_that_rebuilds_only_the_first_contig_is_caught shows it
     reached.
     """
-    score, region = build(tmp_path)  # type: ignore[operator]
+    score, region = build(tmp_path)
     before = _read_then_close(score, region)
 
     score.open()
@@ -1254,7 +1259,7 @@ def test_a_reopened_table_answers_exactly_as_before_it_was_closed(
 
 @pytest.mark.parametrize("build,_score_line", _MULTI_CONTIG_BACKENDS)
 def test_a_reopen_that_rebuilds_only_the_first_contig_is_caught(
-    build: object,
+    build: Callable[[pathlib.Path], Backend],
     _score_line: object,
     tmp_path: pathlib.Path,
 ) -> None:
@@ -1276,7 +1281,7 @@ def test_a_reopen_that_rebuilds_only_the_first_contig_is_caught(
     recorded as "not the same answer" rather than pinned, and any other
     exception propagates.
     """
-    score, region = build(tmp_path)  # type: ignore[operator]
+    score, region = build(tmp_path)
     table = score.table
     before = _read_then_close(score, region)
 
@@ -1396,7 +1401,7 @@ def test_a_never_opened_vcf_table_does_not_answer_its_contigs_either(
 
 @pytest.mark.parametrize("build,_score_line", _LIFETIME_BACKENDS)
 def test_a_closed_table_refuses_its_file_chromosomes(
-    build: object,
+    build: Callable[[pathlib.Path], Backend],
     _score_line: object,
     tmp_path: pathlib.Path,
 ) -> None:
@@ -1418,7 +1423,7 @@ def test_a_closed_table_refuses_its_file_chromosomes(
     caller performs -- and caching the wrong answer is half of what made the
     in-memory divergence hard to see.
     """
-    score, _region = build(tmp_path)  # type: ignore[operator]
+    score, _region = build(tmp_path)
     table = score.table
 
     table.open()
@@ -1467,7 +1472,7 @@ def test_an_open_inmemory_table_with_no_data_rows_answers_no_contigs(
 
 @pytest.mark.parametrize("build,_score_line", _LIFETIME_BACKENDS)
 def test_a_closed_table_refuses_a_chromosome_length(
-    build: object,
+    build: Callable[[pathlib.Path], Backend],
     _score_line: object,
     tmp_path: pathlib.Path,
 ) -> None:
@@ -1488,7 +1493,7 @@ def test_a_closed_table_refuses_a_chromosome_length(
     under ``python -O`` which strips the assert, fell through into the
     contig-naming branch and raised out of the middle of it (gain#358).
     """
-    score, region = build(tmp_path)  # type: ignore[operator]
+    score, region = build(tmp_path)
     chrom = region[0]
     table = score.table
 
@@ -1505,7 +1510,7 @@ def test_a_closed_table_refuses_a_chromosome_length(
 
 @pytest.mark.parametrize("build,_score_line", _LIFETIME_BACKENDS)
 def test_a_closed_table_refuses_to_find_a_chromosome_length(
-    build: object,
+    build: Callable[[pathlib.Path], Backend],
     _score_line: object,
     tmp_path: pathlib.Path,
 ) -> None:
@@ -1522,7 +1527,7 @@ def test_a_closed_table_refuses_to_find_a_chromosome_length(
 
     A refusal is the only answer that cannot be mistaken for data.
     """
-    score, region = build(tmp_path)  # type: ignore[operator]
+    score, region = build(tmp_path)
     chrom = region[0]
     table = score.table
 
@@ -1854,6 +1859,7 @@ def test_a_reopened_tabix_table_does_not_answer_from_the_old_buffer(
 
 def test_a_tabix_close_that_fails_partway_leaves_it_open_not_unmapped(
     tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A close() that raises mid-teardown must leave it open, not unmapped.
 
@@ -1883,7 +1889,7 @@ def test_a_tabix_close_that_fails_partway_leaves_it_open_not_unmapped(
         def close(self) -> None:
             raise OSError("teardown boom")
 
-    table.line_iterator = _RaisingCloser()  # type: ignore[assignment]
+    monkeypatch.setattr(table, "line_iterator", _RaisingCloser())
 
     with pytest.raises(OSError, match="teardown boom"):
         table.close()

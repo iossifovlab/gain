@@ -231,7 +231,9 @@ def test_add_batch_does_not_enforce_the_limit_when_the_type_is_enforced(
     assert hist.raw_values == _reference(config, values, weights).raw_values
 
 
-def test_add_batch_is_not_a_per_value_add_value_loop() -> None:
+def test_add_batch_is_not_a_per_value_add_value_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The batch must not fall back to looping ``add_value``.
 
     Equivalence alone cannot catch that: a fallback is by construction
@@ -249,13 +251,10 @@ def test_add_batch_is_not_a_per_value_add_value_loop() -> None:
         calls += 1
         original(self, value, count)
 
-    CategoricalHistogram.add_value = (  # type: ignore[method-assign]
-        counting_add_value)
-    try:
-        hist.add_batch(
-            np.array(["a", "b", "a"], dtype=object),
-            np.array([1, 2, 3], dtype=np.int64))
-    finally:
-        CategoricalHistogram.add_value = original  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        CategoricalHistogram, "add_value", counting_add_value)
+    hist.add_batch(
+        np.array(["a", "b", "a"], dtype=object),
+        np.array([1, 2, 3], dtype=np.int64))
 
     assert calls == 0, f"add_batch fell back to {calls} add_value calls"

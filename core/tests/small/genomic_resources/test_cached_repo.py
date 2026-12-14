@@ -1,4 +1,5 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613
+import argparse
 import contextlib
 import logging
 import os
@@ -499,7 +500,8 @@ def test_filesystem_caching_lock_implementation(
 
 
 def test_cached_repository_locks_file_when_caching(
-        cache_repository: CacheRepositoryBuilder) -> None:
+        cache_repository: CacheRepositoryBuilder,
+        monkeypatch: pytest.MonkeyPatch) -> None:
     with cache_repository({
             "one": {
                 GR_CONF_FILE_NAME: "config",
@@ -524,9 +526,9 @@ def test_cached_repository_locks_file_when_caching(
             resource_locked.wait()
             finished.wait()
 
-        cast(CachingProtocol, resource.proto) \
-            .local_protocol\
-            .update_resource_file = blocking_wrapper  # type: ignore
+        monkeypatch.setattr(
+            cast(CachingProtocol, resource.proto).local_protocol,
+            "update_resource_file", blocking_wrapper)
 
         x = threading.Thread(target=resource.open_raw_file,
                              args=("data.txt",))
@@ -605,7 +607,7 @@ def test_cached_repo_list_cli(
             content = infile.read()
             assert content == "alabala"
 
-        run_list_command(cache_repo, [])  # type: ignore
+        run_list_command(cache_repo, argparse.Namespace())
         out, err = capsys.readouterr()
         print(out)
         assert err == ""
@@ -643,7 +645,7 @@ def test_cached_repo_nested_list_cli(
             content = infile.read()
             assert content == "alabala"
 
-        run_list_command(cache_repo, [])  # type: ignore
+        run_list_command(cache_repo, argparse.Namespace())
         out, err = capsys.readouterr()
         print(out)
         assert err == ""
