@@ -2,12 +2,12 @@
 
 ``PositionScore`` and ``FragmentScore`` (gain#2573) and ``AlleleScore``
 (gain#2574) validate their resource config with a pydantic resource config
-model.  Their cerberus schemas stay as the oracle, and each row of the table
-below runs through both paths for each kind.  The keys that only an allele
-score has are in ``test_allele_score_resource_config_model.py``.  Two
-deviations are known, and the model refuses in both: a bool in an integer
-field (ADR 0046, decision 9) and an aggregator name with a trailing newline
-(ADR 0046, decision 12).
+model.  Each row of the tables below runs for each kind.  A valid row states
+the normalized resource config as a literal, and the allele score adds
+``merge_vcf_scores`` to it (ADR 0046, decision 13).  The keys that only an
+allele score has are in ``test_allele_score_resource_config_model.py``.  The
+model refuses a bool in an integer field (ADR 0046, decision 9) and an
+aggregator name with a trailing newline (ADR 0046, decision 12).
 """
 from __future__ import annotations
 
@@ -24,10 +24,6 @@ from gain.genomic_resources.genomic_scores import (
 )
 from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
-from gain.genomic_resources.resource_config_comparison import (
-    normalize_by_schema,
-)
-from gain.genomic_resources.resource_errors import MalformedResourceError
 from gain.genomic_resources.resource_implementation import (
     ResourceConfigValidationMixin,
 )
@@ -429,8 +425,8 @@ REFUSED = [
     pytest.param(_with_score(id="s", desc=None), id="score-desc-null"),
 ]
 
-#: The aggregator names with a trailing newline.  Cerberus accepts each, and
-#: the model refuses each (ADR 0046, decision 12).
+#: The aggregator names with a trailing newline.  The model refuses each
+#: (ADR 0046, decision 12).
 TRAILING_NEWLINE = [
     pytest.param(_with_aggregator("count\n"), id="count-newline"),
     pytest.param(_with_aggregator("join(x)\n"), id="join-newline"),
@@ -459,8 +455,8 @@ def _bool_in_an_integer_field() -> list[Any]:
     return rows
 
 
-#: The configs with a bool in an integer field.  Cerberus accepts each, and
-#: the model refuses each (ADR 0046, decision 9).
+#: The configs with a bool in an integer field.  The model refuses each
+#: (ADR 0046, decision 9).
 BOOL_IN_AN_INTEGER_FIELD = _bool_in_an_integer_field()
 
 
@@ -507,19 +503,6 @@ def test_the_model_refuses_a_score_config(
     assert_refused(kind, config, a_resource)
 
 
-def _assert_only_the_schema_accepts(
-    kind: type[ResourceConfigValidationMixin],
-    config: dict[str, Any],
-    resource: GenomicResource,
-) -> None:
-    assert normalize_by_schema(kind, config) is not None
-
-    with pytest.raises(
-            MalformedResourceError,
-            match=f"Invalid configuration: {A_RESOURCE_ID}"):
-        kind.validate_and_normalize_schema(copy.deepcopy(config), resource)
-
-
 @pytest.mark.parametrize("config", TRAILING_NEWLINE)
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_model_refuses_an_aggregator_name_with_a_trailing_newline(
@@ -527,7 +510,7 @@ def test_the_model_refuses_an_aggregator_name_with_a_trailing_newline(
     config: dict[str, Any],
     a_resource: GenomicResource,
 ) -> None:
-    _assert_only_the_schema_accepts(kind, config, a_resource)
+    assert_refused(kind, config, a_resource)
 
 
 @pytest.mark.parametrize("config", BOOL_IN_AN_INTEGER_FIELD)
@@ -537,7 +520,7 @@ def test_the_model_refuses_a_bool_in_an_integer_field(
     config: dict[str, Any],
     a_resource: GenomicResource,
 ) -> None:
-    _assert_only_the_schema_accepts(kind, config, a_resource)
+    assert_refused(kind, config, a_resource)
 
 
 def _reversed(block: dict[str, Any]) -> dict[str, Any]:

@@ -134,7 +134,6 @@ and ``grr.build_position_score_from_resource``.
    build_position_score_from_resource
    build_position_score_from_resource_id
    PositionScore
-   PositionScore.get_schema
    PositionScore.get_score_at_position
    PositionScore.get_score_in_bins
    PositionScore.get_score_in_region

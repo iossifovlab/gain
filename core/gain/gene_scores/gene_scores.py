@@ -29,10 +29,6 @@ from gain.genomic_resources.resource_config_model import (
     ResourceConfigModel,
     omittable,
 )
-from gain.genomic_resources.resource_implementation import (
-    get_base_resource_schema,
-    get_required_filename_schema,
-)
 from gain.genomic_resources.score_config_model import ScoreHistogramConfig
 from gain.genomic_resources.score_resource import (
     ScoreDef,
@@ -533,41 +529,6 @@ class GeneScore(ScoreResource[GeneScoreDef]):
     def files(self) -> set[str]:
         """The names of the data files of the resource."""
         return {self.config["filename"]}
-
-    @staticmethod
-    def get_schema() -> dict[str, Any]:
-        """Return the cerberus schema of the config of a gene score.
-
-        Production validates with ``GeneScoreConfig``.  The schema is the
-        oracle that the tests compare the model with.
-
-        Returns
-        -------
-        dict
-            The schema, in the Cerberus format.
-        """
-        return {
-            **get_base_resource_schema(),
-            **get_required_filename_schema(),
-            "separator": {"type": "string"},
-            "default_annotation": {
-                "type": ["dict", "list"], "allow_unknown": True,
-            },
-            "gene_column": {"type": "string"},
-            "scores": {"type": "list", "required": True, "schema": {
-                "type": "dict",
-                "schema": {
-                    "id": {"type": "string", "required": True},
-                    "name": {"type": "string"},
-                    "column_name": {"type": "string"},
-                    "type": {"type": "string"},
-                    "desc": {"type": "string"},
-                    "large_values_desc": {"type": "string"},
-                    "small_values_desc": {"type": "string"},
-                    "histogram": ScoreResource.histogram_schema(),
-                },
-            }},
-        }
 
 
 def _read_gene_score_frame(

@@ -4,8 +4,7 @@ The ``histogram`` block of a score definition is a union of three models,
 picked by its ``type``: :class:`NumberScoreHistogramConfig`,
 :class:`CategoricalScoreHistogramConfig` and
 :class:`NullScoreHistogramConfig`.  Each model holds only the keys of its
-type, so a key under a type that does not have it is refused.  The models
-state the rules of ``ScoreResource.histogram_schema()`` (ADR 0046).
+type, so a key under a type that does not have it is refused (ADR 0046).
 
 Two number types apply in the models:
 

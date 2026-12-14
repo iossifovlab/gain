@@ -18,7 +18,7 @@ GAIn (Genomic Annotation Infrastructure) is the annotation engine and genomic re
 - `info_pages_e2e/` — Playwright for the GRR info pages' client-side JS, fully offline
 - `spliceai_annotator/`, `vep_annotator/`, `demo_annotator/` — Docker-based annotator plugins
 - `docs/` — Sphinx user docs (`docs/source/`, published at <https://iossifovlab.com/gaindocs/>); `docs/adr/` — internal Architecture Decision Records; `GLOSSARY.md` — domain language
-- `scripts/` — repo-root scripts (`conda_env.py` and friends; linted with `core`); `test_fixtures/mini-GRR`; `typings/`; `conda-builder/`
+- `scripts/` — repo-root scripts (`conda_env.py` and friends; linted with `core`); `test_fixtures/mini-GRR`; `conda-builder/`
 - Config at the **repo root**: `ruff.toml` (line-length 80, py312), `mypy.ini`, `pylintrc`, `pre-commit`, `pre-push`, `docker-compose.yaml`, `environment.yml` (generated)
 - CLIs from `core`: `grr_manage`, `grr_browse`, `annotate_tabular` / `annotate_vcf` / `annotate_doc`, `annotate_variant_effects` / `annotate_variant_effects_vcf`
 

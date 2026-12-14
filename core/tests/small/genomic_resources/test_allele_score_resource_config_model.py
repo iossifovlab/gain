@@ -1,14 +1,14 @@
 """The resource config model of an allele score.
 
 ``AlleleScore`` validates its resource config with a pydantic resource config
-model (gain#2574).  Its cerberus schema stays as the oracle, and each row of
-the table below runs through both paths.  The rows of
-``test_genomic_score_resource_config_model.py`` also run for ``AlleleScore``.
-The rows here cover the keys that only an allele score has.
+model (gain#2574).  A valid row of the table below states the normalized
+resource config as a literal, and a refused row expects the refusal.  The
+rows of ``test_genomic_score_resource_config_model.py`` also run for
+``AlleleScore``.  The rows here cover the keys that only an allele score has.
 
-The model fills the cerberus default ``merge_vcf_scores: False`` (ADR 0046,
+The model fills the default ``merge_vcf_scores: False`` (ADR 0046,
 decision 13).  The model refuses a bool in an integer field of the allele
-column blocks, and cerberus accepts it (ADR 0046, decision 9).
+column blocks (ADR 0046, decision 9).
 """
 from __future__ import annotations
 
@@ -27,7 +27,6 @@ from .test_genomic_score_resource_config_model import (
     A_RESOURCE_ID,
     COLUMN_KEYS,
     _a_score_config,
-    _assert_only_the_schema_accepts,
     _with_score,
     _with_table,
 )
@@ -235,8 +234,8 @@ REFUSED = [
 ]
 
 
-#: The configs with a bool in an integer field of ``reference``.  Cerberus
-#: accepts each, and the model refuses each (ADR 0046, decision 9).
+#: The configs with a bool in an integer field of ``reference``.  The model
+#: refuses each (ADR 0046, decision 9).
 BOOL_IN_A_REFERENCE_INTEGER = [
     pytest.param(
         _with_table(reference={key: True}), id=f"reference-{key}-true")
@@ -297,4 +296,4 @@ def test_the_model_refuses_a_bool_in_a_reference_integer(
     config: dict[str, Any],
     a_resource: GenomicResource,
 ) -> None:
-    _assert_only_the_schema_accepts(AlleleScore, config, a_resource)
+    assert_refused(AlleleScore, config, a_resource)

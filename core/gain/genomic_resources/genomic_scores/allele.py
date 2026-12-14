@@ -13,13 +13,11 @@ the shared type rather than a separate one.
 
 from __future__ import annotations
 
-import copy
 import enum
 from collections.abc import Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import chain
 from typing import (
-    Any,
     ClassVar,
     NamedTuple,
 )
@@ -58,7 +56,6 @@ from gain.genomic_resources.score_filter import (
 from gain.utils.stringify import stringify
 
 from ..aggregators import (
-    AGGREGATOR_SCHEMA,
     Aggregator,
     ScoreAggregationQuery,
 )
@@ -520,89 +517,6 @@ class AlleleScore(GenomicScore):
     def alleles_mode(self) -> bool:
         """Return whether the mode of the resource is ``alleles``."""
         return self.mode == AlleleScore.Mode.ALLELES
-
-    @staticmethod
-    def get_schema() -> dict[str, Any]:
-        """Return the schema of the resource configuration.
-
-        The schema is the :class:`GenomicScore` schema plus the keys
-        ``allele_score_mode``, ``allele_multiplicity`` and
-        ``merge_vcf_scores``, and the ``reference``, ``alternative`` and
-        ``variant`` column definitions of the table.  Production validates
-        with ``AlleleScoreConfig``.  The schema is the oracle that the tests
-        compare the model with.
-
-        Returns
-        -------
-        dict[str, Any]
-            A new schema in the Cerberus format. The caller may change it.
-        """
-        schema = copy.deepcopy(GenomicScore.get_schema())
-
-        schema["allele_score_mode"] = {
-            "type": "string",
-            "allowed": ["substitutions", "alleles"],
-        }
-        # A ``regex`` rather than ``allowed``: cerberus words an
-        # ``allowed`` refusal as "unallowed value X" and never says what
-        # would have been allowed, whereas the regex is quoted in its
-        # refusal, so the logged error names every valid value.  ``\Z``,
-        # not ``$``, which would also admit a trailing newline.
-        schema["allele_multiplicity"] = {
-            "type": "string",
-            "regex": "^(" + "|".join(
-                multiplicity.value
-                for multiplicity in AlleleScore.Multiplicity) + r")\Z",
-        }
-        schema["merge_vcf_scores"] = {
-            "type": "boolean",
-            "default": False,
-        }
-        schema["table"]["schema"]["reference"] = {
-            "type": "dict", "schema": {
-                "index": {"type": "integer"},
-                "name": {"type": "string", "excludes": "index"},
-                "column_index": {
-                    "type": "integer",
-                    "excludes": ["index", "name", "column_name"],
-                },
-                "column_name": {
-                    "type": "string",
-                    "excludes": ["name", "index", "column_index"],
-                },
-            },
-        }
-        schema["table"]["schema"]["alternative"] = {
-            "type": "dict", "schema": {
-                "index": {"type": "integer"},
-                "name": {"type": "string", "excludes": "index"},
-                "column_index": {
-                    "type": "integer",
-                    "excludes": ["index", "name", "column_name"],
-                },
-                "column_name": {
-                    "type": "string",
-                    "excludes": ["name", "index", "column_index"],
-                },
-            },
-        }
-        schema["table"]["schema"]["variant"] = {
-            "type": "dict", "schema": {
-                "index": {"type": "integer"},
-                "name": {"type": "string", "excludes": "index"},
-                "column_index": {
-                    "type": "integer",
-                    "excludes": ["index", "name", "column_name"],
-                },
-                "column_name": {
-                    "type": "string",
-                    "excludes": ["name", "index", "column_index"],
-                },
-            },
-        }
-        scores_schema = schema["scores"]["schema"]["schema"]
-        scores_schema["aggregator"] = AGGREGATOR_SCHEMA
-        return schema
 
     def _score_segments(
         self,

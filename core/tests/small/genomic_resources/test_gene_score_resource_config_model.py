@@ -1,10 +1,10 @@
-"""The resource config model of a gene score states the cerberus rules.
+"""The resource config model of a gene score.
 
 ``GeneScore`` validates its resource config with a pydantic resource config
-model (gain#2572).  Its cerberus schema stays as the oracle, and each row of
-the tables below runs through both paths.  The score histogram is a union of
-three models picked by ``type``: the rows under the wrong type state the
-``dependencies`` rules of ``ScoreResource.histogram_schema()``.
+model (gain#2572).  A valid row of the tables below states the normalized
+resource config as a literal, and a refused row expects the refusal.  The
+score histogram is a union of three models picked by ``type``: the rows
+under the wrong type state which keys each histogram type allows.
 """
 from __future__ import annotations
 
@@ -15,10 +15,6 @@ import pytest
 from gain.gene_scores.gene_scores import GeneScore
 from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
-from gain.genomic_resources.resource_config_comparison import (
-    normalize_by_schema,
-)
-from gain.genomic_resources.resource_errors import MalformedResourceError
 from gain.genomic_resources.testing import build_inmemory_test_repository
 
 from .resource_config_harness import assert_normalizes_to, assert_refused
@@ -297,8 +293,8 @@ REFUSED = [
     *_under_the_wrong_type(),
 ]
 
-#: The configs with a bool in an integer field.  Cerberus accepts each, and
-#: the model refuses each (ADR 0046).
+#: The configs with a bool in an integer field.  The model refuses each
+#: (ADR 0046, decision 9).
 BOOL_IN_AN_INTEGER_FIELD = [
     pytest.param(
         _with_histogram({"type": "categorical", "label_rotation": True}),
@@ -352,10 +348,4 @@ def test_the_model_refuses_a_bool_in_an_integer_field(
     config: dict[str, Any],
     a_resource: GenomicResource,
 ) -> None:
-    assert normalize_by_schema(GeneScore, config) is not None
-
-    with pytest.raises(
-            MalformedResourceError,
-            match=f"Invalid configuration: {A_RESOURCE_ID}"):
-        GeneScore.validate_and_normalize_schema(
-            copy.deepcopy(config), a_resource)
+    assert_refused(GeneScore, config, a_resource)

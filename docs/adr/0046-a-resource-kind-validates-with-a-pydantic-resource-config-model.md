@@ -17,7 +17,7 @@
   [gain#2575](https://github.com/iossifovlab/gain/issues/2575) (the removal of
   cerberus)
 - **Amends:** [ADR 0031](0031-declaring-a-config-schema-obliges-a-type-to-run-it.md),
-  decisions 1, 2 and 6, for the time of the port
+  decisions 1, 2 and 6
 
 ## Context
 
@@ -42,12 +42,17 @@ the published resources comes before a type switches validation on
 
 ## Decision
 
-**1. A class declares a resource config model or a cerberus schema.** The
-mixin has a class attribute `resource_config_model`. When a class sets it,
-`validate_and_normalize_schema` runs the model. Otherwise it runs the schema of
-`get_schema()`. Reason: `ScoreResource.__init__` validates for both gene
-scores and genomic scores, and gain#2572 ports gene scores before the genomic
-scores. A dispatch in the shared code lets one family run two paths.
+**1. A resource kind that validates declares a resource config model.** The
+mixin has a class attribute `resource_config_model`, and
+`validate_and_normalize_schema` runs it. gain has no cerberus schema: gain#2575
+removed the schemas, the cerberus dependency and the comparison script. A
+class that inherits the mixin and declares no model gets a `TypeError` that
+names `resource_config_model` at the call of `validate_and_normalize_schema`.
+The attribute keeps its default `None`, and the mixin does not make it
+abstract or required. Reason: mypy checks the construction of the enrichment
+backgrounds of gpf, which inherit the mixin (gain#2657). During the port, the
+mixin ran the cerberus schema of a class with no model, so that one family
+could run two paths.
 
 **2. The implementation keeps the normalized resource config as a plain
 dict**, from `model_dump(exclude_unset=True)`, not the model. Reason: the code
@@ -80,20 +85,13 @@ location and the message of each pydantic error, for example
 `filename: Field required`. Reason: an operator reads the same line for both
 paths, and a test can pin it.
 
-**7. The memo of gain#1059 answers both paths.** `CONFIG_VALIDATOR_CACHE`
+**7. The memo of gain#1059 answers the model path.** `CONFIG_VALIDATOR_CACHE`
 keeps the normalized resource config of each resource and class, with
-`document_for` and `remember_document`. On the cerberus path,
-`validate_and_normalize_schema` builds a fresh `Validator` from `get_schema()`
-for each call that the memo does not answer. Nothing keeps a schema or a
-validator between calls
-([gain#2586](https://github.com/iossifovlab/gain/issues/2586)). Reason: after
-gain#2572, gain#2573 and gain#2574, only one kind stays on cerberus: the
-enrichment backgrounds of gpf (until iossifovlab/gpf#1500). A `Validator` for
-the position score schema takes 0.57 ms to build, and one validation with a
-kept validator takes 1.21 ms. The validator cache then saves 0.57 ms for each of fewer than 100
-resources, and its thread rules and tests are not worth that. The cost until
-those slices merge is accepted: a walk of the 7,922 position scores of
-grr_encode takes about 4.5 s more.
+`document_for` and `remember_document`. Nothing keeps a model instance between
+calls. Reason: the normalization depends on the config object, and a memo hit
+skips the model validation. During the port, the cerberus path built a fresh
+`Validator` for each call that the memo did not answer
+([gain#2586](https://github.com/iossifovlab/gain/issues/2586)).
 
 **8. A model states an `excludes` rule as one model validator.** The
 validator runs before the fields and counts the keys of the input that the
@@ -122,8 +120,9 @@ states a cerberus `number` field as `StrictInt | StrictFloat`, the type
 cerberus `number` accepts an int or a float, refuses a bool and keeps the
 type. A pydantic `float` turns `100` into `100.0`, and the histogram code
 passes `number_of_bins` to `np.zeros`, which refuses a float. For the same
-reason, the equivalence test and the comparison script compare the type of
-each value, not only `==`, because `100 == 100.0`.
+reason, the equivalence tests compare the normalized resource config with a
+literal expected config and also compare the type of each value, not only
+`==`, because `100 == 100.0`.
 
 **11. A field with `allowed` values and `dependencies` rules on it becomes
 a union of models, picked by that field.** The `histogram` of a score
@@ -169,32 +168,33 @@ different places in the top level. No hash reads the order of the top level.
 
 ### Amendments to ADR 0031
 
-**Decisions 1 and 2.** The cerberus schema of a ported class stays in the
-code until gain#2575, and production does not run it. The schema is the oracle
-of the tests: a test runs each config of a table through both paths and
-compares the results. A ported class inherits the mixin, although it
-validates with pydantic. Reason: the equivalence test needs the old path, and
-the dispatch of decision 1 lives in the mixin. gain#2575 removes the schemas
-and cerberus.
+**Decisions 1 and 2.** A class that inherits the mixin validates with its
+resource config model, and gain has no cerberus schema. A kind inherits the
+mixin although it validates with pydantic. Reason: the mixin holds
+`validate_and_normalize_schema`, the memo and the refusal of decision 5.
+During the port, the cerberus schema of each ported class was the oracle of
+the equivalence tests. Production did not run it.
+gain#2575 removed the schemas and cerberus. The literal expected configs of the
+equivalence tests come from the oracle, in the last commit that had it.
 
-**Decision 6.** The content sweep of a port runs after the merge, as the
-operator's live run, and not before the change lands. The sweep is
-`scripts/compare_resource_config_validation.py`. It reads each
-`genomic_resource.yaml` under the given GRR directories and validates each
-config of a ported kind both ways. It prints each difference and the count,
-and it exits 0 only when the count is 0. Reason: the CI fixtures do not hold the config
-shapes of the published GRRs. The sweep also needs the merged script on
-piglet. The operator records the output on gain#893.
+**Decision 6.** The content sweep of each port ran after the merge, as the
+operator's live run, and not before the change landed. The sweep was a
+comparison script. It validated each config of a ported kind in the
+published GRRs with the cerberus schema and with the model. Reason: the CI
+fixtures do not hold the config shapes of the published GRRs. Each port slice,
+gain#2569 to gain#2574, ran its live run, and each run found no difference.
+gain#2575 removed the script with the schemas.
 
 ## Consequences
 
-- Each later slice adds its kind to `PORTED_KINDS` in
-  `gain.genomic_resources.resource_config_comparison`, sets
-  `resource_config_model`, and adds a table to the equivalence test. The
-  harness `assert_both_paths_agree` in `core/tests/small/genomic_resources/`
-  runs one config through both paths.
-- A kind has two statements of its rules until gain#2575. A change to the
-  rules of a ported kind changes both, or the equivalence test fails.
+- A new resource kind that validates sets `resource_config_model` and adds a
+  table to the equivalence tests. The harness in
+  `core/tests/small/genomic_resources/resource_config_harness.py` runs each
+  config through `validate_and_normalize_schema`. `assert_normalizes_to`
+  compares the result with a literal expected config, with the type of each
+  value, and `assert_refused` checks the refusal.
+- A kind has one statement of its rules, the model. A change to the rules of a
+  kind changes the literal expected configs of its table.
 - Decision 13 states defaults, and decision 8 states `excludes`. The
   allele score is the first kind with a default, `merge_vcf_scores`.
 - The log line of a refusal on the model path names pydantic locations and
@@ -204,5 +204,5 @@ piglet. The operator records the output on gain#893.
   found only by the live run after the merge.
 - The statistics hash of a genomic score serializes the normalized `table`
   block with `json.dumps`, so the order of its keys is part of the hash. The
-  genomic score models dump their keys in the order of the config, as
-  cerberus does. The comparison script does not compare the order.
+  genomic score models dump their keys in the order of the config. A test
+  pins the order.

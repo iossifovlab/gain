@@ -1,8 +1,8 @@
 """How many times one statistics-scan task builds its score (gain#1038).
 
 A scan task's cost is dominated by ``GenomicScore.__init__``, which is
-~98% the cerberus normalize-and-validate pass over the resource's config
--- and that pass scales with the score count, so a wide resource pays
+mostly the validation and normalization of the resource's config -- and
+that pass scales with the score count, so a wide resource pays
 milliseconds per construction.  ``grr_manage repo-repair`` runs one task
 per region, ~1035 of them for an hg38-scale resource, so a task that
 builds its score four times instead of once spends seconds per resource

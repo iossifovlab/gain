@@ -46,6 +46,7 @@ from gain.genomic_resources.testing.table_score_builder import (
     a_position_score,
     an_allele_score,
 )
+from pydantic import BaseModel
 
 
 def _hist_conf() -> NumberHistogramConfig:
@@ -146,6 +147,9 @@ def test_a_score_kind_must_state_its_own_record_rules(
     class _KindStatingNothing(GenomicScore):  # pylint: disable=W0223
         """A new score kind whose author stated no record rule."""
 
+        # The config rule of a position score, so that construction passes.
+        resource_config_model: ClassVar[type[BaseModel] | None] = (
+            PositionScore.resource_config_model)
         DEFAULT_AGGREGATORS: ClassVar[dict[str, str | None]] = {
             "float": "max", "int": "max", "str": "list", "bool": None,
         }

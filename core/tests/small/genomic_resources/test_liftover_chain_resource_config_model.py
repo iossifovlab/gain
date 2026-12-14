@@ -1,8 +1,9 @@
-"""The resource config model of a liftover chain states the cerberus rules.
+"""The resource config model of a liftover chain.
 
 ``LiftoverChain`` validates its resource config with a pydantic resource
-config model (gain#2569).  Its cerberus schema stays as the oracle, and each
-row of the table below runs through both paths.
+config model (gain#2569).  A valid row of the tables below states the
+normalized resource config as a literal, and a refused row expects the
+refusal.
 """
 from __future__ import annotations
 

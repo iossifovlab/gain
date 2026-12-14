@@ -26,7 +26,6 @@ from gain.genomic_resources.genomic_position_table.table_vcf import (
 )
 from gain.genomic_resources.genomic_scores import (
     AlleleScore,
-    FragmentScore,
     GenomicScore,
     PositionScore,
     build_allele_score_from_resource,
@@ -1826,14 +1825,33 @@ def test_genomic_score_histogram_without_type_fails_validation() -> None:
         build_score_from_resource(res)
 
 
-def test_fragment_score_inherits_histogram_type_constraint() -> None:
-    # FragmentScore deep-copies GenomicScore's schema, so the histogram type
-    # constraint must apply without a separate schema edit.
-    hist_schema = FragmentScore.get_schema()[
-        "scores"]["schema"]["schema"]["histogram"]["schema"]["type"]
-
-    assert hist_schema["allowed"] == ["number", "categorical", "null"]
-    assert hist_schema["required"] is True
+@pytest.mark.parametrize("histogram", [
+    pytest.param("{}", id="no-type"),
+    pytest.param("{type: bogus}", id="unknown-type"),
+])
+def test_fragment_score_inherits_histogram_type_constraint(
+    histogram: str,
+) -> None:
+    # A fragment score shares the score entry of the other genomic scores,
+    # so a histogram needs one of the three histogram types there too.
+    res = build_inmemory_test_resource({
+        GR_CONF_FILE_NAME: textwrap.dedent(f"""
+            type: fragment_score
+            table:
+                filename: data.mem
+            scores:
+                - id: score
+                  type: float
+                  name: score
+                  histogram: {histogram}
+        """),
+        "data.mem": convert_to_tab_separated("""
+            chrom pos_begin pos_end score
+            1     10        20      0.1
+        """),
+    })
+    with pytest.raises(ValueError, match="Invalid configuration"):
+        build_score_from_resource(res)
 
 
 #: The score's id, deep enough to look like a real one and distinctive
@@ -1853,8 +1871,8 @@ A_VALID_SCORES_BLOCK = (
 )
 
 
-#: The score kinds that share ``build_genomic_score_schema``.  Each
-#: validates with a resource config model (gain#2573, gain#2574).
+#: The score kinds that share the genomic score config.  Each validates
+#: with a resource config model (gain#2573, gain#2574).
 KINDS_WITH_A_MODEL = ("position_score", "allele_score", "fragment_score")
 
 

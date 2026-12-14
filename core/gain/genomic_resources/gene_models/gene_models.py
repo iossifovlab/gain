@@ -23,8 +23,6 @@ from gain.genomic_resources.resource_config_model import (
 )
 from gain.genomic_resources.resource_implementation import (
     ResourceConfigValidationMixin,
-    get_base_resource_schema,
-    get_required_filename_schema,
 )
 from gain.genomic_resources.utils import (
     build_chrom_mapping,
@@ -276,37 +274,6 @@ class GeneModels(
             result = tms_interval.overlap(pos_begin, pos_end + 1)
 
             return [r.data for r in result]
-
-    @staticmethod
-    def get_schema() -> dict[str, Any]:
-        """Return the cerberus schema of the config of gene models.
-
-        Production validates with ``GeneModelsConfig``.  The schema is the
-        oracle that the tests compare the model with.
-
-        The base resource schema plus ``filename``, ``format``,
-        ``gene_mapping`` and ``chrom_mapping``.  ``filename`` is required:
-        the loader reads it unconditionally.
-
-        Returns
-        -------
-        dict[str, Any]
-            The Cerberus schema of the resource config.
-        """
-        return {
-            **get_base_resource_schema(),
-            **get_required_filename_schema(),
-            "format": {"type": "string"},
-            "gene_mapping": {"type": "string"},
-            "chrom_mapping": {"type": "dict", "schema": {
-                "filename": {
-                    "type": "string",
-                    "excludes": ["add_prefix", "del_prefix"],
-                },
-                "add_prefix": {"type": "string"},
-                "del_prefix": {"type": "string", "excludes": "add_prefix"},
-            }},
-        }
 
     def load(self) -> GeneModels:
         """Load gene models from the genomic resource.

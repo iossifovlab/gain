@@ -5,10 +5,6 @@ config and the normalized resource config that the kind returns for it, or
 states that the kind refuses the config.  :func:`assert_normalizes_to` and
 :func:`assert_refused` run the config through ``validate_and_normalize_schema``,
 the production seam.
-
-Until gain#2575 removes it, the cerberus schema of the kind is the oracle of
-each literal: :func:`assert_normalizes_to` also checks that the schema
-normalizes the config to the literal.
 """
 from __future__ import annotations
 
@@ -18,9 +14,6 @@ from typing import Any, cast
 
 import pytest
 from gain.genomic_resources.repository import GenomicResource
-from gain.genomic_resources.resource_config_comparison import (
-    normalize_by_schema,
-)
 from gain.genomic_resources.resource_config_model import ResourceConfigModel
 from gain.genomic_resources.resource_errors import MalformedResourceError
 from gain.genomic_resources.resource_implementation import (
@@ -63,9 +56,6 @@ def assert_normalizes_to(
     The normalized resource config is a plain ``dict`` that equals
     ``expected``, with the same type for each value.
     """
-    oracle = normalize_by_schema(implementation, config)
-    assert same_values_and_types(oracle, expected), (oracle, expected)
-
     normalized = implementation.validate_and_normalize_schema(
         copy.deepcopy(config), resource)
 
@@ -91,7 +81,6 @@ def assert_refused(
 
     assert str(refusal.value).startswith(
         f"Invalid configuration: {resource.resource_id}")
-    assert normalize_by_schema(implementation, config) is None
 
 
 def _floats(value: Any) -> Any:

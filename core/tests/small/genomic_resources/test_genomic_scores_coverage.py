@@ -577,13 +577,6 @@ def test_build_score_from_resource_fragment_score() -> None:
     assert isinstance(score, FragmentScore)
 
 
-def test_fragment_score_get_schema() -> None:
-    """Test FragmentScore.get_schema() method."""
-    schema = FragmentScore.get_schema()
-    assert "scores" in schema
-    assert "aggregator" in schema["scores"]["schema"]["schema"]
-
-
 def test_position_score_fetch_region_all() -> None:
     res: GenomicResource = build_inmemory_test_resource({
         GR_CONF_FILE_NAME: """

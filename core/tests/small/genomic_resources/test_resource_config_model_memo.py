@@ -1,9 +1,8 @@
-"""The memo of gain#1059 answers a class on the model path too.
+"""The memo of gain#1059 answers a liftover chain.
 
 ``LiftoverChain`` validates its resource config with a resource config model
-(gain#2569).  These tests ask the questions of the gain#1059 tests in
-``test_resource_config_validator_cache.py`` of a liftover chain, and count
-the calls of the model validation rather than of cerberus ``validate()``.
+(gain#2569).  These tests count the calls of the model validation.  The
+other claims of the memo are in ``test_resource_config_validator_cache.py``.
 """
 from __future__ import annotations
 

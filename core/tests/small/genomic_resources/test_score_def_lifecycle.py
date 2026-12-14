@@ -18,14 +18,12 @@ import pytest
 from gain.genomic_resources.aggregators import PositionScoreAggregationQuery
 from gain.genomic_resources.genomic_scores import (
     AlleleScore,
-    GenomicScore,
     PositionScore,
 )
 from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
 from gain.genomic_resources.resource_errors import MalformedResourceError
 from gain.genomic_resources.score_def import (
-    build_genomic_score_schema,
     finish_scoredefs,
     parse_scoredef_config,
     validate_scoredefs,
@@ -81,38 +79,13 @@ def test_the_legacy_name_spelling_is_rewritten_in_the_config_it_is_given(
     assert score.config["scores"][0]["column_name"] == "score1"
 
 
-def test_the_class_get_schema_delegates_to_the_extracted_builder() -> None:
-    """``GenomicScore.get_schema`` stays public, and delegates here.
-
-    The kinds override it -- each deep-copies this one and splices in its
-    ``aggregator`` -- so the class method is the hook and the function is the
-    declaration.  This pins only the delegation; what the schema declares is
-    pinned by the config-validation suites that consume it.
-    """
-    assert build_genomic_score_schema() == GenomicScore.get_schema()
-
-
-def test_each_call_builds_the_schema_afresh() -> None:
-    """Two callers never share the dict they may splice into.
-
-    ``PositionScore.get_schema()`` deep-copies before splicing, and a
-    cerberus ``Validator`` expands the schema it is given in place -- both
-    of which need this to return a new dict rather than one module-level
-    object.
-    """
-    first = build_genomic_score_schema()
-    second = build_genomic_score_schema()
-
-    assert first is not second
-    assert first["scores"] is not second["scores"]
-
-
 def test_an_aggregator_the_parser_rejects_is_refused_at_construction(
     tmp_path: pathlib.Path,
 ) -> None:
     """A ``scores:`` ``aggregator:`` that cannot be built names the CONFIG.
 
-    ``join(a)(b)`` passes the config schema and fails the parser; this
+    ``join(a)(b)`` passes the resource config model and fails the parser;
+    this
     pins that it is refused where the score is built, before ``open()``,
     in the shared configuration wording -- not at the first read.
     """

@@ -1,8 +1,8 @@
-"""The resource config model of gene models states the cerberus rules.
+"""The resource config model of gene models.
 
 ``GeneModels`` validates its resource config with a pydantic resource config
-model (gain#2571).  Its cerberus schema stays as the oracle, and each row of
-the table below runs through both paths.
+model (gain#2571).  A valid row of the tables below states the normalized
+resource config as a literal, and a refused row expects the refusal.
 """
 from __future__ import annotations
 

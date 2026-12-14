@@ -140,11 +140,6 @@ COPY --chown=mambauser:mambauser docs/build_docs.sh /testbed/docs/
 # fails, not skips, when the script is absent (#2266).
 COPY --chown=mambauser:mambauser scripts/check_pure_move.py \
     /testbed/scripts/
-# tests/small/test_compare_resource_config_validation.py loads
-# scripts/compare_resource_config_validation.py and fails, not skips, when
-# the script is absent (#2569).
-COPY --chown=mambauser:mambauser scripts/compare_resource_config_validation.py \
-    /testbed/scripts/
 # tests/small/test_conda_dev_channel.py runs
 # scripts/conda_dev_channel_update.sh and scripts/conda_dev_channel_publish.sh
 # and fails, not skips, when a script is absent (#2602).

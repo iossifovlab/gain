@@ -32,8 +32,8 @@ class GeneSetCollectionImpl(
 
     Not a ``ResourceConfigValidationMixin``: a gene-set collection validates
     its config on construction through pydantic's ``GeneSetResourceSchema``,
-    in the collection this builds, so there is no cerberus schema to declare
-    (ADR 0031).
+    in the collection this builds, so there is no resource config model to
+    declare (ADR 0031).
     """
 
     def __init__(self, resource: GenomicResource) -> None:

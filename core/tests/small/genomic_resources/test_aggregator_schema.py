@@ -1,23 +1,21 @@
-"""The resource-config aggregator schema follows the aggregator registry.
+"""The aggregator rule of a resource config follows the aggregator registry.
 
-``AGGREGATOR_SCHEMA`` validates the ``aggregator`` /
-``aggregator`` field of a score in a
-``genomic_resource.yaml``.  It used to be a hand-written list of regexes
-maintained alongside ``AGGREGATOR_CLASS_DICT``, and the two drifted.  These
-tests pin the schema to the registry so a name that can be built is a name a
-resource may configure.
+``AggregatorName`` validates the ``aggregator`` field of a score in a
+``genomic_resource.yaml``.  A hand-written list of names beside
+``AGGREGATOR_CLASS_DICT`` drifts from it (gain#261).  These tests pin the
+rule to the registry, so a name that can be built is a name a resource may
+configure.
 """
 
 import pathlib
 from typing import Any
 
 import pytest
-from cerberus import Validator
 from gain.genomic_resources.aggregators import (
     AGGREGATOR_CLASS_DICT,
-    AGGREGATOR_SCHEMA,
     Aggregator,
 )
+from gain.genomic_resources.genomic_score_config_model import AggregatorName
 from gain.genomic_resources.genomic_scores import (
     AlleleScore,
     PositionScore,
@@ -27,12 +25,18 @@ from gain.genomic_resources.testing.table_score_builder import (
     a_position_score,
     an_allele_score,
 )
+from pydantic import TypeAdapter, ValidationError
+
+_AGGREGATOR_NAME: TypeAdapter[str] = TypeAdapter(AggregatorName)
 
 
 def _accepts(configured: Any) -> bool:
     """Return whether a resource may configure ``configured`` as aggregator."""
-    validator = Validator({"aggregator": AGGREGATOR_SCHEMA})
-    return bool(validator.validate({"aggregator": configured}))
+    try:
+        _AGGREGATOR_NAME.validate_python(configured, strict=True)
+    except ValidationError:
+        return False
+    return True
 
 
 def _configured_form(name: str) -> str:
@@ -64,8 +68,7 @@ def test_every_registered_aggregator_is_accepted(name: str) -> None:
 def test_join_with_an_empty_separator_is_accepted() -> None:
     """``join()`` builds -- as the ``concatenate`` equivalent -- so it passes.
 
-    The old hand-written schema demanded a non-empty separator while the
-    definition parser accepted an empty one; the parser wins.
+    The definition parser accepts an empty separator, and so does the rule.
     """
     assert Aggregator.build("join()") is not None
     assert _accepts("join()")
@@ -135,7 +138,7 @@ def test_an_allele_score_may_configure_count(tmp_path: pathlib.Path) -> None:
 def test_a_resource_naming_an_unregistered_aggregator_is_rejected(
     tmp_path: pathlib.Path,
 ) -> None:
-    """Deriving the schema widened it to the registry -- and no further."""
+    """The rule accepts the names of the registry -- and no other."""
     repo = (
         a_grr()
         .with_resource(

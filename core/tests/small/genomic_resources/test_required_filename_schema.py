@@ -1,7 +1,8 @@
 """The ``filename`` key every file-backed resource type requires (gain#1613).
 
-Five resource types read their ``filename`` unconditionally, so each one's
-config schema requires it, from a single shared fragment.  One table here
+Five resource types read their ``filename`` unconditionally, so the resource
+config model of each one requires it, from the shared ``RequiredFilename``
+model.  One table here
 proves the refusal for all five at their public construction seam.
 """
 from collections.abc import Callable
@@ -21,9 +22,6 @@ from gain.genomic_resources.reference_genome import (
 )
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
 from gain.genomic_resources.resource_errors import MalformedResourceError
-from gain.genomic_resources.resource_implementation import (
-    get_required_filename_schema,
-)
 from gain.genomic_resources.testing import build_inmemory_test_repository
 
 from .conftest import captured_warnings
@@ -32,9 +30,6 @@ from .conftest import captured_warnings
 #: something (a single-resource fixture would give it an EMPTY id).
 A_RESOURCE_GROUP, A_RESOURCE_NAME = "resources", "no_filename"
 A_RESOURCE_ID = f"{A_RESOURCE_GROUP}/{A_RESOURCE_NAME}"
-
-#: What cerberus reports for a top-level ``filename`` that is missing.
-NO_FILENAME = "{'filename': ['required field']}"
 
 #: What a resource config model reports for a top-level ``filename`` that is
 #: missing (gain#2569).
@@ -98,10 +93,10 @@ def test_a_resource_without_its_filename_is_refused(
     assert message.endswith(f". {expected_errors}")
 
 
-def test_a_refusal_by_a_model_logs_the_prefix_of_the_schema_path(
+def test_a_refusal_by_a_model_logs_the_resource_and_its_type(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The model path logs the line of the schema path, then its errors."""
+    """A refusal logs the resource and its type, then the errors."""
     resource = build_inmemory_test_repository({
         A_RESOURCE_GROUP: {A_RESOURCE_NAME: {
             GR_CONF_FILE_NAME: "type: liftover_chain\n"}},
@@ -114,13 +109,3 @@ def test_a_refusal_by_a_model_logs_the_prefix_of_the_schema_path(
     assert message == (
         f"Resource {A_RESOURCE_ID} of type liftover_chain has an invalid "
         f"configuration. {NO_FILENAME_BY_MODEL}")
-
-
-def test_each_call_builds_its_own_fragment() -> None:
-    """Every call returns a new fragment, down to the rule dict: cerberus
-    rewrites nested rule dicts in place, so no two schemas may share one."""
-    first = get_required_filename_schema()
-    second = get_required_filename_schema()
-
-    assert first == second
-    assert first["filename"] is not second["filename"]
