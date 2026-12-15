@@ -128,10 +128,16 @@
 
 <div id="pipeline-actions">
   <div>
-    <button (click)="openAnnotatorFormModal(true)" id="add-resource-button" [disabled]="configError || disableActions"
+    <button
+      (click)="openAnnotatorFormModal(true)"
+      id="add-resource-button"
+      [disabled]="configError || disableActions || !editorPipelineId"
       ><span class="material-symbols-outlined add-resource-icon">add</span>New resource</button
     >
-    <button (click)="openAnnotatorFormModal()" id="add-annotator-button" [disabled]="configError || disableActions"
+    <button
+      (click)="openAnnotatorFormModal()"
+      id="add-annotator-button"
+      [disabled]="configError || disableActions || !editorPipelineId"
       ><span class="material-symbols-outlined add-annotator-icon">add</span>New annotator</button
     >
     <button
@@ -173,10 +179,14 @@
   >
   @if(showMobileActions) {
   <div id="mobile-actions-menu" (click)="$event.stopPropagation()">
-    <button (click)="openAnnotatorFormModal(true); showMobileActions = false" [disabled]="configError || disableActions"
+    <button
+      (click)="openAnnotatorFormModal(true); showMobileActions = false"
+      [disabled]="configError || disableActions || !editorPipelineId"
       ><span class="material-symbols-outlined">add</span>New resource</button
     >
-    <button (click)="openAnnotatorFormModal(); showMobileActions = false" [disabled]="configError || disableActions"
+    <button
+      (click)="openAnnotatorFormModal(); showMobileActions = false"
+      [disabled]="configError || disableActions || !editorPipelineId"
       ><span class="material-symbols-outlined">add</span>New annotator</button
     >
     <button (click)="clearPipeline(); showMobileActions = false" [disabled]="disableActions"

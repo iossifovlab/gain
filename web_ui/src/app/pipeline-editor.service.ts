@@ -73,7 +73,8 @@ export class PipelineEditorService {
         }
 
         return forkJoin(resourceObservables).pipe(map(() => config));
-      })
+      }),
+      catchError(() => throwError(() => new Error('Error occurred!')))
     );
   }
 
@@ -94,6 +95,8 @@ export class PipelineEditorService {
     return this.http.get<string[]>(
       `${this.getPipelineAttributesUrl}?pipeline_id=${pipelineId}&attribute_type=${attributeType}`,
       options
+    ).pipe(
+      catchError(() => throwError(() => new Error('Error occurred!')))
     );
   }
 
@@ -223,6 +226,8 @@ export class PipelineEditorService {
     return this.http.get<string[]>(
       url,
       options
+    ).pipe(
+      catchError(() => throwError(() => new Error('Error occurred!')))
     );
   }
 

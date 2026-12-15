@@ -224,6 +224,15 @@ class MatDialogRefMock {
   public close(value: boolean): void { }
 }
 
+function currentStepErrorTexts(fixture: ComponentFixture<NewAnnotatorComponent>): string[] {
+  fixture.detectChanges();
+  const currentStep = (fixture.nativeElement as HTMLElement)
+    .querySelector('.mat-horizontal-stepper-content-current');
+  return Array.from(currentStep.querySelectorAll('.error-message'))
+    .map(e => e.textContent.trim())
+    .filter(text => text !== '');
+}
+
 describe('NewAnnotatorComponent', () => {
   let component: NewAnnotatorComponent;
   let fixture: ComponentFixture<NewAnnotatorComponent>;
@@ -863,6 +872,60 @@ describe('NewAnnotatorComponent', () => {
     component.annotatorStep.setControl('annotator', new FormControl('gene_set_annotator'));
     component.requestAttributes();
     expect(component.errorMessage).toBe('attr error');
+  });
+
+  it('should set errorMessage when getPipelineAttributesNames fails in requestAttributes', () => {
+    vi.spyOn(pipelineEditorServiceMock, 'getPipelineAttributesNames').mockReturnValueOnce(
+      throwError(() => new Error('attribute names error'))
+    );
+    component.annotatorStep.setControl('annotator', new FormControl('gene_set_annotator'));
+
+    component.requestAttributes();
+
+    expect(component.errorMessage).toBe('attribute names error');
+  });
+
+  describe('when a request of requestResources fails', () => {
+    beforeEach(() => {
+      component.annotatorStep.get('annotator').setValue('effect_annotator');
+    });
+
+    it('should show the error of getPipelineAttributes on the "Select annotator" step', () => {
+      vi.spyOn(pipelineEditorServiceMock, 'getPipelineAttributes').mockReturnValueOnce(
+        throwError(() => new Error('pipeline attributes error'))
+      );
+
+      component.requestResources();
+
+      expect(component.errorMessage).toBe('pipeline attributes error');
+      expect(component.stepper.selectedIndex).toBe(0);
+      expect(currentStepErrorTexts(fixture)).toStrictEqual(['pipeline attributes error']);
+    });
+
+    it('should show the error of getAnnotatorConfig on the "Select annotator" step', () => {
+      vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig').mockReturnValueOnce(
+        throwError(() => new Error('annotator config error'))
+      );
+
+      component.requestResources();
+
+      expect(component.errorMessage).toBe('annotator config error');
+      expect(component.stepper.selectedIndex).toBe(0);
+      expect(currentStepErrorTexts(fixture)).toStrictEqual(['annotator config error']);
+    });
+
+    it('should clear the error when a retry succeeds', () => {
+      vi.spyOn(pipelineEditorServiceMock, 'getPipelineAttributes').mockReturnValueOnce(
+        throwError(() => new Error('pipeline attributes error'))
+      );
+      component.requestResources();
+
+      component.requestResources();
+
+      expect(component.errorMessage).toBe('');
+      expect(component.stepper.selectedIndex).toBe(1);
+      expect(currentStepErrorTexts(fixture)).toStrictEqual([]);
+    });
   });
 
   describe('invalid-field highlight on the configuration step', () => {
@@ -1855,5 +1918,58 @@ describe('Annotator created by resource', () => {
       const panel = (fixture.nativeElement as HTMLElement).querySelectorAll('[role="tabpanel"]')[0];
       expect(panel.querySelector('.resource-footer .error-message')?.textContent).toContain('annotators failed');
     });
+  });
+
+  it('should show a request error on the "Select resource" step without createWithDefaults', () => {
+    // requestResources calls getAnnotatorConfig twice in resource workflow — mock both calls
+    vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig')
+      .mockReturnValueOnce(throwError(() => new Error('annotator config error')))
+      .mockReturnValueOnce(throwError(() => new Error('annotator config error')));
+    component.resourceAnnotators = new ResourceAnnotatorConfigs(null, [
+      new ResourceAnnotator('effect_annotator', 'gene_models: hg19/gene_models/ccds_v201309')
+    ]);
+    // A valid resource step lets the linear stepper move, so "did not move" means something
+    component.resourceStep.get('resourceType').setValue('position_score', { emitEvent: false });
+    component.resourceStep.get('resourceId').setValue('hg19/scores/phyloP46_primates', { emitEvent: false });
+    component.annotatorStep.get('annotator').setValue('effect_annotator');
+    component.createWithDefaults = false;
+
+    component.requestResources();
+
+    expect(component.errorMessage).toBe('annotator config error');
+    expect(component.stepper.selectedIndex).toBe(0);
+    expect(currentStepErrorTexts(fixture)).toStrictEqual(['annotator config error']);
+  });
+
+  it('should clear the error when the user goes back from the "Select annotator" step', () => {
+    component.resourceStep.get('resourceType').setValue('position_score', { emitEvent: false });
+    component.resourceStep.get('resourceId').setValue('hg19/scores/phyloP46_primates', { emitEvent: false });
+    component.stepper.next();
+    component.errorMessage = 'annotator config error';
+    expect(currentStepErrorTexts(fixture)).toStrictEqual(['annotator config error']);
+    const backButton = (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('.mat-horizontal-stepper-content-current .back-button');
+
+    backButton.click();
+
+    expect(component.stepper.selectedIndex).toBe(0);
+    expect(component.errorMessage).toBe('');
+    expect(currentStepErrorTexts(fixture)).toStrictEqual([]);
+  });
+
+  it('should clear the error when the user clicks the header of an earlier step', () => {
+    component.resourceStep.get('resourceType').setValue('position_score', { emitEvent: false });
+    component.resourceStep.get('resourceId').setValue('hg19/scores/phyloP46_primates', { emitEvent: false });
+    component.stepper.next();
+    component.errorMessage = 'annotator config error';
+    expect(currentStepErrorTexts(fixture)).toStrictEqual(['annotator config error']);
+    const firstStepHeader = (fixture.nativeElement as HTMLElement)
+      .querySelector<HTMLElement>('.mat-step-header');
+
+    firstStepHeader.click();
+
+    expect(component.stepper.selectedIndex).toBe(0);
+    expect(component.errorMessage).toBe('');
+    expect(currentStepErrorTexts(fixture)).toStrictEqual([]);
   });
 });

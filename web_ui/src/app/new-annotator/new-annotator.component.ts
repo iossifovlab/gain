@@ -153,6 +153,14 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
     });
     this.setupAnnotatorValueFiltering();
 
+    // An error belongs to the step that set it: drop it on any move back,
+    // by a Back button or by a click on the header of an earlier step
+    this.stepper.selectionChange.subscribe(event => {
+      if (event.selectedIndex < event.previouslySelectedIndex) {
+        this.clearErrorMessage();
+      }
+    });
+
     if (this.data.isResourceWorkflow) {
       this.resourceStep = this.formBuilder.group({
         resourceType: ['', Validators.required],
@@ -503,8 +511,8 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
         this.selectedAttributes = cloneDeep(res.attributes.filter(a => a.selectedByDefault));
         this.filteredAttributes = res.attributes;
         this.setupAttributeValueFiltering();
-        this.getPipelineAttributesNames();
         this.clearErrorMessage();
+        this.getPipelineAttributesNames();
 
         if (!this.data.isResourceWorkflow || !this.createWithDefaults) {
           this.stepper.next();
