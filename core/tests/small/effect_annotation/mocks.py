@@ -23,12 +23,12 @@ class TranscriptModelMock(TranscriptModel):
         self.coding = exons if coding is None else coding
         self._is_coding = is_coding
 
+    def _bed_regions(self, exons: list[Exon]) -> list[BedRegion]:
+        return [BedRegion(self.chrom, exon.start, exon.stop) for exon in exons]
+
     @override
     def cds_regions(self, ss_extend: int = 0) -> list[BedRegion]:
-        return [
-            BedRegion(self.chrom, exon.start, exon.stop)
-            for exon in self.coding
-        ]
+        return self._bed_regions(self.coding)
 
     @override
     def is_coding(self) -> bool:
@@ -38,10 +38,7 @@ class TranscriptModelMock(TranscriptModel):
     def all_regions(
         self, ss_extend: int = 0, prom: int = 0,
     ) -> list[BedRegion]:
-        return [
-            BedRegion(self.chrom, exon.start, exon.stop)
-            for exon in self.exons
-        ]
+        return self._bed_regions(self.exons)
 
 
 class ReferenceGenomeMock:
