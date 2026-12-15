@@ -1,26 +1,20 @@
 """Gain has no type-checker ignore comments (ADR 0050, #2660).
 
-The guard scans ``spliceai_annotator/``. The list next to this module names the
-files that may still have an ignore form. The list can only get shorter.
+The guard scans ``spliceai_annotator/`` and fails on each ignore form.
 """
 from pathlib import Path
 
-from gain.testing.ignore_comments import IgnoreList, check_ignore_lists
+from gain.testing.ignore_comments import check_ignore_comments
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-LISTS = [
-    IgnoreList(Path(__file__).resolve().parent
-               / "ignore_comments_spliceai_annotator.txt"),
-]
 
-
-def test_the_ignore_comments_agree_with_the_list() -> None:
-    """The ignore forms of the tree agree with the list."""
+def test_the_tree_has_no_ignore_comments() -> None:
+    """No file of the package has an ignore form."""
     assert (PACKAGE_ROOT / "pyproject.toml").is_file()
     assert PACKAGE_ROOT.name == "spliceai_annotator"
 
-    failures = check_ignore_lists(REPO_ROOT, [PACKAGE_ROOT], LISTS)
+    failures = check_ignore_comments(REPO_ROOT, [PACKAGE_ROOT])
 
     assert not failures, "\n".join(failures)

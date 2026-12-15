@@ -66,24 +66,31 @@ root has a `pyproject.toml`. `gain.__file__` points into site-packages when
 `gain` is not an editable install. A wrong index must fail, and must not pass
 on an empty tree.
 
-### The lists
+### The lists (removed in #2668)
 
-The files that had an ignore form at the start of epic #2659 are in list
-files next to each guard test, named `ignore_comments_<scope>.txt`. Each line
-holds one path relative to the repo root. `core` has one list for each later
-slice of the epic, so that the slices run in parallel without a merge
-conflict on one list file.
+Each guard test now calls
+`gain.testing.ignore_comments.check_ignore_comments`. The guard fails on each
+ignore form, with the file, the line and this ADR. No list exempts a file.
 
-The guard test fails in four cases:
+This section records how the epic got there. The files that had an ignore
+form at the start of epic #2659 were in list files next to each guard test,
+named `ignore_comments_<scope>.txt`. Each line held one path relative to the
+repo root. `core` had one list for each later slice of the epic, so that the
+slices ran in parallel without a merge conflict on one list file.
 
-- A file has an ignore form, and no list names the file.
-- A list names a file, and the file has no ignore form.
-- A list of `core` names a file that belongs in another list of `core`.
-- Two lines name the same file.
+The guard test failed in four cases:
 
-The second case makes the lists a ratchet, as with the ratchet of #2084: the
-lists can only get shorter. Each later slice removes the ignore forms of its
-own list, then removes the list lines.
+- A file had an ignore form, and no list named the file.
+- A list named a file, and the file had no ignore form.
+- A list of `core` named a file that belonged in another list of `core`.
+- Two lines named the same file.
+
+The second case made the lists a ratchet, as with the ratchet of #2084: the
+lists could only get shorter. Each later slice removed the ignore forms of
+its own list, then removed the list lines.
+
+The slices #2661 to #2667 emptied each list, and #2668 removed the lists and
+the list support.
 
 ## Rejected options
 
@@ -97,8 +104,8 @@ own list, then removes the list lines.
 
 - A new ignore form fails the test suite of its package. The author fixes the
   cause, or the author changes this ADR.
-- The lists hold 103 files at the start. Until each later slice of epic #2659
-  lands, those files keep their ignore forms.
+- The lists held 103 files at the start. Until each later slice of epic #2659
+  landed, those files kept their ignore forms.
 - The guard covers only the five packages and `scripts/`. A `.py` file under
   `docs/` or `info_pages_e2e/` is not scanned.
 - The guard does not check a `cast`. The rule for a `cast` lives in review.
