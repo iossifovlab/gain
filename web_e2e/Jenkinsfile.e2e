@@ -127,6 +127,15 @@ pipeline {
                 'tests the commit of its master rebuild even ' +
                 'after a later push.',
         )
+        booleanParam(
+            name: 'RUN_EXPLORATION',
+            defaultValue: false,
+            description: 'After the suite, run the Bombadil ' +
+                'exploration of the UI on a fresh stack ' +
+                '(stage Explore, gain#2689). A finding marks ' +
+                'the stage UNSTABLE, not the build. ' +
+                'gain-nightly sends true.',
+        )
     }
 
     options {
@@ -1115,6 +1124,112 @@ EOF
                                 down -v --remove-orphans || true
                         '''
                     }
+                    }
+                }
+            }
+        }
+
+        stage('Explore') {
+            // The Bombadil exploration of the UI (gain#2689), on a
+            // fresh stack: `Run e2e` tore its stack down with `-v`,
+            // so the database is new and the e2e user is created
+            // again. The backend runs with the throttle rates of
+            // web_annotation.settings_explore. A finding or an error
+            // marks this stage UNSTABLE and leaves the build result
+            // to the suite.
+            when {
+                expression {
+                    params.RUN_EXPLORATION && env.SUPERSEDED != 'true'
+                }
+            }
+            steps {
+                catchError(buildResult: null, stageResult: 'UNSTABLE') {
+                    script {
+                        // The same per-agent lock as `Run e2e`, taken
+                        // in `steps` for the reason given there.
+                        lock(resource: "e2e-on-${env.NODE_NAME}") {
+                        try {
+                            // Empty the backend binds as the agent
+                            // user, so the backend of the exploration
+                            // starts with no jobs and no logs of the
+                            // suite. `Run e2e` already copied the logs
+                            // into reports/web_e2e. Then create
+                            // reports/explore and prove it writable,
+                            // for the reason given in `Compose env`.
+                            sh '''
+                                set -eu
+                                for d in web_infra/gpfwa-data \
+                                         web_infra/gpfwa-logs; do
+                                    mkdir -p "$d"
+                                    find "$d" -mindepth 1 -delete
+                                done
+                                d=reports/explore
+                                mkdir -p "$d"
+                                probe="$d/.write-probe.$$"
+                                if ! touch "$probe" 2>/dev/null; then
+                                    echo "$d is not writable by $(id -un)" >&2
+                                    exit 1
+                                fi
+                                rm -f "$probe"
+                            '''
+                            withEnv([
+                                'E2E_SETTINGS_MODULE=web_annotation.settings_explore',
+                            ]) {
+                                sh '''
+                                    set -a; . ./web_infra/.env; set +a
+                                    compose() {
+                                        docker compose \
+                                            --env-file web_infra/.env \
+                                            -p "$COMPOSE_PROJECT" \
+                                            -f web_infra/compose-jenkins.yaml \
+                                            --profile explore \
+                                            "$@"
+                                    }
+                                    compose build explore
+                                    compose run --rm backend-e2e-setup
+                                    # `compose run` waits for the health
+                                    # of backend-e2e and frontend-e2e,
+                                    # which the explore service depends
+                                    # on. `Run e2e` already proved that
+                                    # the pipelines of the healthcheck
+                                    # build.
+                                    compose up -d backend-e2e
+                                    compose run --rm explore
+                                '''
+                            }
+                        } finally {
+                            sh '''
+                                set -a; . ./web_infra/.env; set +a
+                                docker compose \
+                                    --env-file web_infra/.env \
+                                    -p "$COMPOSE_PROJECT" \
+                                    -f web_infra/compose-jenkins.yaml \
+                                    --profile explore \
+                                    logs --no-color \
+                                    > reports/explore/compose.log \
+                                    2>&1 || true
+                                docker compose \
+                                    --env-file web_infra/.env \
+                                    -p "$COMPOSE_PROJECT" \
+                                    -f web_infra/compose-jenkins.yaml \
+                                    --profile explore \
+                                    down -v --remove-orphans || true
+                                if [ -f reports/explore/trace.jsonl ]; then
+                                    python3 scripts/bombadil_summary.py \
+                                        reports/explore/trace.jsonl \
+                                        reports/explore/exploration-summary.txt \
+                                        || true
+                                    cat reports/explore/exploration-summary.txt \
+                                        2>/dev/null || true
+                                fi
+                            '''
+                            archiveArtifacts(
+                                artifacts: 'reports/explore/**',
+                                allowEmptyArchive: true,
+                                fingerprint: false,
+                            )
+                        }
+                        }
                     }
                 }
             }

@@ -68,6 +68,14 @@ pipelineJob('gain-web-e2e') {
             'false: it tests the commit of its master rebuild ' +
             'even after a later push.',
         )
+        booleanParam(
+            'RUN_EXPLORATION',
+            false,
+            'After the suite, run the Bombadil exploration of the ' +
+            'UI on a fresh stack (stage Explore, gain#2689). A ' +
+            'finding marks the stage UNSTABLE, not the build. ' +
+            'gain-nightly sends true.',
+        )
     }
 
     definition {

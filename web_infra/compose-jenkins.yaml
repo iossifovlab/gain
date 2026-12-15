@@ -269,7 +269,10 @@ services:
       - ${GRR_ROOT:?GRR_ROOT must point at the grr-sync root}/grr_encode:/grr_encode:ro
       - ../web_api/admin_panel:/web_api_src/admin_panel:ro
     environment:
-      DJANGO_SETTINGS_MODULE: web_annotation.settings_e2e
+      # The "Explore" stage of web_e2e/Jenkinsfile.e2e sets
+      # E2E_SETTINGS_MODULE to web_annotation.settings_explore, which
+      # raises the throttle rates for the Bombadil run (gain#2689).
+      DJANGO_SETTINGS_MODULE: ${E2E_SETTINGS_MODULE:-web_annotation.settings_e2e}
       PYTHONPATH: /web_api_src
       GPFWA_EMAIL_HOST: mail
       GRR_DEFINITION_FILE: /grr-definition-dir.yaml
@@ -416,3 +419,55 @@ services:
       # subdirectory the agent uid owns, not the mount root /reports
       # that the agent uid cannot rmdir (EACCES).
     command: ["npx", "playwright", "test"]
+
+  # The Bombadil exploration of the UI (gain#2689). Only the "Explore"
+  # stage of web_e2e/Jenkinsfile.e2e starts it, with `--profile
+  # explore`, after `docker compose build explore`. The stage creates
+  # reports/explore as the agent before compose runs, for the reason of
+  # the e2e-tests binds above.
+  #
+  # The service writes two files to /reports: trace.bin (the trace of
+  # the run) and trace.jsonl (the trace as one JSON object for each
+  # state). The stage then runs scripts/bombadil_summary.py on
+  # trace.jsonl. The exit code is the one of `bombadil browser test`:
+  # 0 for a run without violations, 2 for violations, 1 for an error.
+  # A failed `bombadil trace` turns a 0 into a 1.
+  #
+  # --no-sandbox: the Chromium sandbox needs user namespaces, which the
+  # container does not give a non-root uid.
+  explore:
+    profiles: ["explore"]
+    build:
+      context: ../web_e2e
+      dockerfile: Dockerfile.bombadil
+    # Agent uid, not root, for the same reason as e2e-tests.
+    user: "${AGENT_UID:-0}:${AGENT_GID:-0}"
+    working_dir: /app
+    volumes:
+      - ../reports/explore:/reports
+      - ../web_e2e/bombadil:/app/web_e2e/bombadil:ro
+    depends_on:
+      mail:
+        condition: service_started
+      backend-e2e:
+        condition: service_healthy
+      frontend-e2e:
+        condition: service_healthy
+    environment:
+      # No passwd entry for the agent uid, so HOME would be `/`.
+      HOME: /tmp
+      CHROME: /usr/local/bin/chrome
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        rc=0;
+        bombadil browser test --headless --no-sandbox --time-limit 12m
+        --output-path /reports/trace.bin
+        http://frontend/single-annotation web_e2e/bombadil/gain.ts
+        || rc=$$?;
+        if [ -f /reports/trace.bin ]; then
+        bombadil trace --json /reports/trace.bin > /reports/trace.jsonl
+        || { [ "$$rc" -ne 0 ] || rc=1; };
+        fi;
+        exit "$$rc"
