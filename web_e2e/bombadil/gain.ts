@@ -35,7 +35,14 @@ export {
 // Each request of the page that got a 5xx response. The entries of the
 // Resource Timing API stay for the life of the page, so each state
 // after the first 5xx violates the property until a navigation.
+// Chromium keeps only 250 resource entries by default, and the SPA loads
+// no new document on a route change, so raise the cap of each document.
+const RESOURCE_TIMING_BUFFER_SIZE = 100000;
+
 const serverErrors = extract((state) => {
+  state.window.performance.setResourceTimingBufferSize(
+    RESOURCE_TIMING_BUFFER_SIZE,
+  );
   const entries = [
     ...state.window.performance.getEntriesByType('navigation'),
     ...state.window.performance.getEntriesByType('resource'),
