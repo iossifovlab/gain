@@ -144,10 +144,12 @@ def test_line_buffer_records_are_not_mutated_by_the_buffer() -> None:
     buffer = LineBuffer()
     buffer.append(record)
 
-    fetched = next(iter(buffer.fetch("1", 1, 1)))
+    # The assignment below is refused on purpose, so the record is typed
+    # ``Any`` for it.
+    fetched: Any = next(iter(buffer.fetch("1", 1, 1)))
     assert fetched is record
     with pytest.raises(TypeError):
-        fetched[POS_BEGIN] = 42  # type: ignore[index]
+        fetched[POS_BEGIN] = 42
 
 
 def test_prune_evicts_the_dead_records_a_wide_one_spans() -> None:

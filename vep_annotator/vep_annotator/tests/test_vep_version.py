@@ -7,6 +7,7 @@ import pytest
 from gain.annotation.annotation_config import AnnotationConfigurationError
 from gain.annotation.annotation_factory import load_pipeline_from_yaml
 from gain.annotation.docker_annotator import DockerAnnotator
+from gain.genomic_resources.testing import build_inmemory_test_repository
 from pytest_mock import MockerFixture
 
 from vep_annotator.vep_annotator import VEPCacheAnnotator
@@ -29,7 +30,7 @@ def build_vep_annotator(
         - vep_full_annotator:
             cache_dir: {tmp_path}
             {vep_version_config}
-    """), None, work_dir=tmp_path)  # type: ignore
+    """), build_inmemory_test_repository({}), work_dir=tmp_path)
     return cast(VEPCacheAnnotator, pipeline.annotators[0])
 
 

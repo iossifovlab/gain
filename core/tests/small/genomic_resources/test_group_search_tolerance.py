@@ -13,6 +13,7 @@ search fails only when no child could answer (gain#680).
 """
 import argparse
 import pathlib
+from collections.abc import Generator
 
 import pytest
 from gain.genomic_resources.cached_repository import (
@@ -162,23 +163,29 @@ class _YieldsThenFails(GenomicResourceRepo):
     def invalidate(self) -> None:
         return
 
-    def get_all_resources(self):  # type: ignore[no-untyped-def]
+    def get_all_resources(self) -> Generator[GenomicResource, None, None]:
         yield from self.resources
 
-    def find_resource(  # type: ignore[no-untyped-def]
-        self, resource_id, version_constraint=None, repository_id=None,
-    ):
+    def find_resource(
+        self, resource_id: str, version_constraint: str | None = None,
+        repository_id: str | None = None,
+    ) -> GenomicResource | None:
         return None
 
-    def get_resource(  # type: ignore[no-untyped-def]
-        self, resource_id, version_constraint=None, repository_id=None,
-    ):
+    def get_resource(
+        self, resource_id: str, version_constraint: str | None = None,
+        repository_id: str | None = None,
+    ) -> GenomicResource:
         raise ValueError(resource_id)
 
-    def search_resources(  # type: ignore[no-untyped-def]
-        self, search_term=None, resource_type=None, resource_query=None,
-    ):
-        def rows():  # type: ignore[no-untyped-def]
+    def search_resources(
+        self, search_term: str | None = None,
+        resource_type: str | None = None,
+        resource_query: str | None = None,
+    ) -> Generator[GenomicResource, None, list[tuple[str, str]] | None]:
+        def rows() -> Generator[
+            GenomicResource, None, list[tuple[str, str]] | None,
+        ]:
             yield from self.resources
             raise SearchTermError(search_term or "", ValueError("mid-scan"))
         return rows()

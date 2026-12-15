@@ -8,8 +8,6 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, cast
 
-import fsspec
-
 from gain import logging
 from gain.task_graph.graph import Task, TaskDesc
 from gain.utils import fs_utils
@@ -230,10 +228,9 @@ class FileTaskCache(TaskCache):
         """
         flag_filename = self._get_flag_filename(task_desc.task)
         try:
-            with fsspec.open(flag_filename, "rb") as cache_file:
-                task_record = cast(
-                    CacheRecord,
-                    pickle.load(cache_file))  # pyright: ignore
+            task_record = cast(
+                CacheRecord,
+                pickle.loads(fs_utils.read_bytes(flag_filename)))
         except FileNotFoundError:
             return CacheRecord(CacheRecordType.NEEDS_COMPUTE)
         except Exception:  # pylint: disable=broad-except
@@ -279,8 +276,7 @@ class FileTaskCache(TaskCache):
         )
         cache_fn = self._get_flag_filename(task)
         try:
-            with fsspec.open(cache_fn, "wb") as cache_file:
-                pickle.dump(record, cache_file)  # pyright: ignore
+            fs_utils.write_bytes(cache_fn, pickle.dumps(record))
         except Exception:  # pylint: disable=broad-except
             logger.exception(
                 "Cannot write cache for task %s. Ignoring and continuing.",

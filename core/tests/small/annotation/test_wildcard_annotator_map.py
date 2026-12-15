@@ -21,6 +21,7 @@ not fail GAIn's own pin.
 import sys
 from collections.abc import Iterable, Mapping
 from importlib.metadata import entry_points
+from typing import Any
 
 import pytest
 from gain.annotation.annotation_config import AnnotationConfigParser
@@ -254,9 +255,9 @@ def test_the_wildcard_map_cannot_be_edited_in_place() -> None:
     # Pins the CHOICE of `MappingProxyType`, which a revert to a plain
     # dict would undo silently: a test reaching for `monkeypatch.setitem`
     # would then leave the parser corrupted for every test after it.
+    wildcard_map: Any = AnnotationConfigParser.WILDCARD_RESOURCE_TYPES
     with pytest.raises(TypeError):
-        AnnotationConfigParser.WILDCARD_RESOURCE_TYPES[  # type: ignore[index]
-            "position_score"] = GENE_SCORE_TYPE
+        wildcard_map["position_score"] = GENE_SCORE_TYPE
 
 
 def test_a_map_value_naming_a_legacy_spelling_is_refused(

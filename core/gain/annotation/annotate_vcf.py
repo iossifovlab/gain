@@ -137,15 +137,17 @@ class _VCFSource(Source):
     def _convert(
         self, variant: VariantRecord,
     ) -> AnnotationsWithSource:
+        # ``fetch`` skips a variant with no reference or no alternatives.
+        ref = variant.ref
+        alts = variant.alts
+        assert ref is not None
+        assert alts is not None
         annotations = [
             Annotation(
-                VCFAllele(variant.chrom,
-                          variant.pos,
-                          variant.ref,  # type: ignore
-                          alt),
+                VCFAllele(variant.chrom, variant.pos, ref, alt),
                 self._convert_info(idx, variant),
             )
-            for idx, alt in enumerate(variant.alts)  # type: ignore
+            for idx, alt in enumerate(alts)
         ]
         return AnnotationsWithSource(variant, annotations)
 

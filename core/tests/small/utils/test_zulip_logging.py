@@ -43,7 +43,8 @@ class _CaptureHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length).decode("utf-8")
         # The stub types ``self.server`` as ``BaseServer``, but this handler
         # only ever serves a ``_CaptureServer``.
-        server: _CaptureServer = self.server  # type: ignore[assignment]
+        server = self.server
+        assert isinstance(server, _CaptureServer)
         post = Post(
             path=self.path,
             authorization=self.headers.get("Authorization", ""),

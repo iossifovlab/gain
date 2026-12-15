@@ -36,10 +36,16 @@ the marker is registered here rather than in the ini.
 """
 import sys
 from collections.abc import Generator
+from typing import Any
 
 import pytest
 
 DASK_EXECUTOR_MARKER = "dask_executor"
+
+# The probe sets these attributes through a name, not a literal: mypy
+# refuses an assignment to a method and to an unknown function attribute.
+_GUARD_FLAG = "gain_dask_guard"
+_INIT = "__init__"
 
 # Single-assignment holder (pylint reads a reassigned module-level name
 # as a mis-cased constant) for the test whose protocol is running.
@@ -77,10 +83,10 @@ def _install_client_probe_if_loaded() -> None:
     )
 
     original_init = Client.__init__
-    if getattr(original_init, "gain_dask_guard", False):
+    if getattr(original_init, _GUARD_FLAG, False):
         return
 
-    def guarding_init(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def guarding_init(self: Client, *args: Any, **kwargs: Any) -> None:
         item = _CURRENT["item"]
         if item is not None and \
                 item.get_closest_marker(DASK_EXECUTOR_MARKER) is None:
@@ -91,7 +97,7 @@ def _install_client_probe_if_loaded() -> None:
                 "SequentialExecutor, or -- only if the dask executor "
                 "path is what this test exists to exercise -- mark it "
                 f"with @pytest.mark.{DASK_EXECUTOR_MARKER} (gain#851)")
-        return original_init(self, *args, **kwargs)
+        original_init(self, *args, **kwargs)
 
-    guarding_init.gain_dask_guard = True  # type: ignore[attr-defined]
-    Client.__init__ = guarding_init  # type: ignore[method-assign]
+    setattr(guarding_init, _GUARD_FLAG, True)
+    setattr(Client, _INIT, guarding_init)

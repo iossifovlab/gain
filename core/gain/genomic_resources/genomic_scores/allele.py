@@ -22,6 +22,8 @@ from typing import (
     NamedTuple,
 )
 
+import numpy as np
+import numpy.typing as npt
 from pydantic import BaseModel
 
 from gain import logging
@@ -390,10 +392,10 @@ class AlleleScore(GenomicScore):
     }
 
     @classmethod
-    def record_weight(
+    def record_weight[P: (int, npt.NDArray[np.int64])](
         cls,
-        left: int,  # ruff: ignore[unused-class-method-argument]
-        right: int,  # ruff: ignore[unused-class-method-argument]
+        left: P,  # ruff: ignore[unused-class-method-argument]
+        right: P,  # ruff: ignore[unused-class-method-argument]
     ) -> int:
         """Return the weight of an allele row, which is always 1.
 

@@ -26,6 +26,7 @@ it.
 # pylint: disable=W0621,C0116
 import math
 import pathlib
+from typing import Any
 
 import numpy as np
 import pytest
@@ -97,9 +98,9 @@ def test_several_queries_are_answered_from_one_read_of_the_region(
         reads: list[tuple[object, ...]] = []
         real = score.fetch_region_segments_scores
 
-        def counting(*args: object, **kwargs: object) -> object:
+        def counting(*args: Any, **kwargs: Any) -> object:
             reads.append(args)
-            return real(*args, **kwargs)  # type: ignore[arg-type]
+            return real(*args, **kwargs)
 
         monkeypatch.setattr(score, "fetch_region_segments_scores", counting)
         score.get_scores_in_bins("1", 1, 40, 10, [

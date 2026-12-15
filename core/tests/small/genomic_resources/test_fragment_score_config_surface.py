@@ -25,6 +25,7 @@ import pkgutil
 import textwrap
 import tomllib
 from types import ModuleType
+from typing import Any
 
 import pytest
 import pytest_mock
@@ -252,9 +253,9 @@ def test_repository_sweep_warns_once_per_legacy_resource(
     # counter silently at zero.
     announce = fragment.warn_deprecated_spelling
 
-    def counting_announce(*args: object, **kwargs: object) -> None:
+    def counting_announce(*args: Any, **kwargs: Any) -> None:
         recognitions[str(kwargs["found_in"])] += 1
-        announce(*args, **kwargs)  # type: ignore[arg-type]
+        announce(*args, **kwargs)
 
     mocker.patch.object(
         fragment, "warn_deprecated_spelling", counting_announce)

@@ -5,11 +5,12 @@ import time
 import pytest
 from channels.layers import get_channel_layer
 from django.test import AsyncClient
+from gain.genomic_resources.repository import GenomicResourceRepo
 from pytest_mock import MockerFixture
 
 from web_annotation.consumers import AnnotationStateConsumer
 from web_annotation.models import User
-from web_annotation.pipeline_cache import LRUPipelineCache
+from web_annotation.pipeline_cache import LRUPipelineCache, ThreadSafePipeline
 from web_annotation.single_allele_annotation.views import SingleAnnotation
 from web_annotation.testing import CustomWebsocketCommunicator
 from web_annotation.tests.loop_stall import (
@@ -60,7 +61,9 @@ def slow_build(mocker: MockerFixture) -> float:
     slow_seconds = SLOW_BUILD_SECONDS
     real_load = LRUPipelineCache._load_pipeline_raw
 
-    def slow_load(raw, grr, pipeline_id="unknown"):  # type: ignore
+    def slow_load(
+        raw: str, grr: GenomicResourceRepo, pipeline_id: str = "unknown",
+    ) -> ThreadSafePipeline:
         time.sleep(slow_seconds)
         return real_load(raw, grr, pipeline_id)
 

@@ -1,6 +1,7 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613
 import inspect
 import pathlib
+from typing import Any
 
 import pytest
 from gain.annotation import annotation_factory
@@ -47,17 +48,17 @@ def _pipeline_builder_names() -> list[str]:
 def test_build_pipeline_without_work_dir_is_refused(
     annotation_grr: GenomicResourceRepo,
 ) -> None:
+    builder: Any = build_annotation_pipeline
     with pytest.raises(TypeError, match="work_dir"):
-        build_annotation_pipeline(  # type: ignore[call-arg]
-            [{"position_score": "one"}], annotation_grr)
+        builder([{"position_score": "one"}], annotation_grr)
 
 
 def test_load_pipeline_from_yaml_without_work_dir_is_refused(
     annotation_grr: GenomicResourceRepo,
 ) -> None:
+    builder: Any = load_pipeline_from_yaml
     with pytest.raises(TypeError, match="work_dir"):
-        load_pipeline_from_yaml(  # type: ignore[call-arg]
-            "- position_score: one", annotation_grr)
+        builder("- position_score: one", annotation_grr)
 
 
 def test_build_pipeline_explicit_work_dir_used_verbatim(

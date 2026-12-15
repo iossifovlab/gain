@@ -13,7 +13,8 @@ which is the drift gain#585 is unwinding.
 """
 # pylint: disable=C0116,W0212,W0621
 import pathlib
-from typing import ClassVar
+from collections.abc import Callable
+from typing import Any, ClassVar
 
 import numpy as np
 import pyBigWig
@@ -139,7 +140,7 @@ def test_a_score_kind_must_state_its_own_record_rules(
     # ways, and the difference is the point of ADR 0027.  ``record_weight`` is
     # still ``@abstractmethod`` on ``GenomicScore``, so mypy ([abstract]) and
     # pylint (W0223) refuse this kind before it runs -- which is why the class
-    # below still has to silence them both.  The record rules have left the
+    # below still has to get past them both.  The record rules have left the
     # class: a kind absent from ``record_validation``'s registry is refused by
     # the base registration when the scan reads it, and by nothing earlier.
     # The refusal names the class, because a registry has no other way to say
@@ -154,7 +155,10 @@ def test_a_score_kind_must_state_its_own_record_rules(
             "float": "max", "int": "max", "str": "list", "bool": None,
         }
 
-    kind = _KindStatingNothing(  # type: ignore[abstract]
+    # mypy refuses to build a class with an abstract method, so the class
+    # goes through a reference of type ``Any``.
+    kind_class: Any = _KindStatingNothing
+    kind = kind_class(
         _position_score_resource(tmp_path, "any_kind", TOUCHING_RECORDS))
 
     with pytest.raises(NotImplementedError, match="_KindStatingNothing"):
@@ -418,7 +422,7 @@ def test_a_malformed_resource_is_refused_the_same_way_down_both_paths(
 def test_the_backwards_rule_is_refused_the_same_way_down_both_paths(
     tmp_path: pathlib.Path,
     kind: str,
-    builder: object,
+    builder: Callable[[pathlib.Path, str], GenomicScore],
     possessive: str,
 ) -> None:
     # ``test_a_malformed_resource_is_refused_the_same_way_down_both_paths``
@@ -433,7 +437,7 @@ def test_the_backwards_rule_is_refused_the_same_way_down_both_paths(
     # Both refusals are driven off the SAME violation -- one record at 10
     # following one at 20 -- so the comparison is of the two code paths and
     # not of two fixtures.
-    score = builder(tmp_path, f"backwards_{kind}")  # type: ignore[operator]
+    score = builder(tmp_path, f"backwards_{kind}")
     batches = [_batch([20, 10], [29, 19])]
 
     with pytest.raises(MalformedResourceError) as per_record:
@@ -544,13 +548,13 @@ def test_the_histogram_scan_refuses_the_inverted_row_down_both_paths(
 def test_every_kind_refuses_an_inverted_span_at_the_array_door(
     tmp_path: pathlib.Path,
     kind: str,
-    builder: object,
+    builder: Callable[[pathlib.Path, str], GenomicScore],
 ) -> None:
     # A record's own two ends are a claim about that record, not about the
     # kind's ordering, so every kind's rule refuses it -- as every kind's
     # per-record rule does, through one shared reader.  The stream is
     # supplied directly: no allele fixture carries a ``pos_end`` column.
-    score = builder(tmp_path, f"inverted_{kind}")  # type: ignore[operator]
+    score = builder(tmp_path, f"inverted_{kind}")
 
     with pytest.raises(OSError, match="chr1:30-29") as excinfo:
         list(validate_record_arrays(score,

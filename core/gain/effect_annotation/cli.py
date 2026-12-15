@@ -382,7 +382,15 @@ def cli_columns() -> None:
             + annotation_attributes.get_out_attributes())
         for columns, vdef in input_file.get_lines():
             logger.debug("vdef: %s AAA", vdef)
-            effect = annotator.do_annotate_variant(**vdef)  # type: ignore
+            pos = vdef.get("pos")
+            effect = annotator.do_annotate_variant(
+                chrom=vdef.get("chrom"),
+                pos=int(pos) if pos is not None else None,
+                location=vdef.get("location"),
+                variant=vdef.get("variant"),
+                ref=vdef.get("ref"),
+                alt=vdef.get("alt"),
+            )
             output_file.write_columns(
                 columns + annotation_attributes.get_values(effect),
             )

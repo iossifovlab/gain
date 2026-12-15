@@ -7,8 +7,9 @@ drop and the end-position bump.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from operator import itemgetter
-from typing import Any
+from typing import Any, overload
 
 import pytest
 from gain.genomic_resources.genomic_position_table.record import (
@@ -73,8 +74,11 @@ def test_record_is_a_six_slot_tuple_whose_slots_cannot_be_rebound() -> None:
     assert record is not None
     assert isinstance(record, tuple)
     assert len(record) == 6
+    # The assignment below is refused on purpose, so the record is typed
+    # ``Any`` for it.
+    slots: Any = record
     with pytest.raises(TypeError):
-        record[CHROM] = "2"  # type: ignore[index]
+        slots[CHROM] = "2"
 
 
 def test_record_slots_counts_every_slot_the_parser_emits() -> None:
@@ -148,7 +152,7 @@ def test_payload_is_shared_with_the_caller_not_a_frozen_copy() -> None:
 
 # --- ordering -------------------------------------------------------------
 
-class _UnorderableRow:
+class _UnorderableRow(Sequence[str]):
     """An indexable raw row that cannot be compared -- like a TupleProxy.
 
     ``pysam.TupleProxy`` (the tabix backend's payload) implements no rich
@@ -162,7 +166,13 @@ class _UnorderableRow:
     def __init__(self, cells: list[str]) -> None:
         self._cells = cells
 
-    def __getitem__(self, index: int) -> str:
+    @overload
+    def __getitem__(self, index: int) -> str: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> Sequence[str]: ...
+
+    def __getitem__(self, index: int | slice) -> str | Sequence[str]:
         return self._cells[index]
 
     def __len__(self) -> int:
@@ -177,12 +187,12 @@ def test_records_that_tie_on_every_decoded_slot_are_not_orderable() -> None:
     # position.  Pin that hazard so nobody "fixes" the sort by dropping the
     # helper below.
     parse = _parser()
-    records = [
-        parse(_UnorderableRow(["1", "10", "12", "4.14"])),  # type: ignore[arg-type]
-        parse(_UnorderableRow(["1", "10", "12", "3.14"])),  # type: ignore[arg-type]
-    ]
+    first = parse(_UnorderableRow(["1", "10", "12", "4.14"]))
+    second = parse(_UnorderableRow(["1", "10", "12", "3.14"]))
+    assert first is not None
+    assert second is not None
     with pytest.raises(TypeError):
-        sorted(records)  # type: ignore[type-var]
+        sorted([first, second])
 
 
 def test_sort_key_orders_records_without_touching_the_payload() -> None:
@@ -190,9 +200,9 @@ def test_sort_key_orders_records_without_touching_the_payload() -> None:
     # slots and stops before the payload, so the tie above sorts cleanly
     # (ties keep their input order -- ``sorted`` is stable).
     parse = _parser()
-    first = parse(_UnorderableRow(["1", "10", "12", "4.14"]))  # type: ignore[arg-type]
-    second = parse(_UnorderableRow(["1", "10", "12", "3.14"]))  # type: ignore[arg-type]
-    third = parse(_UnorderableRow(["1", "9", "12", "0.5"]))  # type: ignore[arg-type]
+    first = parse(_UnorderableRow(["1", "10", "12", "4.14"]))
+    second = parse(_UnorderableRow(["1", "10", "12", "3.14"]))
+    third = parse(_UnorderableRow(["1", "9", "12", "0.5"]))
     assert first is not None
     assert second is not None
     assert third is not None

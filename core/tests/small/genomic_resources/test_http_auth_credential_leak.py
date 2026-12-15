@@ -2495,16 +2495,17 @@ def _a_refused_s3_protocol(
     configuration, not a hypothetical, and it is why the predicate cannot
     simply ask whether the scheme is s3.
     """
-    def presign(
-        path: str, expiration: int = 100, **_kwargs: object,
-    ) -> str:
-        # What s3fs does in one line: the s3:// url becomes an https url on
-        # the endpoint, with the credential appended as query parameters.
-        signed = f"https://127.0.0.1:1/{path.removeprefix('s3://')}"
-        return signed if query is None else f"{signed}?{query}"
+    class _PresigningFileSystem(FaultyFileSystem):
+        def sign(
+            self, path: str, expiration: int = 100, **kwargs: typing.Any,
+        ) -> typing.Any:
+            # What s3fs does in one line: the s3:// url becomes an https url
+            # on the endpoint, with the credential appended as query
+            # parameters.
+            signed = f"https://127.0.0.1:1/{path.removeprefix('s3://')}"
+            return signed if query is None else f"{signed}?{query}"
 
-    filesystem = FaultyFileSystem()
-    filesystem.sign = presign  # type: ignore[method-assign]
+    filesystem = _PresigningFileSystem()
     # A refused endpoint serves no ``.MANIFEST`` either, and the empty
     # ``MemoryFileSystem`` underneath would answer a manifest read with a
     # bare ``FileNotFoundError`` for a path this test never wrote. Scripted

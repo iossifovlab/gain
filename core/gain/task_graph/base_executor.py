@@ -11,7 +11,6 @@ from collections.abc import Generator, Iterable
 from copy import copy
 from typing import Any
 
-import fsspec
 import networkx
 import psutil
 
@@ -29,6 +28,7 @@ from gain.task_graph.logging import (
     ensure_log_dir,
     safe_task_id,
 )
+from gain.utils.fs_utils import read_bytes, write_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -237,8 +237,7 @@ class TaskGraphExecutorBase(TaskGraphExecutor):
         result = TaskGraphExecutorBase._exec_internal(task, params)
 
         try:
-            with fsspec.open(result_fn, "wb") as out:
-                pickle.dump(result, out)  # pyright: ignore
+            write_bytes(result_fn, pickle.dumps(result))
         except Exception:  # pylint: disable=broad-except
             logger.exception(
                 "cannot write result for task %s. Ignoring and continuing.",
@@ -258,8 +257,10 @@ class TaskGraphExecutorBase(TaskGraphExecutor):
         fork_tasks = params.get("fork_tasks", False)
         if not fork_tasks:
             return TaskGraphExecutorBase._exec_internal(task, params)
-        mp.current_process()._config[  # type: ignore  # ruff: ignore[private-member-access]
-            "daemon"] = False
+        # A daemonic process cannot start a child, and a pool worker is
+        # daemonic. The setter works in a started process, because the
+        # process object of the child itself holds no ``_popen``.
+        mp.current_process().daemon = False
         p = mp.Process(
             target=TaskGraphExecutorBase._exec_forked,
             args=(task, params),
@@ -270,8 +271,7 @@ class TaskGraphExecutorBase(TaskGraphExecutor):
         task_id = safe_task_id(task.task.task_id)
         result_fn = TaskGraphExecutorBase._result_fn(task_id, params)
         try:
-            with fsspec.open(result_fn, "rb") as infile:
-                result = pickle.load(infile)  # pyright: ignore
+            result = pickle.loads(read_bytes(result_fn))
         except Exception:  # pylint: disable=broad-except
             logger.exception(
                 "cannot write result for task %s. Ignoring and continuing.",

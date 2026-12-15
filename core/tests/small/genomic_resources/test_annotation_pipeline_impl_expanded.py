@@ -2,6 +2,7 @@
 """Expanded tests for annotation_pipeline_impl module."""
 import logging
 import pathlib
+from typing import Any
 
 import pytest
 from gain.genomic_resources.implementations.annotation_pipeline_impl import (
@@ -409,9 +410,9 @@ def test_add_statistics_build_tasks_refuses_an_unknown_keyword(
     impl = AnnotationPipelineImplementation(
         grr_fixture.get_resource("pipeline"),
     )
+    unknown: dict[str, Any] = {"some_arg": "value"}
     with pytest.raises(TypeError, match="some_arg"):
-        impl.create_statistics_build_tasks(  # pylint: disable=unexpected-keyword-arg
-            some_arg="value")  # type: ignore[call-arg]
+        impl.create_statistics_build_tasks(**unknown)
 
 
 # Integration tests

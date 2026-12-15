@@ -200,6 +200,9 @@ cd "$TESTBED"
 # next to this script and the source tests tree to check that the image
 # copies each repo-root script its tests name, and the image has no
 # Dockerfile (#2284).
+# test_ignore_comments_guard.py is excluded too: it scans the source
+# core/ and the repo-root scripts/ for type-checker ignore comments, and
+# this test bed has neither (ADR 0050, #2660).
 #
 # --enable-http-testing / --enable-s3-testing make the conftest generate
 # the http/s3 scheme parametrizations the root's run has (#1571); the
@@ -214,6 +217,7 @@ set +e
     --ignore=tests/integration --ignore=tests/test_architecture.py \
     --ignore=tests/test_conda_deps.py \
     --ignore=tests/test_conda_image_scripts.py \
+    --ignore=tests/test_ignore_comments_guard.py \
     --junitxml="$REPORTS/pytest-small.xml"
 small_exit=$?
 echo "pytest exit code (small tier): $small_exit"

@@ -16,6 +16,7 @@ in test_genomic_scores_impl_chrom_lengths.
 import pathlib
 from collections.abc import Callable
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import pytest_mock
@@ -496,7 +497,7 @@ def test_every_backend_in_the_tree_declares_its_chrom_length_source() -> None:
 
 def test_a_backend_that_has_not_declared_its_source_is_refused() -> None:
     """No default: a silent inherited label would carry a trust level too."""
-    score = SimpleNamespace(table=_OnlyFindsLengths(10))
+    score: Any = SimpleNamespace(table=_OnlyFindsLengths(10))
 
     with pytest.raises(AttributeError, match="chrom_length_source"):
-        derive_chrom_length(score, "chr1")  # type: ignore[arg-type]
+        derive_chrom_length(score, "chr1")

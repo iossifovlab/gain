@@ -9,8 +9,8 @@ see the child called once per batch.
 """
 
 import pathlib
-from collections.abc import Iterable, Iterator, Sequence
-from typing import Any
+from collections.abc import Iterator, Sequence
+from typing import Any, overload
 
 import pytest
 from gain.annotation import annotation_factory
@@ -28,6 +28,35 @@ from gain.annotation.annotator_base import AnnotatedValues, AnnotatorBase
 from gain.genomic_resources.testing import build_inmemory_test_repository
 
 from tests.small.annotation.conftest import DummyAnnotator, typed_attribute
+
+
+class IterateOnlyAnswers(Sequence[dict[str, Any]]):
+    """The answers of one batch, which only a single lazy pass can read.
+
+    The type is the ``Sequence`` that ``AnnotatorBase.batch_annotate``
+    declares. As for a lazy iterator, the second pass reads nothing, and
+    the length and an index raise ``TypeError``.
+    """
+
+    def __init__(self, answers: Iterator[dict[str, Any]]) -> None:
+        self._answers = answers
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        return self._answers
+
+    def __len__(self) -> int:
+        raise TypeError("the answers of the batch have no length")
+
+    @overload
+    def __getitem__(self, index: int) -> dict[str, Any]: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> Sequence[dict[str, Any]]: ...
+
+    def __getitem__(
+        self, index: int | slice,
+    ) -> dict[str, Any] | Sequence[dict[str, Any]]:
+        raise TypeError("the answers of the batch have no index")
 
 
 class BatchOnlyAnnotator(AnnotatorBase):
@@ -63,18 +92,18 @@ class BatchOnlyAnnotator(AnnotatorBase):
     ) -> AnnotatedValues:
         raise NotImplementedError("batch only")
 
-    # The stub returns a lazy iterator on purpose, to prove that the
-    # decorators accept a lazy iterable; AnnotatorBase declares Sequence.
-    def batch_annotate(  # type: ignore[override]
+    # The stub answers lazily on purpose, to prove that the decorators
+    # only iterate over the answers of the child.
+    def batch_annotate(
         self,
         annotatables: Sequence[Annotatable | None],
         contexts: list[dict[str, Any]],
         batch_work_dir: str | None = None,
-    ) -> Iterable[dict[str, Any]]:
+    ) -> Sequence[dict[str, Any]]:
         self.batch_calls.append(list(annotatables))
         self.batch_contexts.append(contexts)
         self.batch_work_dirs.append(batch_work_dir)
-        return self._answers(annotatables)
+        return IterateOnlyAnswers(self._answers(annotatables))
 
     @staticmethod
     def _answers(

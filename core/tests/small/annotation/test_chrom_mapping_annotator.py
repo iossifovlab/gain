@@ -20,6 +20,7 @@ from gain.annotation.chrom_mapping_annotator import ChromMappingAnnotator
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
 from gain.genomic_resources.testing import (
     build_filesystem_test_repository,
+    build_inmemory_test_repository,
     convert_to_tab_separated,
     setup_directories,
 )
@@ -27,7 +28,7 @@ from gain.genomic_resources.testing import (
 
 def test_chromosome_annotator_creation(tmp_path: Path) -> None:
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -40,7 +41,7 @@ def test_chromosome_annotator_creation(tmp_path: Path) -> None:
     assert annotator is not None
 
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -64,7 +65,7 @@ def test_chromosome_annotator_annotation_add_prefix(
     tmp_path: Path,
 ) -> None:
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -97,7 +98,7 @@ def test_chromosome_annotator_annotation_del_prefix(
     tmp_path: Path,
 ) -> None:
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -126,7 +127,8 @@ def test_pipeline_initialization(tmp_path: Path) -> None:
     """
 
     pipeline = load_pipeline_from_yaml(
-        pipeline_config, None, work_dir=tmp_path,  # type: ignore
+        pipeline_config, build_inmemory_test_repository({}),
+        work_dir=tmp_path,
     )
     assert len(pipeline.annotators) == 1
     annotator = pipeline.annotators[0]
@@ -165,7 +167,7 @@ def test_chrom_mapping_internal_false_annotates(tmp_path: Path) -> None:
                   name: renamed_chromosome
                   internal: false
         """),
-        None,  # type: ignore
+        build_inmemory_test_repository({}),
         work_dir=tmp_path,
     )
     result = pipeline.annotate(VCFAllele("1", 100, "A", "T"), {})

@@ -230,21 +230,18 @@ def test_build_annotation_pipeline_refuses_a_str_work_dir(
     repo: GenomicResourceRepo, tmp_path: pathlib.Path,
 ) -> None:
     """A ``str`` ``work_dir`` raises ``TypeError`` for one annotator."""
+    work_dir: Any = str(tmp_path / "work")
     with pytest.raises(TypeError):
         build_annotation_pipeline(
-            [{GENE_LIST_STUB: {}}], repo,
-            work_dir=str(tmp_path / "work"),  # type: ignore[arg-type]
-        )
+            [{GENE_LIST_STUB: {}}], repo, work_dir=work_dir)
 
 
 def test_build_annotation_pipeline_accepts_a_str_work_dir_without_annotators(
     repo: GenomicResourceRepo, tmp_path: pathlib.Path,
 ) -> None:
     """A ``str`` ``work_dir`` raises nothing when there is no annotator."""
-    pipeline = build_annotation_pipeline(
-        [], repo,
-        work_dir=str(tmp_path / "work"),  # type: ignore[arg-type]
-    )
+    work_dir: Any = str(tmp_path / "work")
+    pipeline = build_annotation_pipeline([], repo, work_dir=work_dir)
 
     assert not pipeline.annotators
 

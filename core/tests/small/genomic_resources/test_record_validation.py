@@ -23,6 +23,7 @@ from collections.abc import Generator
 import numpy as np
 import pytest
 from gain.genomic_resources.genomic_scores import (
+    DEFAULT_VALUE_ARRAYS_BATCH_SIZE,
     AlleleRecordArrays,
     AlleleScore,
     FragmentScore,
@@ -113,9 +114,10 @@ class _BackwardsAlleleScore(AlleleScore):
     everything below it, including which rule dispatch picks, is real.
     """
 
-    def fetch_region_allele_arrays(  # type: ignore[override]
-        self, chrom: str, start: int | None, end: int | None,
-        scores: list[str], *, batch_size: int,
+    def fetch_region_allele_arrays(
+        self, chrom: str, pos_begin: int | None, pos_end: int | None,
+        scores: list[str], *,
+        batch_size: int = DEFAULT_VALUE_ARRAYS_BATCH_SIZE,
     ) -> Generator[AlleleRecordArrays, None, None]:
         for begin in (20, 10):
             yield AlleleRecordArrays(

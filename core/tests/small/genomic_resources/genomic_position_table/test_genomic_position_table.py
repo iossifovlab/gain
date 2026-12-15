@@ -423,8 +423,11 @@ def test_tabix_records_are_immutable_tuples(
     ) as tab:
         record = next(iter(tab.get_records_in_region("1", 11, 11)))
         assert isinstance(record, tuple)
+        # The assignment below is refused on purpose, so the record is
+        # typed ``Any`` for it.
+        slots: Any = record
         with pytest.raises(TypeError):
-            record[POS_BEGIN] = 42  # type: ignore[index]
+            slots[POS_BEGIN] = 42
 
 
 def test_tabix_record_payload_survives_the_iterator_advancing(
@@ -1752,15 +1755,15 @@ def test_tabix_middle_optimization_regions_buggy_1(
         # We need to spy on _gen_from_buffer_and_tabix to assert that buffering
         # and sequential seeking are working correctly when contigs are
         # remapped
-        mocker.spy(TabixGenomicPositionTable, "_gen_from_buffer_and_tabix")
+        gen_from_buffer_and_tabix = mocker.spy(
+            TabixGenomicPositionTable, "_gen_from_buffer_and_tabix")
         assert [
             tuple(r[PAYLOAD])
             for r in table.get_records_in_region("chr1", 505637, 505637)
         ] == [
             ("1", "505637", "505637", "0.009"),
         ]
-        assert TabixGenomicPositionTable \
-            ._gen_from_buffer_and_tabix.call_count == 0  # type: ignore
+        assert gen_from_buffer_and_tabix.call_count == 0
 
         assert [
             tuple(r[PAYLOAD])
@@ -1770,8 +1773,7 @@ def test_tabix_middle_optimization_regions_buggy_1(
             ("1", "505644", "505645", "0.006"),
             ("1", "505646", "505646", "0.005"),
         ]
-        assert TabixGenomicPositionTable \
-            ._gen_from_buffer_and_tabix.call_count == 1  # type: ignore
+        assert gen_from_buffer_and_tabix.call_count == 1
 
         assert [
             tuple(r[PAYLOAD])
@@ -1779,8 +1781,7 @@ def test_tabix_middle_optimization_regions_buggy_1(
         ] == [
             ("1", "505762", "505764", "0.002"),
         ]
-        assert TabixGenomicPositionTable \
-            ._gen_from_buffer_and_tabix.call_count == 2  # type: ignore
+        assert gen_from_buffer_and_tabix.call_count == 2
 
 
 def test_buggy_fitcons_e67(tmp_path: pathlib.Path) -> None:
@@ -2475,7 +2476,7 @@ def test_vcf_record_payload_reaches_the_info_and_its_metadata(
         results = tuple(tab.get_all_records())
         assert len(results) == 3
 
-        expected_all = [
+        expected_all: list[dict[str, object]] = [
             {"A": 1, "B": None, "C": ("c11", "c12"), "D": ("d11",)},
             {"A": 2, "B": 21, "C": ("c21",), "D": ("d21", "d22")},
             {"A": 3, "B": 31, "C": ("c21",), "D": ("d31", "d32")},
@@ -2483,8 +2484,7 @@ def test_vcf_record_payload_reaches_the_info_and_its_metadata(
         for expected, record in zip(expected_all, results, strict=True):
             variant = record[PAYLOAD][VARIANT]
             for score in "A", "B", "C", "D":
-                assert variant.info.get(score) == \
-                    expected[score]  # type: ignore
+                assert variant.info.get(score) == expected[score]
                 # the header metadata, derived from the record itself
                 assert variant.header.info.get(score).number is not None
 

@@ -17,6 +17,7 @@ validating again still passes the scan's tests.
 import inspect
 import pathlib
 from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
 from gain.genomic_resources.genomic_position_table.record import Record
@@ -783,10 +784,10 @@ def test_a_statistics_pass_reads_the_region_once(
     fetch_records = PositionScore.fetch_records
 
     def counted(
-        self: PositionScore, *args: object, **kwargs: object,
+        self: PositionScore, *args: Any, **kwargs: Any,
     ) -> Iterator[Record]:
         reads.append(args)
-        return fetch_records(self, *args, **kwargs)  # type: ignore[arg-type]
+        return fetch_records(self, *args, **kwargs)
 
     monkeypatch.setattr(PositionScore, "fetch_records", counted)
 

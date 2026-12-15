@@ -2,6 +2,7 @@
 import json
 import pathlib
 import textwrap
+from typing import Any
 
 import pytest
 from gain.gene_scores.gene_scores import (
@@ -117,8 +118,9 @@ def test_factory_creates_impl(inmemory_repo: GenomicResourceRepo) -> None:
 
 
 def test_factory_raises_on_none() -> None:
+    no_resource: Any = None
     with pytest.raises((ValueError, AttributeError)):
-        GeneScoreImplementation(None)  # type: ignore[arg-type]
+        GeneScoreImplementation(no_resource)
 
 
 # ---------------------------------------------------------------------------

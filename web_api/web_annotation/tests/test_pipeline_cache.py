@@ -8,10 +8,14 @@ from typing import cast
 
 import pytest
 from gain.annotation.annotatable import VCFAllele
-from gain.annotation.annotation_config import AnnotationConfigurationError
+from gain.annotation.annotation_config import (
+    AnnotationConfigurationError,
+    AnnotationPreamble,
+)
 from gain.annotation.annotation_factory import load_pipeline_from_yaml
 from gain.annotation.annotation_pipeline import AnnotationPipeline
 from gain.genomic_resources.repository import GenomicResourceRepo
+from gain.genomic_resources.testing import build_inmemory_test_repository
 from pytest_mock import MockerFixture
 
 from web_annotation.executor import (
@@ -55,6 +59,42 @@ def test_thread_safe_pipeline(
     assert result == {"pos1": 0.1}
     cached_pipeline.close()
     assert not pipeline._is_open  # pylint: disable=protected-access
+
+
+def test_thread_safe_pipeline_writes_through_to_the_wrapped_pipeline(
+    sample_pipeline_factory: Callable[[], AnnotationPipeline],
+    test_grr: GenomicResourceRepo,
+) -> None:
+    pipeline = sample_pipeline_factory()
+    wrapper = ThreadSafePipeline(pipeline)
+    other = sample_pipeline_factory()
+    preamble = AnnotationPreamble(
+        summary="other summary",
+        description="other description",
+        input_reference_genome=None,
+        input_reference_genome_res=None,
+        metadata={},
+    )
+    other_grr = build_inmemory_test_repository({})
+    assert pipeline.preamble is None
+    assert pipeline.repository is test_grr
+
+    wrapper.annotators = other.annotators
+    wrapper.preamble = preamble
+    wrapper.raw = [{"position_score": "scores/pos2"}]
+    wrapper.repository = other_grr
+    wrapper._is_open = True
+
+    assert pipeline.annotators is other.annotators
+    assert pipeline.preamble is preamble
+    assert pipeline.raw == [{"position_score": "scores/pos2"}]
+    assert pipeline.repository is other_grr
+    assert pipeline._is_open
+    assert wrapper.annotators is other.annotators
+    assert wrapper.preamble is preamble
+    assert wrapper.raw == [{"position_score": "scores/pos2"}]
+    assert wrapper.repository is other_grr
+    assert wrapper._is_open
 
 
 def test_thread_safe_pipeline_concurrent(
@@ -302,6 +342,7 @@ def test_lru_pipeline_cache_finish_callback_on_already_loaded(
 
 def test_in_flight_pipeline_not_evicted_under_capacity_pressure(
     test_grr: GenomicResourceRepo,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A pipeline a caller is actively getting must not be evicted.
 
@@ -328,7 +369,7 @@ def test_in_flight_pipeline_not_evicted_under_capacity_pressure(
 
     original_get_future = lru_cache._resolve_entry
 
-    def gated_get_future(pipeline_id: str):  # type: ignore[no-untyped-def]
+    def gated_get_future(pipeline_id: str) -> LoadingDetails:
         # Park the getter for pipelineA right at the start of resolution,
         # then wait until the concurrent eviction has happened.
         if pipeline_id == "pipelineA":
@@ -336,7 +377,7 @@ def test_in_flight_pipeline_not_evicted_under_capacity_pressure(
             assert eviction_done.wait(timeout=30)
         return original_get_future(pipeline_id)
 
-    lru_cache._resolve_entry = gated_get_future  # type: ignore[method-assign]
+    monkeypatch.setattr(lru_cache, "_resolve_entry", gated_get_future)
 
     errors: list[BaseException] = []
     result: list[object] = []

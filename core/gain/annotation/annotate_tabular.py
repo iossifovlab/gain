@@ -154,11 +154,16 @@ class _CSVSource(Source):
     def _get_line_iterator(self, region: Region | None) -> Iterable:
         if not isinstance(self.source_file, TabixFile):
             return self.source_file
+        # ``pysam`` types ``fetch`` as ``Any``. With no parser, it yields
+        # each row as a ``str``.
+        rows: Iterable[str]
         if region is None:
-            return self.source_file.fetch()  # type: ignore
-        assert region.start is not None
-        return self.source_file.fetch(  # type: ignore
-            region.chrom, region.start - 1, region.stop)
+            rows = self.source_file.fetch()
+        else:
+            assert region.start is not None
+            rows = self.source_file.fetch(
+                region.chrom, region.start - 1, region.stop)
+        return rows
 
     def fetch(
         self, region: Region | None = None,

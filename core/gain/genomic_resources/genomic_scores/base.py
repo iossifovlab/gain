@@ -49,6 +49,7 @@ from typing import (
 )
 
 import numpy as np
+import numpy.typing as npt
 
 from gain import logging
 from gain.genomic_resources.bigwig_scores import (
@@ -1455,7 +1456,9 @@ class GenomicScore(ScoreResource[GenomicScoreDef]):
     # pair.
     @classmethod
     @abstractmethod
-    def record_weight(cls, left: int, right: int) -> int:
+    def record_weight[P: (int, npt.NDArray[np.int64])](
+        cls, left: P, right: P,
+    ) -> P | int:
         """Return how many times one record counts when a region is aggregated.
 
         A position-score record counts once for each base pair of the
@@ -1468,15 +1471,16 @@ class GenomicScore(ScoreResource[GenomicScoreDef]):
 
         Parameters
         ----------
-        left : int
+        left : int or np.ndarray
             The first position of the record, clipped to the region.
-        right : int
+        right : int or np.ndarray
             The last position of the record, clipped to the region.
 
         Returns
         -------
-        int
-            The weight of the record.
+        int or np.ndarray
+            The weight of the record. A kind with a constant weight returns
+            an ``int`` for an array too.
 
         :meta private:
         """
@@ -1488,10 +1492,10 @@ class GenomicScore(ScoreResource[GenomicScoreDef]):
     # weight anywhere else.
     #
     # The widening is the elementwise contract being spent: the hook is declared
-    # over scalars and its bodies are arithmetic, so the same expression answers
-    # a column.  A kind whose weight is a CONSTANT answers with that constant
-    # however it was called, so a 0-d result is filled out to the batch's shape
-    # rather than treated as an error.
+    # over a number or a column and its bodies are arithmetic, so the same
+    # expression answers a column.  A kind whose weight is a CONSTANT answers
+    # with that constant however it was called, so a 0-d result is filled out
+    # to the batch's shape rather than treated as an error.
     @classmethod
     def record_weights(
         cls, begins: np.ndarray, ends: np.ndarray,
@@ -1514,11 +1518,7 @@ class GenomicScore(ScoreResource[GenomicScoreDef]):
 
         :meta private:
         """
-        # One marker for one fact -- the scalar-declared hook is being
-        # called on whole columns, which is the contract its docstring
-        # states and this method exists to spend.
-        weights = np.asarray(
-            cls.record_weight(begins, ends))  # type: ignore[arg-type]
+        weights = np.asarray(cls.record_weight(begins, ends))
         if weights.ndim == 0:
             weights = np.full(begins.shape, weights)
         return weights.astype(np.int64, copy=False)

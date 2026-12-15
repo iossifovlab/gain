@@ -37,7 +37,7 @@ def test_just_next_to_splice_site_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "CCNH"
     assert effects_sorted[0].transcript_id == "NM_001199189_1"
@@ -64,7 +64,7 @@ def test_chr2_32853362_ins_var(
 
     assert len(effects) == 2
     effects_sorted = sorted(
-        effects, key=lambda k: k.transcript_id)  # type: ignore
+        effects, key=lambda k: k.transcript_id or "")
 
     assert effects_sorted[0].gene == "ARID1B"
     assert effects_sorted[0].transcript_id == "NM_017519_1"

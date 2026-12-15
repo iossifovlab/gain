@@ -18,6 +18,7 @@ from gain.annotation.chrom_mapping_annotator import (
     ChromMappingAnnotator,
     build_chrom_mapping_annotator,
 )
+from gain.genomic_resources.testing import build_inmemory_test_repository
 
 # Test __init__ method
 
@@ -25,7 +26,7 @@ from gain.annotation.chrom_mapping_annotator import (
 def test_init_with_add_prefix(tmp_path: Path) -> None:
     """Test initialization with add_prefix parameter."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -42,7 +43,7 @@ def test_init_with_add_prefix(tmp_path: Path) -> None:
 def test_init_with_del_prefix(tmp_path: Path) -> None:
     """Test initialization with del_prefix parameter."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -59,7 +60,7 @@ def test_init_with_del_prefix(tmp_path: Path) -> None:
 def test_init_with_mapping(tmp_path: Path) -> None:
     """Test initialization with explicit mapping dictionary."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -80,7 +81,7 @@ def test_init_raises_with_no_valid_config(tmp_path: Path) -> None:
         match="Invalid chrom_mapping configuration",
     ):
         ChromMappingAnnotator(
-            None,  # type: ignore
+            None,
             AnnotatorInfo(
                 "test",
                 [],
@@ -104,7 +105,7 @@ def test_init_creates_default_attributes_when_none(tmp_path: Path) -> None:
     assert not info.attributes
 
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         info,
     )
 
@@ -137,7 +138,7 @@ def test_init_preserves_existing_attributes(tmp_path: Path) -> None:
     assert info.attributes[0].internal is False
 
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         info,
     )
 
@@ -162,7 +163,7 @@ def test_init_adds_documentation(tmp_path: Path) -> None:
     original_doc = info.documentation
 
     ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         info,
     )
 
@@ -175,7 +176,7 @@ def test_init_asserts_filename_is_none(tmp_path: Path) -> None:
     """Test that assertion fails if filename parameter is provided."""
     with pytest.raises(AssertionError):
         ChromMappingAnnotator(
-            None,  # type: ignore
+            None,
             AnnotatorInfo(
                 "test",
                 [],
@@ -206,7 +207,7 @@ def test_do_annotate_add_prefix(
 ) -> None:
     """Test _do_annotate adds prefix correctly for various types."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -244,7 +245,7 @@ def test_do_annotate_del_prefix(
 ) -> None:
     """Test _do_annotate removes prefix correctly for various types."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -270,7 +271,7 @@ def test_do_annotate_del_prefix(
 def test_do_annotate_with_explicit_mapping(tmp_path: Path) -> None:
     """Test _do_annotate with explicit chromosome mapping."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -301,7 +302,7 @@ def test_do_annotate_with_explicit_mapping(tmp_path: Path) -> None:
 def test_do_annotate_returns_empty_when_no_mapping(tmp_path: Path) -> None:
     """Test _do_annotate returns empty dict when chrom can't be mapped."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -322,7 +323,7 @@ def test_do_annotate_returns_empty_when_no_mapping(tmp_path: Path) -> None:
 def test_do_annotate_preserves_original_annotatable(tmp_path: Path) -> None:
     """Test that _do_annotate doesn't modify original annotatable."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -348,7 +349,7 @@ def test_do_annotate_preserves_all_fields_for_vcf_allele(
 ) -> None:
     """Test that all fields are preserved for VCFAllele."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -374,7 +375,7 @@ def test_do_annotate_preserves_all_fields_for_cnv_allele(
 ) -> None:
     """Test that all fields are preserved for CNVAllele."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -400,7 +401,7 @@ def test_do_annotate_preserves_all_fields_for_region(
 ) -> None:
     """Test that all fields are preserved for Region."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -426,7 +427,7 @@ def test_do_annotate_preserves_all_fields_for_region(
 def test_annotate_public_method(tmp_path: Path) -> None:
     """Test public annotate method."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -459,7 +460,7 @@ def test_build_chrom_mapping_annotator(tmp_path: Path) -> None:
     )
 
     annotator = build_chrom_mapping_annotator(
-        None,  # type: ignore
+        None,
         info,
     )
 
@@ -480,7 +481,7 @@ def test_pipeline_initialization_with_add_prefix(tmp_path: Path) -> None:
 
     pipeline = load_pipeline_from_yaml(
         pipeline_config,
-        None,  # type: ignore
+        build_inmemory_test_repository({}),
         work_dir=tmp_path,
     )
 
@@ -499,7 +500,7 @@ def test_pipeline_initialization_with_del_prefix(tmp_path: Path) -> None:
 
     pipeline = load_pipeline_from_yaml(
         pipeline_config,
-        None,  # type: ignore
+        build_inmemory_test_repository({}),
         work_dir=tmp_path,
     )
 
@@ -519,7 +520,7 @@ def test_pipeline_initialization_with_mapping(tmp_path: Path) -> None:
 
     pipeline = load_pipeline_from_yaml(
         pipeline_config,
-        None,  # type: ignore
+        build_inmemory_test_repository({}),
         work_dir=tmp_path,
     )
 
@@ -537,7 +538,7 @@ def test_pipeline_end_to_end_annotation(tmp_path: Path) -> None:
 
     pipeline = load_pipeline_from_yaml(
         pipeline_config,
-        None,  # type: ignore
+        build_inmemory_test_repository({}),
         work_dir=tmp_path,
     )
 
@@ -555,7 +556,7 @@ def test_pipeline_end_to_end_annotation(tmp_path: Path) -> None:
 def test_complex_mapping_with_multiple_chromosomes(tmp_path: Path) -> None:
     """Test complex mapping with multiple chromosome types."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -591,7 +592,7 @@ def test_chaining_add_and_del_prefix_not_supported(tmp_path: Path) -> None:
     # These options are mutually exclusive
     with pytest.raises(AssertionError):
         ChromMappingAnnotator(
-            None,  # type: ignore
+            None,
             AnnotatorInfo(
                 "test",
                 [],
@@ -607,7 +608,7 @@ def test_chaining_add_and_del_prefix_not_supported(tmp_path: Path) -> None:
 def test_empty_context_parameter(tmp_path: Path) -> None:
     """Test that context parameter is properly ignored."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -632,7 +633,7 @@ def test_empty_context_parameter(tmp_path: Path) -> None:
 def test_special_chromosome_names(tmp_path: Path) -> None:
     """Test handling of special chromosome names."""
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         AnnotatorInfo(
             "test",
             [],
@@ -672,7 +673,7 @@ def test_full_workflow(tmp_path: Path) -> None:
     )
 
     annotator = ChromMappingAnnotator(
-        None,  # type: ignore
+        None,
         info,
     )
 

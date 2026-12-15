@@ -10,6 +10,7 @@ re-chunked the whole statistics graph without a word -- the #865 shape
 import inspect
 import pathlib
 from importlib.metadata import entry_points
+from typing import Any
 
 import pytest
 from gain.genomic_resources import get_resource_implementation_builder
@@ -50,9 +51,10 @@ def test_a_misspelled_keyword_is_a_type_error(
     repo = a_grr().with_resource("res", builder).build_repo(tmp_path)
     impl = build_resource_implementation(repo.get_resource("res"))
 
+    misspelled: dict[str, Any] = {"region_sise": 10}
+
     with pytest.raises(TypeError, match="region_sise"):
-        impl.create_statistics_build_tasks(  # pylint: disable=unexpected-keyword-arg
-            region_sise=10)  # type: ignore[call-arg]
+        impl.create_statistics_build_tasks(**misspelled)
 
 
 # gain's own kinds only: a plugin installed alongside (gpf's enrichment

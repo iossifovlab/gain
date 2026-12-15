@@ -1,10 +1,10 @@
 # pylint: disable=too-many-lines
 """View classes for web annotation."""
 import pathlib
+from collections.abc import Mapping
 from importlib.metadata import version
 from typing import Any, ClassVar, cast
 
-from django import forms
 from django.conf import settings
 from django.contrib.auth import (
     authenticate,
@@ -65,6 +65,16 @@ from .models import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The attribute of a DRF ``Request`` that holds the Django ``HttpRequest``.
+_WRAPPED_HTTP_REQUEST = "_request"
+
+
+def _http_request(request: Request) -> HttpRequest:
+    """Return the Django ``HttpRequest`` that a DRF ``Request`` wraps."""
+    wrapped = getattr(request, _WRAPPED_HTTP_REQUEST)
+    assert isinstance(wrapped, HttpRequest)
+    return wrapped
 
 
 class UserList(generics.ListAPIView):
@@ -306,9 +316,8 @@ class Registration(views.APIView):
 class ConfirmAccount(HtmlThrottledAPIView):  # USE
     """View for confirming a new account from its emailed code."""
     throttle_classes: ClassVar = [AccountConfirmRateThrottle]
-    verification_code_model = cast(
-        BaseVerificationCode, AccountConfirmationCode,
-    )
+    verification_code_model: type[BaseVerificationCode] = \
+        AccountConfirmationCode
     code_type = "confirmation"
 
     def get(self, request: Request) -> HttpResponse:
@@ -375,7 +384,10 @@ class ForgotPassword(HtmlThrottledAPIView, FirstRefusalThrottledAPIView):
     def post(self, request: Request) -> HttpResponse:
         """Send a reset password email to the user."""
         data = request.data
-        form = PasswordForgottenForm(data)  # pyright: ignore
+        if not isinstance(data, Mapping):
+            refusal: HttpResponse = non_object_body_response()
+            return refusal
+        form = PasswordForgottenForm(data)
         is_valid = form.is_valid()
         if not is_valid:
             return render(
@@ -425,11 +437,11 @@ class PasswordReset(HtmlThrottledAPIView):
     # a single-use code from a mail), same code space (gain#694).
     throttle_classes: ClassVar = [AccountConfirmRateThrottle]
 
-    verification_code_model = cast(BaseVerificationCode, ResetPasswordCode)
+    verification_code_model: type[BaseVerificationCode] = ResetPasswordCode
 
     template = "reset-password.html"
     throttled_template = template
-    form = cast(forms.Form, ResetPasswordForm)
+    form: type[ResetPasswordForm] = ResetPasswordForm
     code_type = "reset"
 
     def get(self, request: Request) -> HttpResponse:
@@ -448,7 +460,7 @@ class PasswordReset(HtmlThrottledAPIView):
                 verif_code.delete()
             assert self.template is not None
             return render(
-                request,  # pyright: ignore
+                _http_request(request),
                 self.template,
                 {"message": msg},
                 status=views.status.HTTP_400_BAD_REQUEST,
@@ -456,13 +468,11 @@ class PasswordReset(HtmlThrottledAPIView):
         assert verif_code is not None
         user = verif_code.user
 
-        assert self.form is not None
-        # pylint: disable=not-callable
-        form = self.form(user)  # type: ignore
+        form = self.form(user)
         request.session[f"{self.code_type}_code"] = verif_code.path
         assert self.template is not None
         return render(
-            request,  # pyright: ignore
+            _http_request(request),
             self.template,
             {"form": form},
         )
@@ -482,19 +492,18 @@ class PasswordReset(HtmlThrottledAPIView):
             if verif_code is not None:
                 verif_code.delete()
             return render(
-                request,  # pyright: ignore
+                _http_request(request),
                 self.template,
                 {"message": msg},
                 status=views.status.HTTP_400_BAD_REQUEST,
             )
         assert verif_code is not None
         user: User = verif_code.user
-        # pylint: disable=not-callable
-        form = self.form(user, data=request.data)  # type: ignore
+        form = self.form(user, data=request.data)
         is_valid = form.is_valid()
         if not is_valid:
             return render(
-                request,  # pyright: ignore
+                _http_request(request),
                 self.template,
                 {
                     "form": form,

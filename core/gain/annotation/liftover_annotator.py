@@ -492,7 +492,7 @@ def bcf_liftover_variant(
         chrom, pos, ref, alts,
         liftover_chain=liftover_chain,
         source_genome=source_genome, target_genome=target_genome,
-        liftover_allele_func=bcf_liftover_allele,  # pyright: ignore
+        liftover_allele_func=bcf_liftover_allele,
     )
 
 

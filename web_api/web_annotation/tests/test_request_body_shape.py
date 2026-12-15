@@ -35,6 +35,7 @@ JSON_OBJECT_ENDPOINTS = [
     (SINGLE_ALLELE_URL, "reason"),
     ("/api/login", "error"),
     ("/api/register", "error"),
+    ("/api/forgotten_password", "error"),
 ]
 
 NON_OBJECT_BODIES = ["[]", "3", '"x"', "null"]

@@ -71,5 +71,5 @@ class GainLogger(logging.Logger):
 logging.setLoggerClass(GainLogger)
 
 # The same methods for loggers that predate this import.
-logging.Logger.trace = GainLogger.trace  # type: ignore[attr-defined]
-logging.Logger.user_info = GainLogger.user_info  # type: ignore[attr-defined]
+for _method in ("trace", "user_info"):
+    setattr(logging.Logger, _method, getattr(GainLogger, _method))

@@ -63,8 +63,8 @@ class EffectAnnotator:
 
         if code is None:
             code = NuclearCode()
-        self.reference_genome = reference_genome
-        self.gene_models = gene_models
+        self.reference_genome: ReferenceGenome | None = reference_genome
+        self.gene_models: GeneModels | None = gene_models
         self.code = code
         self.promoter_len = promoter_len
         self.effects_checkers: list[EffectChecker] = [
@@ -80,8 +80,8 @@ class EffectAnnotator:
         ]
 
     def close(self) -> None:
-        self.reference_genome = None  # type: ignore
-        self.gene_models = None  # type: ignore
+        self.reference_genome = None
+        self.gene_models = None
 
     def get_effect_for_transcript(
         self, variant: Variant, transcript_model: TranscriptModel,

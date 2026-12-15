@@ -14,6 +14,12 @@ from gain.utils.log_levels import TRACE, USER_INFO
 FOREIGN_REGISTRANT_PROBE = (
     pathlib.Path(__file__).with_name("foreign_level_registrant.py"))
 
+# The class patch of ``gain.utils.log_levels`` adds these methods to the
+# stdlib ``logging.Logger``. Its stubs do not name them, so the tests read
+# them with ``getattr``.
+TRACE_METHOD = "trace"
+USER_INFO_METHOD = "user_info"
+
 
 @pytest.fixture(scope="module")
 def records_under_foreign_registrant() -> dict[str, dict]:
@@ -49,7 +55,7 @@ def test_user_info_level_name() -> None:
 def test_trace_emits_record(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(TRACE):
         logger = logging.getLogger(__name__)
-        logger.trace("trace msg")  # type: ignore[attr-defined]
+        getattr(logger, TRACE_METHOD)("trace msg")
     assert any(
         r.levelno == TRACE and r.message == "trace msg"
         for r in caplog.records
@@ -59,7 +65,7 @@ def test_trace_emits_record(caplog: pytest.LogCaptureFixture) -> None:
 def test_user_info_emits_record(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(USER_INFO):
         logger = logging.getLogger(__name__)
-        logger.user_info("user msg")  # type: ignore[attr-defined]
+        getattr(logger, USER_INFO_METHOD)("user msg")
     assert any(
         r.levelno == USER_INFO and r.message == "user msg"
         for r in caplog.records
@@ -71,7 +77,7 @@ def test_trace_not_emitted_above_level(
 ) -> None:
     with caplog.at_level(logging.DEBUG):
         logger = logging.getLogger(__name__)
-        logger.trace("should be silent")  # type: ignore[attr-defined]
+        getattr(logger, TRACE_METHOD)("should be silent")
     assert not any(r.levelno == TRACE for r in caplog.records)
 
 
@@ -80,7 +86,7 @@ def test_user_info_not_emitted_above_level(
 ) -> None:
     with caplog.at_level(logging.WARNING):
         logger = logging.getLogger(__name__)
-        logger.user_info("should be silent")  # type: ignore[attr-defined]
+        getattr(logger, USER_INFO_METHOD)("should be silent")
     assert not any(r.levelno == USER_INFO for r in caplog.records)
 
 
@@ -89,7 +95,7 @@ def test_trace_record_points_at_caller(
 ) -> None:
     with caplog.at_level(TRACE):
         logger = logging.getLogger(__name__)
-        logger.trace("trace caller")  # type: ignore[attr-defined]
+        getattr(logger, TRACE_METHOD)("trace caller")
     record = next(r for r in caplog.records if r.message == "trace caller")
     assert record.filename == "test_log_levels.py"
     assert record.funcName == "test_trace_record_points_at_caller"
@@ -100,7 +106,7 @@ def test_user_info_record_points_at_caller(
 ) -> None:
     with caplog.at_level(USER_INFO):
         logger = logging.getLogger(__name__)
-        logger.user_info("user caller")  # type: ignore[attr-defined]
+        getattr(logger, USER_INFO_METHOD)("user caller")
     record = next(r for r in caplog.records if r.message == "user caller")
     assert record.filename == "test_log_levels.py"
     assert record.funcName == "test_user_info_record_points_at_caller"
@@ -111,7 +117,7 @@ def test_trace_honors_caller_supplied_stacklevel(
 ) -> None:
     def indirection(logger: logging.Logger) -> None:
         # stacklevel=2 => report *this* function's caller, i.e. the test.
-        logger.trace(  # type: ignore[attr-defined]
+        getattr(logger, TRACE_METHOD)(
             "via indirection", stacklevel=2)
 
     with caplog.at_level(TRACE):
@@ -173,5 +179,5 @@ def test_levels_registration_is_idempotent() -> None:
     assert logging.getLevelName(TRACE) == "TRACE"
     assert logging.getLevelName(USER_INFO) == "USER_INFO"
     logger = logging.getLogger(__name__)
-    assert callable(logger.trace)  # type: ignore[attr-defined]
-    assert callable(logger.user_info)  # type: ignore[attr-defined]
+    for name in (TRACE_METHOD, USER_INFO_METHOD):
+        assert callable(getattr(logger, name))

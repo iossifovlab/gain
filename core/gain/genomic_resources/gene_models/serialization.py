@@ -269,7 +269,10 @@ def collect_gtf_cds_regions(
     """Returns list of all regions that represent the CDS."""
     stop_codon_regions = collect_gtf_stop_codon_regions(strand, cds_regions)
 
-    return difference(cds_regions, stop_codon_regions)  # type: ignore
+    return [
+        region.to_bed_region()
+        for region in difference(cds_regions, stop_codon_regions)
+    ]
 
 
 def find_exon_cds_region_for_gtf_cds_feature(

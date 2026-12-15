@@ -41,7 +41,7 @@ def test_number_histogram_refuses_text_with_its_own_message() -> None:
     histogram = _a_number_histogram()
 
     with pytest.raises(TypeError, match=r"non numerical value.*aaa.*str"):
-        histogram.add_value("aaa")  # type: ignore[arg-type]
+        histogram.add_value("aaa")
 
 
 def test_number_histogram_still_skips_none_after_stating_the_refusal() -> None:
@@ -442,10 +442,10 @@ def test_default_histogram_conf_for_a_number_has_no_view_range() -> None:
 
 def test_default_histogram_conf_refuses_an_unknown_keyword() -> None:
     # An undeclared keyword is refused, not swallowed into a default.
+    unknown: dict[str, Any] = {"min_max": MinMaxValue("score", 0, 1)}
     with pytest.raises(TypeError, match="min_max"):
         build_default_histogram_conf(  # pylint: disable=unexpected-keyword-arg
-            "float",
-            min_max=MinMaxValue("score", 0, 1))  # type: ignore[call-arg]
+            "float", **unknown)
 
 
 def test_number_histogram_log_scale_without_x_min_log_raises() -> None:

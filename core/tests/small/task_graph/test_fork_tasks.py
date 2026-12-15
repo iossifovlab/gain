@@ -1,13 +1,14 @@
 # pylint: disable=W0621,C0114,C0115,C0116,W0212,W0613,too-many-lines
 import argparse
+import multiprocessing
 import pathlib
 import pickle  # ruff: ignore[suspicious-pickle-import]
 
-import fsspec
 import pytest
 from gain.task_graph.base_executor import TaskGraphExecutorBase
 from gain.task_graph.cli_tools import TaskGraphCli
 from gain.task_graph.graph import Task, TaskDesc, TaskGraph
+from gain.utils.fs_utils import read_bytes
 
 
 def add_to_list(what: int, where: list[int]) -> list[int]:
@@ -126,8 +127,7 @@ def test_exec_forked_simple(
     result_fn = TaskGraphExecutorBase._result_fn(
         "test_task", {"task_status_dir": str(tmp_path)})
     assert pathlib.Path(result_fn).exists()
-    with fsspec.open(result_fn, "rb") as infile:
-        result = pickle.load(infile)  # pyright: ignore
+    result = pickle.loads(read_bytes(result_fn))
     assert result == [1]
 
 
@@ -184,7 +184,26 @@ def test_exec_forked_exception(
     result_fn = TaskGraphExecutorBase._result_fn(
         "test_task", {"task_status_dir": str(tmp_path)})
     assert pathlib.Path(result_fn).exists()
-    with fsspec.open(result_fn, "rb") as infile:
-        result = pickle.load(infile)  # pyright: ignore
+    result = pickle.loads(read_bytes(result_fn))
     assert isinstance(result, ValueError)
     assert str(result) == "Test exception"
+
+
+def _exec_forked_task(task_status_dir: str) -> object:
+    task = TaskDesc(
+        Task("daemon_task"), add_to_list, [3, []], {}, [], [], [], [])
+    return TaskGraphExecutorBase._exec(
+        task,
+        {"fork_tasks": True, "task_status_dir": task_status_dir},
+    )
+
+
+def test_exec_forks_a_task_from_a_daemonic_pool_worker(
+    tmp_path: pathlib.Path,
+) -> None:
+    # A daemonic process cannot start a child, so ``_exec`` clears the
+    # daemon flag of the pool worker before it forks the task.
+    with multiprocessing.get_context("fork").Pool(1) as pool:
+        result = pool.apply(_exec_forked_task, (str(tmp_path),))
+
+    assert result == [3]

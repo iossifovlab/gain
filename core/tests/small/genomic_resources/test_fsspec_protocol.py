@@ -98,11 +98,11 @@ def test_build_resource_file_state_rejects_unknown_keyword(
     proto = fsspec_proto
     res = proto.get_resource("one")
 
+    misspelled: dict[str, Any] = {
+        "md5sum": "c1cfdaf7e22865b29b8d62a564dc8f23"}
     with pytest.raises(
             TypeError, match=r"unexpected keyword argument '?md5sum'?"):
-        proto.build_resource_file_state(
-            res, "data.txt",
-            md5sum="c1cfdaf7e22865b29b8d62a564dc8f23")  # type: ignore[call-arg]
+        proto.build_resource_file_state(res, "data.txt", **misspelled)
 
 
 @pytest.mark.grr_rw
@@ -657,13 +657,14 @@ def test_build_manifest_should_not_update_existing_resource_state(
     )
     proto.build_manifest(res)
 
-    mocker.patch.object(proto, "save_resource_file_state")
+    save_resource_file_state = mocker.patch.object(
+        proto, "save_resource_file_state")
 
     # When
     proto.build_manifest(res)
 
     # Then
-    assert not proto.save_resource_file_state.called  # type: ignore
+    assert not save_resource_file_state.called
 
 
 def test_build_filesystem_http_sets_relaxed_timeout() -> None:

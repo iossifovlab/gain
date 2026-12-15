@@ -92,9 +92,23 @@ def setup_denovo(denovo_path: pathlib.Path, content: str) -> pathlib.Path:
 
 
 def setup_tabix(
-        tabix_path: pathlib.Path, tabix_content: str,
-        **kwargs: bool | str | int) -> tuple[str, str]:
-    """Set up a tabix file."""
+        tabix_path: pathlib.Path, tabix_content: str, *,
+        force: bool = False,
+        seq_col: int | None = None,
+        start_col: int | None = None,
+        end_col: int | None = None,
+        preset: Literal[
+            "gff", "bed", "sam", "vcf", "psltbl", "pileup"] | None = None,
+        meta_char: str = "#",
+        line_skip: int = 0,
+        zerobased: bool = False,
+        min_shift: int = -1,
+        csi: bool = False) -> tuple[str, str]:
+    """Set up a tabix file.
+
+    The keyword arguments go to ``pysam.tabix_index``, with the defaults of
+    ``pysam``. ``force`` also goes to ``pysam.tabix_compress``.
+    """
     content = convert_to_tab_separated(tabix_content)
     out_path = tabix_path
     if tabix_path.suffix == ".gz":
@@ -105,12 +119,15 @@ def setup_tabix(
     # ``csi=True`` is forwarded to ``pysam.tabix_index``, which then writes a
     # ``.csi`` index instead of the default ``.tbi``; report the name that is
     # actually produced.
-    suffix = ".csi" if kwargs.get("csi") else ".tbi"
+    suffix = ".csi" if csi else ".tbi"
     index_filename = f"{tabix_filename}{suffix}"
-    force = cast(bool, kwargs.pop("force", False))
     # pylint: disable=no-member
     pysam.tabix_compress(str(out_path), tabix_filename, force=force)
-    pysam.tabix_index(tabix_filename, force=force, **kwargs)  # type: ignore
+    pysam.tabix_index(
+        tabix_filename, force=force,
+        seq_col=seq_col, start_col=start_col, end_col=end_col,
+        preset=preset, meta_char=meta_char, line_skip=line_skip,
+        zerobased=zerobased, min_shift=min_shift, csi=csi)
 
     out_path.unlink()
 

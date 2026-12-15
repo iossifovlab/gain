@@ -12,6 +12,8 @@ from typing import (
     ClassVar,
 )
 
+import numpy as np
+import numpy.typing as npt
 from pydantic import BaseModel
 
 from gain.genomic_resources.genomic_score_config_model import (
@@ -131,7 +133,9 @@ class PositionScore(GenomicScore):
     # Elementwise, as the base requires: handed the position columns of a
     # whole batch, the same expression answers that batch's weights.
     @classmethod
-    def record_weight(cls, left: int, right: int) -> int:
+    def record_weight[P: (int, npt.NDArray[np.int64])](
+        cls, left: P, right: P,
+    ) -> P:
         """Return how many times a record counts: once per base pair.
 
         This is a hook for the aggregation engine, not a user call.

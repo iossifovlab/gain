@@ -197,16 +197,15 @@ def test_setup_cluster_from_config_simple(
         "type": "local",
     }, number_of_workers=2)
 
-    # pylint: disable=no-member
-    gain.dask.named_cluster\
-        .set_up_local_cluster.assert_called_once_with({  # type: ignore
-            "number_of_workers": 2,
-        })
+    assert gain.dask.named_cluster.set_up_local_cluster is mocked_factory
+    mocked_factory.assert_called_once_with({
+        "number_of_workers": 2,
+    })
 
 
 def test_setup_sge_cluster(mocker: pytest_mock.MockerFixture) -> None:
     mocked_sge = mocker.patch(
-        "dask_jobqueue.SGECluster", autospec=True)
+        "dask_jobqueue.sge.SGECluster", autospec=True)
 
     mocker.patch(
         "gain.dask.named_cluster.Client",
@@ -222,7 +221,7 @@ def test_setup_sge_cluster(mocker: pytest_mock.MockerFixture) -> None:
 
 def test_setup_slurm_cluster(mocker: pytest_mock.MockerFixture) -> None:
     mocked_slurm = mocker.patch(
-        "dask_jobqueue.SLURMCluster", autospec=True)
+        "dask_jobqueue.slurm.SLURMCluster", autospec=True)
 
     mocker.patch(
         "gain.dask.named_cluster.Client",
@@ -252,8 +251,8 @@ def test_local_params_get_the_call_argument_not_the_definition_count(
 
 
 @pytest.mark.parametrize("cluster_type, cluster_class", [
-    ("sge", "dask_jobqueue.SGECluster"),
-    ("slurm", "dask_jobqueue.SLURMCluster"),
+    ("sge", "dask_jobqueue.sge.SGECluster"),
+    ("slurm", "dask_jobqueue.slurm.SLURMCluster"),
 ])
 def test_jobqueue_types_keep_the_cluster_definition_unchanged(
     mocker: pytest_mock.MockerFixture,
@@ -380,8 +379,8 @@ def test_manual_named_cluster_sets_up_twice_with_the_same_address(
 @pytest.fixture
 def mocked_cluster_classes(mocker: pytest_mock.MockerFixture) -> None:
     mocker.patch("dask.distributed.LocalCluster", autospec=True)
-    mocker.patch("dask_jobqueue.SGECluster", autospec=True)
-    mocker.patch("dask_jobqueue.SLURMCluster", autospec=True)
+    mocker.patch("dask_jobqueue.sge.SGECluster", autospec=True)
+    mocker.patch("dask_jobqueue.slurm.SLURMCluster", autospec=True)
     mocker.patch("gain.dask.named_cluster.Client", autospec=True)
 
 
@@ -518,7 +517,8 @@ def test_user_number_of_threads_wins_over_the_bundled_number_of_workers(
     restored_dask_config: None,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    mocked_slurm = mocker.patch("dask_jobqueue.SLURMCluster", autospec=True)
+    mocked_slurm = mocker.patch(
+        "dask_jobqueue.slurm.SLURMCluster", autospec=True)
     mocker.patch("gain.dask.named_cluster.Client", autospec=True)
     _import_user_config(monkeypatch, tmp_path, """\
         gain_named_cluster:
@@ -542,7 +542,8 @@ def test_user_null_number_of_threads_clears_the_bundled_number_of_workers(
     tmp_path: pathlib.Path,
     restored_dask_config: None,
 ) -> None:
-    mocked_slurm = mocker.patch("dask_jobqueue.SLURMCluster", autospec=True)
+    mocked_slurm = mocker.patch(
+        "dask_jobqueue.slurm.SLURMCluster", autospec=True)
     mocker.patch("gain.dask.named_cluster.Client", autospec=True)
     _import_user_config(monkeypatch, tmp_path, """\
         gain_named_cluster:
@@ -567,7 +568,8 @@ def test_user_number_of_workers_wins_over_the_user_number_of_threads(
     tmp_path: pathlib.Path,
     restored_dask_config: None,
 ) -> None:
-    mocked_slurm = mocker.patch("dask_jobqueue.SLURMCluster", autospec=True)
+    mocked_slurm = mocker.patch(
+        "dask_jobqueue.slurm.SLURMCluster", autospec=True)
     mocker.patch("gain.dask.named_cluster.Client", autospec=True)
     _import_user_config(monkeypatch, tmp_path, """\
         gain_named_cluster:
@@ -588,7 +590,8 @@ def test_user_number_of_threads_under_the_hyphenated_key_wins(
     tmp_path: pathlib.Path,
     restored_dask_config: None,
 ) -> None:
-    mocked_slurm = mocker.patch("dask_jobqueue.SLURMCluster", autospec=True)
+    mocked_slurm = mocker.patch(
+        "dask_jobqueue.slurm.SLURMCluster", autospec=True)
     mocker.patch("gain.dask.named_cluster.Client", autospec=True)
     _import_user_config(monkeypatch, tmp_path, """\
         gain-named-cluster:
