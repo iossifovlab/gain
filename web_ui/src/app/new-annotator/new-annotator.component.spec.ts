@@ -1828,6 +1828,22 @@ describe('Annotator created by resource', () => {
       expect(panel.querySelector('.error-message').textContent).toContain('config failed');
     });
 
+    it('should clear the error of the annotator step when the user goes back to the resource step', () => {
+      goToAnnotatorStep();
+      vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig')
+        .mockReturnValue(throwError(() => new Error('config failed')));
+      component.requestResources();
+      fixture.detectChanges();
+      const panels = (fixture.nativeElement as HTMLElement).querySelectorAll('[role="tabpanel"]');
+      const backButton = panels[1].querySelector<HTMLButtonElement>('.back-button');
+
+      backButton.click();
+      fixture.detectChanges();
+
+      expect(component.stepper.selectedIndex).toBe(0);
+      expect(panels[0].querySelector('.resource-footer .error-message')).toBeNull();
+    });
+
     it('should show the error on the resource step when the annotators request of Continue fails', () => {
       vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators')
         .mockReturnValue(throwError(() => new Error('annotators failed')));
