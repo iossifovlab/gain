@@ -76,11 +76,9 @@ class _AnnotationRequest:
 
 
 def reset_annotation_request(req: _AnnotationRequest) -> None:
-    req.vcf_allele = None  # type: ignore
+    del req.vcf_allele
     del req.x_ref
     del req.x_alt
-    req.x_ref = None  # type: ignore
-    req.x_alt = None  # type: ignore
 
 
 def _nearest_exon_boundary_offset(
@@ -110,9 +108,7 @@ class _AnnotationResult:
 def reset_annotation_result(result: _AnnotationResult) -> None:
     reset_annotation_request(result.request)
     del result.request
-    result.request = None  # type: ignore
     del result.y
-    result.y = None  # type: ignore
 
 
 @dataclass

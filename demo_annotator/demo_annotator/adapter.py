@@ -147,15 +147,14 @@ class DemoAnnotatorStreamAdapter(  # pylint: disable=abstract-method
             stdout=subprocess.PIPE,
             text=True,
         ) as proc:
-            writer = csv.writer(
-                proc.stdin, delimiter="\t")  # type: ignore
-            reader = csv.reader(
-                proc.stdout, delimiter="\t")  # type: ignore
+            stdin, stdout = proc.stdin, proc.stdout
+            assert stdin is not None
+            assert stdout is not None
+            writer = csv.writer(stdin, delimiter="\t")
+            reader = csv.reader(stdout, delimiter="\t")
             poll = select.poll()
-            poll.register(
-                proc.stdin, select.POLLOUT)  # type: ignore
-            poll.register(
-                proc.stdout, select.POLLIN | select.POLLPRI)  # type: ignore
+            poll.register(stdin, select.POLLOUT)
+            poll.register(stdout, select.POLLIN | select.POLLPRI)
             annotatable_idx = 0
             done = False
 
@@ -169,18 +168,18 @@ class DemoAnnotatorStreamAdapter(  # pylint: disable=abstract-method
                         writer.writerow([repr(annotatable)])
                         annotatable_idx += 1
                         if annotatable_idx == len(annotatables):
-                            poll.unregister(proc.stdin)  # type: ignore
-                            proc.stdin.close()  # type: ignore
+                            poll.unregister(stdin)
+                            stdin.close()
 
                     elif state & select.POLLIN or state & select.POLLPRI:
                         row = next(reader)
                         results.append(int(row[-1]))
                         if len(results) == len(annotatables):
-                            poll.unregister(proc.stdout)  # type: ignore
+                            poll.unregister(stdout)
                             done = True
                     elif state & select.POLLHUP:
                         results.extend(int(row[-1]) for row in reader)
-                        poll.unregister(proc.stdout)  # type: ignore
+                        poll.unregister(stdout)
                         done = True
             proc.wait()
 

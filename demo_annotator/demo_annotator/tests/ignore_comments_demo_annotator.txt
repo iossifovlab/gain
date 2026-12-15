@@ -1,1 +1,0 @@
-demo_annotator/demo_annotator/adapter.py

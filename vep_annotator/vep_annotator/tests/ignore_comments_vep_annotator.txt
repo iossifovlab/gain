@@ -1,2 +1,0 @@
-vep_annotator/vep_annotator/tests/test_vep_annotator.py
-vep_annotator/vep_annotator/tests/test_vep_version.py

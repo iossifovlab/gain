@@ -5,12 +5,13 @@ import textwrap
 from collections.abc import Generator
 from io import StringIO
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from gain.annotation.annotatable import Annotatable, VCFAllele
 from gain.annotation.annotation_factory import load_pipeline_from_yaml
+from gain.genomic_resources.testing import build_inmemory_test_repository
 from pytest_mock import MockerFixture
 
 from vep_annotator.vep_annotator import VEPCacheAnnotator, VEPEffectAnnotator
@@ -51,10 +52,9 @@ def vep_annotator(
               - name: worst_consequence
               - name: highest_impact
               - name: gene_consequence
-    """), None, work_dir=tmp_path)  # type: ignore
+    """), build_inmemory_test_repository({}), work_dir=tmp_path)
     annotator = pipeline.annotators[0]
-
-    annotator.work_dir = Path(annotator.work_dir)  # type: ignore
+    assert isinstance(annotator, VEPCacheAnnotator)
 
     mocker.patch.object(
         annotator,
@@ -70,7 +70,7 @@ def vep_annotator(
         ),
     )
 
-    yield cast(VEPCacheAnnotator, annotator)
+    yield annotator
 
     shutil.rmtree(temp_cache_dir)
 
