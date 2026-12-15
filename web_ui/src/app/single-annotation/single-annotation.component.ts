@@ -1,7 +1,7 @@
 import { Component, EventEmitter, OnInit, Output, inject, ChangeDetectionStrategy } from '@angular/core';
 import { environment } from '../../../environments/environment';
 
-import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
+import { AbstractControl, FormControl, FormsModule, ReactiveFormsModule, ValidationErrors } from '@angular/forms';
 import { SingleAnnotationReportComponent } from '../single-annotation-report/single-annotation-report.component';
 import { SingleAnnotationService } from '../single-annotation.service';
 import { SingleAnnotationReport, Annotatable } from '../single-annotation';
@@ -33,7 +33,6 @@ export class SingleAnnotationComponent implements OnInit {
   @Output() public autoSaveTrigger = new EventEmitter<void>();
   private getReportSubscription = new Subscription();
   public loading = false;
-  private annotatableJson: Annotatable;
   public examples: string[];
   public annotateErrorMessage: string = '';
 
@@ -55,19 +54,23 @@ export class SingleAnnotationComponent implements OnInit {
       'chr1 11,796,321 11,800,000',
     ];
 
-    this.annotatableInput = new FormControl('');
+    this.annotatableInput = new FormControl('', {
+      validators: (control: AbstractControl<string>): ValidationErrors | null => this.validateAnnotatable(control),
+    });
 
     this.annotatableInput.valueChanges.pipe(
       distinctUntilChanged(),
-    ).subscribe(value => {
+    ).subscribe(() => {
       this.report = null;
-      this.annotatableJson = undefined;
-      if (value && !this.isAnnotatableValid(value)) {
-        this.annotatableInput.setErrors({ invalidAnnotatable: true });
-      } else {
-        this.annotatableInput.setErrors(null);
-      }
     });
+  }
+
+  private validateAnnotatable(control: AbstractControl<string>): ValidationErrors | null {
+    const value = control.value;
+    if (value && !this.isAnnotatableValid(value)) {
+      return { invalidAnnotatable: true };
+    }
+    return null;
   }
 
   public triggerPipelineAutoSave(): void {
@@ -81,7 +84,6 @@ export class SingleAnnotationComponent implements OnInit {
     if (this.annotatableInput.valid && pipelineId) {
       this.getReport(pipelineId);
     } else {
-      this.annotatableJson = undefined;
       this.report = null;
     }
   }
@@ -97,12 +99,17 @@ export class SingleAnnotationComponent implements OnInit {
   }
 
   private isAnnotatableValid(annotatable: string): boolean {
-    const trimmedValue: string = annotatable.trim();
+    return this.parseAnnotatable(annotatable) !== null;
+  }
 
-    const parts = this.splitAnnotatable(trimmedValue);
+  private parseAnnotatable(annotatable: string): Annotatable | null {
+    const parts = this.splitAnnotatable(annotatable.trim());
 
     if (parts.length === 4) {
-      this.annotatableJson = new Annotatable(
+      if (!(this.isPosValid(parts[1]) && this.isRefValid(parts[2]) && this.isAltValid(parts[3]))) {
+        return null;
+      }
+      return new Annotatable(
         parts[0],
         Number(parts[1].replaceAll(',', '')),
         parts[2],
@@ -111,27 +118,22 @@ export class SingleAnnotationComponent implements OnInit {
         null,
         null
       );
-      return this.isPosValid(parts[1]) && this.isRefValid(parts[2]) && this.isAltValid(parts[3]);
     }
 
     if (parts.length === 3) {
-      this.annotatableJson = new Annotatable(
-        parts[0],
-        null,
-        null,
-        null,
-        null,
-        Number(parts[1].replaceAll(',', '')),
-        Number(parts[2].replaceAll(',', '')),
-      );
-
-      return this.isPosValid(parts[1]) &&
-        this.isPosValid(parts[2]) &&
-        Number(parts[1].replaceAll(',', '')) <= Number(parts[2].replaceAll(',', ''));
+      const posBeg = Number(parts[1].replaceAll(',', ''));
+      const posEnd = Number(parts[2].replaceAll(',', ''));
+      if (!(this.isPosValid(parts[1]) && this.isPosValid(parts[2]) && posBeg <= posEnd)) {
+        return null;
+      }
+      return new Annotatable(parts[0], null, null, null, null, posBeg, posEnd);
     }
 
     if (parts.length === 2) {
-      this.annotatableJson = new Annotatable(
+      if (!this.isPosValid(parts[1])) {
+        return null;
+      }
+      return new Annotatable(
         parts[0],
         Number(parts[1].replaceAll(',', '')),
         null,
@@ -140,10 +142,8 @@ export class SingleAnnotationComponent implements OnInit {
         null,
         null
       );
-      return this.isPosValid(parts[1]);
     }
-    this.annotatableJson = undefined;
-    return false;
+    return null;
   }
 
   private splitAnnotatable(annotatble: string): string[] {
@@ -211,6 +211,10 @@ export class SingleAnnotationComponent implements OnInit {
     if (!pipelineId || this.disableGo()) {
       return;
     }
+    const annotatable = this.parseAnnotatable(this.annotatableInput.value);
+    if (annotatable === null) {
+      return;
+    }
     this.getReportSubscription.unsubscribe();
     this.loading = true;
     // Clear any error from a previous attempt. Without this the message from a
@@ -220,7 +224,7 @@ export class SingleAnnotationComponent implements OnInit {
     // instead of waiting for the report (iossifovlab/gain#492).
     this.annotateErrorMessage = '';
     this.getReportSubscription = this.singleAnnotationService.getReport(
-      this.annotatableJson,
+      annotatable,
       pipelineId
     ).subscribe({
       next: report => {

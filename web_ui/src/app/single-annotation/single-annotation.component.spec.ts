@@ -394,4 +394,52 @@ describe('SingleAnnotationComponent', () => {
     component.annotate();
     expect(component.report).toBeNull();
   });
+
+  it('should keep a repeated invalid annotatable invalid after an annotate', () => {
+    const getReportSpy = vi.spyOn(mockSingleAnnotationService, 'getReport');
+    component.annotatableInput.setValue('not an allele');
+    component.annotate();
+    getReportSpy.mockClear();
+
+    component.annotatableInput.setValue('not an allele');
+    component.annotate();
+
+    expect(component.annotatableInput.valid).toBe(false);
+    expect(component.disableGo()).toBe(true);
+    expect(getReportSpy).toHaveBeenCalledTimes(0);
+    expect(component.loading).toBe(false);
+  });
+
+  it('should not call the annotation service for a repeated invalid annotatable', () => {
+    const getReportSpy = vi.spyOn(mockSingleAnnotationService, 'getReport');
+    component.annotatableInput.setValue('not an allele');
+    component.annotatableInput.setValue('not an allele');
+    getReportSpy.mockClear();
+
+    component.annotate();
+
+    expect(getReportSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it('should annotate a repeated valid annotatable built from the current value', () => {
+    const getReportSpy = vi.spyOn(mockSingleAnnotationService, 'getReport');
+    component.annotatableInput.setValue('chr1 11796321 G A');
+    component.annotatableInput.setValue('chr1 11796321 G A');
+    getReportSpy.mockClear();
+
+    component.annotate();
+
+    expect(getReportSpy).toHaveBeenCalledTimes(1);
+    expect(getReportSpy).toHaveBeenCalledWith(
+      new Annotatable('chr1', 11796321, 'G', 'A', null, null, null),
+      'pipelineId'
+    );
+  });
+
+  it('should keep an empty annotatable valid and Go disabled', () => {
+    component.annotatableInput.setValue('');
+
+    expect(component.annotatableInput.valid).toBe(true);
+    expect(component.disableGo()).toBe(true);
+  });
 });
