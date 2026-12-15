@@ -55,15 +55,15 @@ import shlex
 
 import pytest
 
-# daphne ships no py.typed marker, so its parser is untyped here; the
-# annotations in _parse are what give the flags their shape back.  This
+# daphne ships no py.typed marker. The ``mypy.ini`` of web_api makes mypy
+# read the daphne source, so the parser has its types.  This
 # import is at module scope on purpose: it pulls in ``daphne.server``,
 # which installs a Twisted reactor as an import side effect, but
 # ``daphne`` is in INSTALLED_APPS and its AppConfig imports the same
 # module, so every web_api pytest process has already paid that before
 # this file is collected.  Deferring it would buy nothing and read as
 # though it did.
-from daphne.cli import CommandLineInterface  # type: ignore[import-untyped]
+from daphne.cli import CommandLineInterface
 
 #: The ``web_api`` project root: this file is ``web_annotation/tests/``.
 #: Resolved from the module, never from the working directory -- CI runs

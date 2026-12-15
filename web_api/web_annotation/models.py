@@ -836,6 +836,10 @@ class BaseVerificationCode(models.Model):
         User, on_delete=models.CASCADE)
     created_at: models.Field = models.DateTimeField(auto_now_add=True)
 
+    # Django gives each concrete subclass its own default manager. The
+    # annotation types the manager of the subclass for the class methods.
+    objects: ClassVar[models.Manager[BaseVerificationCode]]
+
     def __str__(self) -> str:
         return str(self.path)
 
@@ -853,10 +857,7 @@ class BaseVerificationCode(models.Model):
     ) -> BaseVerificationCode | None:
         """Get a verification code for a user."""
         try:
-            # pylint: disable=no-member
-            return cast(
-                BaseVerificationCode,
-                cls.objects.get(user=user))  # type: ignore
+            return cls.objects.get(user=user)
         except models.ObjectDoesNotExist:
             return None
 
@@ -867,11 +868,8 @@ class BaseVerificationCode(models.Model):
         The new code has its own path and creation time, so a previously
         mailed code stops working and the validity window starts over.
         """
-        # pylint: disable=no-member
-        cls.objects.filter(user=user).delete()  # type: ignore
-        verif_code = cls.objects.create(  # type: ignore
-            user=user, path=uuid.uuid4())
-        return cast(BaseVerificationCode, verif_code)
+        cls.objects.filter(user=user).delete()
+        return cls.objects.create(user=user, path=uuid.uuid4())
 
 
 class ResetPasswordCode(BaseVerificationCode):

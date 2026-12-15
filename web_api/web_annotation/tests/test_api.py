@@ -292,7 +292,7 @@ def test_daily_user_quota(
     """).strip("\n")
 
     job_created_at = timezone.now() - \
-        timezone.timedelta(seconds=1)  # type: ignore
+        datetime.timedelta(seconds=1)
     user = User.objects.get(email="user@example.com")
 
     Job.objects.all().delete()
@@ -345,7 +345,7 @@ def test_daily_admin_quota(
     """).strip("\n")
 
     job_created_at = timezone.now() - \
-        timezone.timedelta(seconds=1)  # type: ignore
+        datetime.timedelta(seconds=1)
     admin = User.objects.get(email="user@example.com")
     for _ in range(4):
         Job(
@@ -394,7 +394,7 @@ def test_daily_anonymous_quota(
     """).strip("\n")
 
     job_created_at = timezone.now() - \
-        timezone.timedelta(seconds=1)  # type: ignore
+        datetime.timedelta(seconds=1)
     for _ in range(4):
         AnonymousJob(
             input_path="test",
@@ -1031,7 +1031,7 @@ def test_single_annotation_t4c8(admin_client: Client) -> None:
     )
     assert response.status_code == 200, response.content
 
-    data = response.data  # type: ignore
+    data = response.json()
     assert "annotatable" in data
     assert "annotators" in data
 
@@ -1087,7 +1087,7 @@ def test_single_annotation_t4c8(admin_client: Client) -> None:
     )
     assert response.status_code == 200
 
-    data = response.data  # type: ignore
+    data = response.json()
     assert "annotatable" in data
     assert "annotators" in data
 

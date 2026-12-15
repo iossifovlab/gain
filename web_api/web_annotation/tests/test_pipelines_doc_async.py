@@ -14,7 +14,7 @@ from web_annotation.annotation_base_view import (
     AsyncAnnotationBaseView,
 )
 from web_annotation.models import User
-from web_annotation.pipeline_cache import LRUPipelineCache
+from web_annotation.pipeline_cache import LRUPipelineCache, ThreadSafePipeline
 from web_annotation.pipelines.views import PipelineDoc
 from web_annotation.tests.loop_stall import (
     HEARTBEAT_INTERVAL_SECONDS,
@@ -325,7 +325,9 @@ async def test_slow_doc_build_heartbeat_proof_is_discriminating(
     """
     PipelineDoc.lru_cache.unload_pipeline("t4c8/t4c8_pipeline")
 
-    async def blocking_cache_aget(self, pipeline_id):  # type: ignore  # ruff: ignore[unused-async]
+    async def blocking_cache_aget(  # ruff: ignore[unused-async]
+        self: LRUPipelineCache, pipeline_id: str,
+    ) -> ThreadSafePipeline:
         # WRONG (and intentionally so): block the loop thread on the concurrent
         # future's result() instead of awaiting it off-loop via await_build.
         # Must stay `async def` to replace the async

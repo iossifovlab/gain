@@ -10,9 +10,10 @@ from typing import Any
 
 import pytest
 from django.core import mail
-from django.test import Client
+from django.test import Client, RequestFactory
 from django.utils import timezone
 from pytest_django.fixtures import SettingsWrapper
+from rest_framework.request import Request
 
 from web_annotation.models import (
     AccountConfirmationCode,
@@ -20,6 +21,7 @@ from web_annotation.models import (
     ResetPasswordCode,
     User,
 )
+from web_annotation.utils import check_request_verification_path
 
 
 @pytest.fixture
@@ -39,9 +41,9 @@ def test_create_rotates_an_existing_code(
     second = code_model.create(user)
 
     assert str(second.path) != str(first.path)
-    assert not code_model.objects.filter(  # type: ignore[attr-defined]
+    assert not code_model.objects.filter(
         path=first.path).exists()
-    assert list(code_model.objects.filter(  # type: ignore[attr-defined]
+    assert list(code_model.objects.filter(
         user=user)) == [second]
 
 
@@ -95,3 +97,20 @@ def test_second_reset_request_invalidates_the_first_mailed_code(
     assert first_response.status_code == 400
     assert "Invalid reset code" in first_response.content.decode("utf-8")
     assert second_response.status_code == 302
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "code_model", [ResetPasswordCode, AccountConfirmationCode])
+def test_check_request_verification_path_finds_the_code_of_a_model_class(
+    user: User,
+    rf: RequestFactory,
+    code_model: type[BaseVerificationCode],
+) -> None:
+    code = code_model.create(user)
+
+    found, message = check_request_verification_path(
+        str(code.path), Request(rf.get("/")), "reset", code_model)
+
+    assert message is None
+    assert found == code

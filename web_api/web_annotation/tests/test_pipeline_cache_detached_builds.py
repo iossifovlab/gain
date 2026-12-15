@@ -37,7 +37,9 @@ def build_gate(mocker: MockerFixture) -> Iterator[threading.Event]:
     gate = threading.Event()
     real_load = LRUPipelineCache._load_pipeline_raw
 
-    def gated_load(raw, grr, pipeline_id="unknown"):  # type: ignore
+    def gated_load(
+        raw: str, grr: GenomicResourceRepo, pipeline_id: str = "unknown",
+    ) -> ThreadSafePipeline:
         assert gate.wait(GATE_TIMEOUT), "build gate was never released"
         return real_load(raw, grr, pipeline_id)
 
@@ -217,7 +219,9 @@ def test_dropped_in_flight_build_that_fails_reports_nothing(
     ]
 
 
-def _signal_first_resolve(cache: LRUPipelineCache) -> threading.Event:
+def _signal_first_resolve(
+    cache: LRUPipelineCache, monkeypatch: pytest.MonkeyPatch,
+) -> threading.Event:
     """Return an event set once a caller has resolved a cache entry."""
     resolved = threading.Event()
     original = cache._resolve_entry
@@ -227,17 +231,18 @@ def _signal_first_resolve(cache: LRUPipelineCache) -> threading.Event:
         resolved.set()
         return entry
 
-    cache._resolve_entry = resolve_entry  # type: ignore[method-assign]
+    monkeypatch.setattr(cache, "_resolve_entry", resolve_entry)
     return resolved
 
 
 def test_waiter_on_force_replaced_build_gets_the_replacement(
     test_grr: GenomicResourceRepo,
     build_gate: threading.Event,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cache = LRUPipelineCache(test_grr, 1)
     cache.put_pipeline("A", CONFIG)
-    waiter_resolved = _signal_first_resolve(cache)
+    waiter_resolved = _signal_first_resolve(cache, monkeypatch)
     got: list[object] = []
     waiter = threading.Thread(
         target=lambda: got.append(cache.get_pipeline("A")))
@@ -257,10 +262,11 @@ def test_waiter_on_force_replaced_build_gets_the_replacement(
 async def test_async_waiter_on_force_replaced_build_gets_the_replacement(
     test_grr: GenomicResourceRepo,
     build_gate: threading.Event,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cache = LRUPipelineCache(test_grr, 1)
     cache.put_pipeline("A", CONFIG)
-    waiter_resolved = _signal_first_resolve(cache)
+    waiter_resolved = _signal_first_resolve(cache, monkeypatch)
     waiter = asyncio.create_task(cache.aget_pipeline("A"))
     assert await asyncio.to_thread(waiter_resolved.wait, GATE_TIMEOUT)
 

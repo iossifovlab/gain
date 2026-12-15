@@ -22,6 +22,7 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.core.exceptions import ImproperlyConfigured
 from django.test import AsyncClient
+from gain.genomic_resources.repository import GenomicResourceRepo
 from pytest_mock import MockerFixture
 
 from web_annotation.annotation_base_view import (
@@ -29,7 +30,7 @@ from web_annotation.annotation_base_view import (
     AnnotationMixin,
     prewarm_grr_pipelines,
 )
-from web_annotation.pipeline_cache import LRUPipelineCache
+from web_annotation.pipeline_cache import LRUPipelineCache, ThreadSafePipeline
 from web_annotation.settings_default import resolve_prewarm_grr_pipelines
 
 #: The fixture GRR's ``annotation_pipeline`` resources. Pinned so that an
@@ -115,7 +116,9 @@ def gated_builds(
     builds = GatedBuilds(gate=threading.Event())
     real_load = LRUPipelineCache._load_pipeline_raw
 
-    def gated_load(raw, grr, pipeline_id="unknown"):  # type: ignore
+    def gated_load(
+        raw: str, grr: GenomicResourceRepo, pipeline_id: str = "unknown",
+    ) -> ThreadSafePipeline:
         builds.counts[pipeline_id] += 1
         builds.gate.wait(timeout=BUILD_SETTLE_SECONDS)
         return real_load(raw, grr, pipeline_id)

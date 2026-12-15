@@ -226,8 +226,18 @@ class LoggedRLock:
                 self._name, thread.name, self._depth)
 
 
+# The name of the open flag of the wrapped pipeline. The setter of
+# ThreadSafePipeline._is_open writes it through a variable, because the flag
+# is private to AnnotationPipeline.
+_IS_OPEN = "_is_open"
+
+
 class ThreadSafePipeline(AnnotationPipeline):
-    """Thread-safe annotation pipeline wrapper."""
+    """Thread-safe annotation pipeline wrapper.
+
+    Each attribute of :class:`AnnotationPipeline` reads and writes the
+    attribute of the wrapped pipeline.
+    """
 
     def __init__(
         self, pipeline: AnnotationPipeline, pipeline_id: str = "unknown",
@@ -236,29 +246,49 @@ class ThreadSafePipeline(AnnotationPipeline):
         self.lock = LoggedLock(f"pipeline:{pipeline_id}")
 
     @property
-    def annotators(self) -> list[Annotator]:  # type: ignore
+    def annotators(self) -> list[Annotator]:
         """Return the list of annotators in the pipeline."""
         return self.pipeline.annotators
 
+    @annotators.setter
+    def annotators(self, value: list[Annotator]) -> None:
+        self.pipeline.annotators = value
+
     @property
-    def preamble(self) -> AnnotationPreamble | None:  # type: ignore
+    def preamble(self) -> AnnotationPreamble | None:
         """Return the pipeline's preamble."""
         return self.pipeline.preamble
 
+    @preamble.setter
+    def preamble(self, value: AnnotationPreamble | None) -> None:
+        self.pipeline.preamble = value
+
     @property
-    def raw(self) -> RawPipelineConfig:  # type: ignore
+    def raw(self) -> RawPipelineConfig:
         """Return the pipeline's raw configuration."""
         return self.pipeline.raw
 
+    @raw.setter
+    def raw(self, value: RawPipelineConfig) -> None:
+        self.pipeline.raw = value
+
     @property
-    def repository(self) -> GenomicResourceRepo:  # type: ignore
+    def repository(self) -> GenomicResourceRepo:
         """Return the pipeline's repository"""
         return self.pipeline.repository
 
+    @repository.setter
+    def repository(self, value: GenomicResourceRepo) -> None:
+        self.pipeline.repository = value
+
     @property
-    def _is_open(self) -> bool:  # type: ignore
+    def _is_open(self) -> bool:
         """Return whether the pipeline is open."""
         return self.pipeline._is_open  # ruff: ignore[private-member-access]
+
+    @_is_open.setter
+    def _is_open(self, value: bool) -> None:
+        setattr(self.pipeline, _IS_OPEN, value)
 
     def get_info(self) -> list[AnnotatorInfo]:
         return self.pipeline.get_info()

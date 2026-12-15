@@ -979,7 +979,9 @@ def test_a_swept_running_task_finishes_without_a_callback_error(
 SUBMIT_HOLD_SECONDS = 0.5
 
 
-def test_shutdown_during_a_submission_does_not_deadlock() -> None:
+def test_shutdown_during_a_submission_does_not_deadlock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """``shutdown()`` cancels queued tasks while a submission is under way.
 
     The pool's shutdown cancels queued futures while holding the pool's own
@@ -997,7 +999,7 @@ def test_shutdown_during_a_submission_does_not_deadlock() -> None:
             time.sleep(SUBMIT_HOLD_SECONDS)
             return submit(*args, **kwargs)
 
-        executor._executor.submit = held_submit  # type: ignore[method-assign]
+        monkeypatch.setattr(executor._executor, "submit", held_submit)
 
         def execute_after_shutdown_raises() -> None:
             with contextlib.suppress(RuntimeError):

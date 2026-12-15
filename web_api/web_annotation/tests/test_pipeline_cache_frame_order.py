@@ -18,7 +18,7 @@ from web_annotation.executor import (
     SequentialTaskExecutor,
     ThreadedTaskExecutor,
 )
-from web_annotation.pipeline_cache import LRUPipelineCache
+from web_annotation.pipeline_cache import LRUPipelineCache, ThreadSafePipeline
 
 CONFIG = "- position_score: scores/pos1"
 UNBUILDABLE_CONFIG = "- position_score: scores/NONEXISTENT"
@@ -223,9 +223,11 @@ def test_raising_loaded_callback_live_does_not_fail_the_build(
     release = threading.Event()
     real_load = LRUPipelineCache._load_pipeline_raw
 
-    def gated_load(**kwargs: object) -> object:
+    def gated_load(
+        raw: str, grr: GenomicResourceRepo, pipeline_id: str = "unknown",
+    ) -> ThreadSafePipeline:
         assert release.wait(TIMEOUT), "build never released"
-        return real_load(**kwargs)  # type: ignore[arg-type]
+        return real_load(raw=raw, grr=grr, pipeline_id=pipeline_id)
 
     monkeypatch.setattr(
         LRUPipelineCache, "_load_pipeline_raw", staticmethod(gated_load))

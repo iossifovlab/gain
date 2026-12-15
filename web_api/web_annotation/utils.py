@@ -260,7 +260,7 @@ def check_request_verification_path(
    verification_path: str | None,
    request: Request,
    code_type: str,
-   verification_code_model: BaseVerificationCode,
+   verification_code_model: type[BaseVerificationCode],
 ) -> tuple[BaseVerificationCode | None, str | None]:
     """
     Check, validate and return a verification path from a request.
@@ -277,12 +277,12 @@ def check_request_verification_path(
         assert verification_path is not None
         assert verification_code_model is not None
         verif_code = \
-            verification_code_model.objects.get(  # type: ignore
+            verification_code_model.objects.get(
                 path=verification_path)
     except ObjectDoesNotExist:
         return None, f"Invalid {code_type} code"
 
-    is_valid = verif_code.validate()  # pyright: ignore
+    is_valid = verif_code.validate()
 
     if not is_valid:
         return verif_code, f"Expired {code_type} code"

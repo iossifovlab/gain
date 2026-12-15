@@ -215,18 +215,16 @@ class AnnotationMixin:
         assert channel_layer is not None
         self.channel_layer = channel_layer
 
-    def check_throttles(self, request: Request) -> None:
-        """Override to disable throttling.
+    @staticmethod
+    def throttles_apply(request: Request) -> bool:
+        """Return whether the throttles of the view apply to ``request``.
 
-        ``super()`` resolves to the concrete ``APIView`` base at runtime via
-        the MRO of ``AnnotationBaseView`` / ``AsyncAnnotationBaseView``; the
-        mixin itself does not statically inherit ``APIView``.
+        The throttles apply to each request, except to a request of an
+        authenticated user who is unlimited.
         """
-        if (
-            (request.user.is_authenticated and not request.user.is_unlimited)
-            or not request.user.is_authenticated
-        ):
-            super().check_throttles(request)  # type: ignore[misc]
+        return not (
+            request.user.is_authenticated and request.user.is_unlimited
+        )
 
     @property
     def grr(self) -> GenomicResourceRepo:
@@ -824,6 +822,11 @@ class AnnotationBaseView(AnnotationMixin, views.APIView):
     and helpers come from ``AnnotationMixin``.
     """
 
+    def check_throttles(self, request: Request) -> None:
+        """Check the throttles only when they apply to ``request``."""
+        if self.throttles_apply(request):
+            super().check_throttles(request)
+
 
 class AsyncAnnotationBaseView(AnnotationMixin, adrf.views.APIView):
     """Async base view (``adrf``) for read views that await the GRR build.
@@ -833,6 +836,11 @@ class AsyncAnnotationBaseView(AnnotationMixin, adrf.views.APIView):
     async handlers. Shares the same cache/executors as ``AnnotationBaseView``
     via ``AnnotationMixin`` -- see the single-shared-cache invariant.
     """
+
+    def check_throttles(self, request: Request) -> None:
+        """Check the throttles only when they apply to ``request``."""
+        if self.throttles_apply(request):
+            super().check_throttles(request)
 
 
 def prewarm_grr_pipelines() -> None:
