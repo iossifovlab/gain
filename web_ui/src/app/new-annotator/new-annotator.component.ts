@@ -552,17 +552,22 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
   private getPipelineAttributesNames(): void {
     this.trackActionRequest(
       this.editorService.getPipelineAttributesNames(this.data.pipelineId)
-    ).subscribe(names => {
-      this.existingAttributeNames = new Set([...names]);
-      this.validateAttributes();
+    ).subscribe({
+      next: names => {
+        this.existingAttributeNames = new Set([...names]);
+        this.validateAttributes();
 
 
-      if (this.data.isResourceWorkflow && this.createWithDefaults) {
-        if (!this.areAttributesValid) {
-          this.errorMessage = 'Error while configuring attributes in step 4';
-          return;
+        if (this.data.isResourceWorkflow && this.createWithDefaults) {
+          if (!this.areAttributesValid) {
+            this.errorMessage = 'Error while configuring attributes in step 4';
+            return;
+          }
+          this.onFinish();
         }
-        this.onFinish();
+      },
+      error: (e: Error) => {
+        this.errorMessage = e.message;
       }
     });
   }
