@@ -1,13 +1,12 @@
 # pylint: disable=W0621,C0114,C0115,C0116,W0212,W0613,R0917
-from typing import ClassVar, cast
+from typing import ClassVar, override
 
-from gain.genomic_resources.gene_models import Exon
+from gain.genomic_resources.gene_models import Exon, TranscriptModel
 from gain.genomic_resources.reference_genome import ReferenceGenome
-from gain.utils.regions import Region
+from gain.utils.regions import BedRegion
 
 
-class TranscriptModelMock:
-    # pylint: disable=too-many-instance-attributes
+class TranscriptModelMock(TranscriptModel):
     def __init__(
         self, strand: str,
         cds_start: int, cds_end: int,
@@ -15,28 +14,31 @@ class TranscriptModelMock:
         coding: list[Exon] | None = None,
         is_coding: bool = True,  # ruff: ignore[boolean-type-hint-positional-argument, boolean-default-value-positional-argument]
     ):
-        self.strand = strand
-        self.cds = [cds_start, cds_end]
-        self.exons = exons
-        self.chrom = "1"
-        self.gene = "B"
-        self.tr_id = "123"
-        self.tr_name = "123"
-
-        if coding is None:
-            self.coding = self.exons
-        else:
-            self.coding = coding
+        super().__init__(
+            "B", "123", "123", "1", strand,
+            tx=(cds_start, cds_end),
+            cds=(cds_start, cds_end),
+            exons=exons,
+        )
+        self.coding = exons if coding is None else coding
         self._is_coding = is_coding
 
-    def cds_regions(self) -> list[Region]:
-        return cast(list[Region], self.coding)
+    def _bed_regions(self, exons: list[Exon]) -> list[BedRegion]:
+        return [BedRegion(self.chrom, exon.start, exon.stop) for exon in exons]
 
+    @override
+    def cds_regions(self, ss_extend: int = 0) -> list[BedRegion]:
+        return self._bed_regions(self.coding)
+
+    @override
     def is_coding(self) -> bool:
         return self._is_coding
 
-    def all_regions(self) -> list[Region]:
-        return cast(list[Region], self.exons)
+    @override
+    def all_regions(
+        self, ss_extend: int = 0, prom: int = 0,
+    ) -> list[BedRegion]:
+        return self._bed_regions(self.exons)
 
 
 class ReferenceGenomeMock:

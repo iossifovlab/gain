@@ -26,8 +26,7 @@ def _annotator(promoter_len: int) -> EffectAnnotator:
 
 def _transcript(strand: str) -> TranscriptModel:
     exons = [Exon(1000, 1100, 0), Exon(1200, 1300, 1)]
-    return cast(
-        TranscriptModel, TranscriptModelMock(strand, 1000, 1300, exons))
+    return TranscriptModelMock(strand, 1000, 1300, exons)
 
 
 PROMOTER_ROWS = [

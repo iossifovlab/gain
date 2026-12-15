@@ -1,5 +1,4 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613
-from typing import cast
 
 import pytest
 from gain.effect_annotation.annotator import (
@@ -23,10 +22,7 @@ def transcript_model() -> TranscriptModel:
     ]
     coding = [Exon(85, 90, 1), Exon(100, 105, 2)]
 
-    return cast(
-        TranscriptModel,
-        TranscriptModelMock("+", 85, 105, exons, coding),
-    )
+    return TranscriptModelMock("+", 85, 105, exons, coding)
 
 
 @pytest.fixture(scope="session")
