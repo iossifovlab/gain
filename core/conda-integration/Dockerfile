@@ -126,6 +126,10 @@ COPY --chown=mambauser:mambauser scripts/mutator_nightly.sh \
 # and fails, not skips, when the script is absent (#1968).
 COPY --chown=mambauser:mambauser scripts/bioconda_lag_check.py \
     /testbed/scripts/
+# tests/small/test_bombadil_summary.py loads scripts/bombadil_summary.py
+# and fails, not skips, when the script is absent (#2689).
+COPY --chown=mambauser:mambauser scripts/bombadil_summary.py \
+    /testbed/scripts/
 # tests/small/test_release_notes.py loads scripts/release_notes.py and
 # fails, not skips, when the script is absent (#2364).
 COPY --chown=mambauser:mambauser scripts/release_notes.py \

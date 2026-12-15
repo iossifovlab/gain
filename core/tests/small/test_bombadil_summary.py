@@ -175,14 +175,19 @@ def test_a_multi_line_console_error_is_keyed_by_its_first_line(
     assert result == [f"{TYPE_ERROR}\t2\t{compact(CLICK)}"]
 
 
-def test_a_console_violation_with_no_error_has_a_line_of_its_name(
-    summary: ModuleType,
+@pytest.mark.parametrize("name", [
+    "noConsoleErrors",
+    "noUncaughtExceptions",
+    "noUnhandledPromiseRejections",
+])
+def test_a_default_violation_with_no_error_has_a_line_of_its_name(
+    summary: ModuleType, name: str,
 ) -> None:
-    lines = [state(1, CLICK, violation("noConsoleErrors", "unexpected"))]
+    lines = [state(1, CLICK, violation(name, "unexpected"))]
 
     result = summary.summarize(lines)
 
-    assert result == [f"noConsoleErrors\t1\t{compact(CLICK)}"]
+    assert result == [f"{name}\t1\t{compact(CLICK)}"]
 
 
 def test_a_key_that_repeats_in_one_state_counts_once(
