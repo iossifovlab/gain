@@ -1,12 +1,12 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613
-from typing import Any, cast
+from typing import Any
 
 from gain.effect_annotation.annotator import (
     AnnotationRequestFactory,
     EffectAnnotator,
     Variant,
 )
-from gain.genomic_resources.gene_models import Exon, TranscriptModel
+from gain.genomic_resources.gene_models import Exon
 
 from .mocks import TranscriptModelMock
 
@@ -16,8 +16,7 @@ NO_VARIANT: Any = None
 
 def test_get_coding_left_inner(annotator: EffectAnnotator) -> None:
     exons = [Exon(50, 100, 0), Exon(400, 500, 2)]
-    transcript_model = cast(
-        TranscriptModel, TranscriptModelMock("+", 1, 2000, exons))
+    transcript_model = TranscriptModelMock("+", 1, 2000, exons)
     gen_seq = AnnotationRequestFactory.create_annotation_request(
         annotator, NO_VARIANT, transcript_model,
     )
@@ -27,8 +26,7 @@ def test_get_coding_left_inner(annotator: EffectAnnotator) -> None:
 
 def test_get_coding_left_cross_border(annotator: EffectAnnotator) -> None:
     exons = [Exon(50, 100, 0), Exon(120, 500, 2)]
-    transcript_model = cast(
-        TranscriptModel, TranscriptModelMock("+", 1, 2000, exons))
+    transcript_model = TranscriptModelMock("+", 1, 2000, exons)
     gen_seq = AnnotationRequestFactory.create_annotation_request(
         annotator, NO_VARIANT, transcript_model,
     )
@@ -40,8 +38,7 @@ def test_get_coding_left_cross_multiple_borders(
     annotator: EffectAnnotator,
 ) -> None:
     exons = [Exon(i, i, 0) for i in range(97, 120, 2)]
-    transcript_model = cast(
-        TranscriptModel, TranscriptModelMock("+", 1, 2000, exons))
+    transcript_model = TranscriptModelMock("+", 1, 2000, exons)
     gen_seq = AnnotationRequestFactory.create_annotation_request(
         annotator, NO_VARIANT, transcript_model,
     )
@@ -51,8 +48,7 @@ def test_get_coding_left_cross_multiple_borders(
 
 def test_get_coding_right_inner(annotator: EffectAnnotator) -> None:
     exons = [Exon(50, 100, 0), Exon(400, 500, 2)]
-    transcript_model = cast(
-        TranscriptModel, TranscriptModelMock("+", 1, 2000, exons))
+    transcript_model = TranscriptModelMock("+", 1, 2000, exons)
     gen_seq = AnnotationRequestFactory.create_annotation_request(
         annotator, NO_VARIANT, transcript_model,
     )
@@ -62,8 +58,7 @@ def test_get_coding_right_inner(annotator: EffectAnnotator) -> None:
 
 def test_get_coding_right_cross_border(annotator: EffectAnnotator) -> None:
     exons = [Exon(50, 100, 0), Exon(120, 500, 2)]
-    transcript_model = cast(
-        TranscriptModel, TranscriptModelMock("+", 1, 2000, exons))
+    transcript_model = TranscriptModelMock("+", 1, 2000, exons)
     gen_seq = AnnotationRequestFactory.create_annotation_request(
         annotator, NO_VARIANT, transcript_model,
     )
@@ -75,8 +70,7 @@ def test_get_coding_right_cross_multiple_borders(
     annotator: EffectAnnotator,
 ) -> None:
     exons = [Exon(i, i, 0) for i in range(97, 120, 2)]
-    transcript_model = cast(
-        TranscriptModel, TranscriptModelMock("+", 1, 2000, exons))
+    transcript_model = TranscriptModelMock("+", 1, 2000, exons)
     gen_seq = AnnotationRequestFactory.create_annotation_request(
         annotator, NO_VARIANT, transcript_model,
     )
@@ -86,8 +80,7 @@ def test_get_coding_right_cross_multiple_borders(
 
 def test_get_coding_region_for_pos(annotator: EffectAnnotator) -> None:
     exons = [Exon(i, i, 0) for i in range(97, 120, 2)]
-    transcript_model = cast(
-        TranscriptModel, TranscriptModelMock("+", 1, 2000, exons))
+    transcript_model = TranscriptModelMock("+", 1, 2000, exons)
     gen_seq = AnnotationRequestFactory.create_annotation_request(
         annotator, NO_VARIANT, transcript_model,
     )
@@ -97,8 +90,7 @@ def test_get_coding_region_for_pos(annotator: EffectAnnotator) -> None:
 
 def test_invalid_get_coding_region_for_pos(annotator: EffectAnnotator) -> None:
     exons = [Exon(i, i, 0) for i in range(97, 120, 2)]
-    transcript_model = cast(
-        TranscriptModel, TranscriptModelMock("+", 1, 2000, exons))
+    transcript_model = TranscriptModelMock("+", 1, 2000, exons)
     gen_seq = AnnotationRequestFactory.create_annotation_request(
         annotator, NO_VARIANT, transcript_model,
     )
@@ -112,8 +104,7 @@ def test_get_frame(annotator: EffectAnnotator) -> None:
         Exon(200, 250, 1),
         Exon(400, 500, 2),
     ]
-    transcript_model = cast(
-        TranscriptModel, TranscriptModelMock("+", 1, 2000, exons))
+    transcript_model = TranscriptModelMock("+", 1, 2000, exons)
     gen_seq = AnnotationRequestFactory.create_annotation_request(
         annotator, NO_VARIANT, transcript_model,
     )
@@ -129,8 +120,7 @@ def test_get_frame(annotator: EffectAnnotator) -> None:
 def test_get_codons(annotator: EffectAnnotator) -> None:
     variant = Variant(loc="1:80", ref="-" * 15, alt="A")
     exons = [Exon(65, 70, 0), Exon(80, 90, 1), Exon(100, 110, 2)]
-    transcript_model = cast(
-        TranscriptModel, TranscriptModelMock("+", 1, 2000, exons))
+    transcript_model = TranscriptModelMock("+", 1, 2000, exons)
     gen_seq = AnnotationRequestFactory.create_annotation_request(
         annotator, variant, transcript_model,
     )
