@@ -301,6 +301,12 @@ input[type="radio"]:checked {
   color: #6b8daa;
 }
 
+.action-button:disabled,
+.action-button:disabled:hover {
+  cursor: default;
+  color: #b0bcc6;
+}
+
 .grid-header,
 .grid-header-aggregators {
   line-height: 3rem;
