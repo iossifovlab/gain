@@ -1143,7 +1143,10 @@ EOF
                 }
             }
             steps {
-                catchError(buildResult: null, stageResult: 'UNSTABLE') {
+                // catchInterruptions: false lets an abort or the job
+                // timeout stop the build, not only this stage.
+                catchError(buildResult: null, stageResult: 'UNSTABLE',
+                           catchInterruptions: false) {
                     script {
                         // The same per-agent lock as `Run e2e`, taken
                         // in `steps` for the reason given there.

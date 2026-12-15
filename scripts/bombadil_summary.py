@@ -17,10 +17,12 @@ separated by tabs:
 2. The count of states that have the key.
 3. The action before the first state that has the key, as compact JSON.
 
-The key of a console error is its message: the first line of each of
-its arguments, joined with spaces. The key of an uncaught exception or
-of an unhandled rejection is the first line of its message. The key of
-a violation of any other property is the name of the property.
+The key of a console error is the first line of its message, which
+Bombadil joins from the arguments of the call with spaces. The key of
+an uncaught exception or of an unhandled rejection is the first line
+of its message. The key of a violation of any other property is the
+name of the property. A violation of a default error property with no
+error in its snapshots also gets the name of the property as its key.
 """
 import json
 import sys
@@ -64,7 +66,7 @@ def _console_keys(violation: Any) -> Iterator[str]:
         for entry in value:
             if isinstance(entry, dict) and entry.get("level") == "error" \
                     and isinstance(entry.get("message"), str):
-                yield entry["message"]
+                yield entry["message"].split("\n", 1)[0]
 
 
 def _exception_keys(violation: Any, *, rejections: bool) -> Iterator[str]:
@@ -83,12 +85,15 @@ def _violation_keys(violation: dict) -> list[str]:
     name = str(violation.get("name"))
     tree = violation.get("violation")
     if name == CONSOLE_ERRORS:
-        return list(_console_keys(tree))
-    if name == UNCAUGHT_EXCEPTIONS:
-        return list(_exception_keys(tree, rejections=False))
-    if name == UNHANDLED_REJECTIONS:
-        return list(_exception_keys(tree, rejections=True))
-    return [name]
+        keys = list(_console_keys(tree))
+    elif name == UNCAUGHT_EXCEPTIONS:
+        keys = list(_exception_keys(tree, rejections=False))
+    elif name == UNHANDLED_REJECTIONS:
+        keys = list(_exception_keys(tree, rejections=True))
+    else:
+        keys = []
+    # A violation with no error in its snapshots keeps a line of its name.
+    return keys or [name]
 
 
 def summarize(lines: Iterable[str]) -> list[str]:

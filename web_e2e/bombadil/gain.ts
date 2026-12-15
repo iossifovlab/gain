@@ -101,18 +101,24 @@ export const noRawErrorText = always(() =>
 const USER_EMAIL = 'extra_units_user@email.com';
 const USER_PASSWORD = 'secret';
 
+// The form of /login. The form of /register also has #email and
+// #password, but its password input has autocomplete="new-password".
+const LOGIN_FORM =
+  'form:has(#email):has(#password[autocomplete="current-password"])';
+
 const login = registerCustomAction(
   'login',
   async (document) => {
-    const email = document.querySelector<HTMLInputElement>('#email');
-    const password = document.querySelector<HTMLInputElement>('#password');
-    const button = document.querySelector<HTMLButtonElement>('#login-button');
-    if (!email || !password || !button) {
+    // The header also has a #login-button, so submit the form itself.
+    const form = document.querySelector<HTMLFormElement>(LOGIN_FORM);
+    const email = form?.querySelector<HTMLInputElement>('#email');
+    const password = form?.querySelector<HTMLInputElement>('#password');
+    if (!form || !email || !password) {
       throw new Error('The login form is not on the page');
     }
     email.value = USER_EMAIL;
     password.value = USER_PASSWORD;
-    button.click();
+    form.requestSubmit();
   },
 );
 
@@ -191,7 +197,7 @@ const ANNOTATABLES = [
 ];
 
 const page = extract((state) => ({
-  loginForm: state.document.querySelector('#login-button') !== null,
+  loginForm: state.document.querySelector(LOGIN_FORM) !== null,
   editor:
     (state.window as MonacoWindow).monaco !== undefined &&
     state.document.querySelector('#pipeline-editor') !== null,

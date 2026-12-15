@@ -158,3 +158,63 @@ def test_uncaught_exceptions_and_rejections_are_keyed_by_first_line(
         f"Uncaught (in promise) Error: HTTP 502\t1\t{compact(CLICK)}",
         f"Uncaught TypeError: a is undefined\t1\t{compact(CLICK)}",
     ]
+
+
+def test_a_multi_line_console_error_is_keyed_by_its_first_line(
+    summary: ModuleType,
+) -> None:
+    lines = [
+        state(1, CLICK, console_errors(
+            f"{TYPE_ERROR}\n    at f (main.js:1:2)")),
+        state(2, "Reload", console_errors(
+            f"{TYPE_ERROR}\n    at g (main.js:3:4)")),
+    ]
+
+    result = summary.summarize(lines)
+
+    assert result == [f"{TYPE_ERROR}\t2\t{compact(CLICK)}"]
+
+
+def test_a_console_violation_with_no_error_has_a_line_of_its_name(
+    summary: ModuleType,
+) -> None:
+    lines = [state(1, CLICK, violation("noConsoleErrors", "unexpected"))]
+
+    result = summary.summarize(lines)
+
+    assert result == [f"noConsoleErrors\t1\t{compact(CLICK)}"]
+
+
+def test_a_key_that_repeats_in_one_state_counts_once(
+    summary: ModuleType,
+) -> None:
+    lines = [state(1, CLICK, console_errors("ERROR na", "ERROR na"))]
+
+    result = summary.summarize(lines)
+
+    assert result == [f"ERROR na\t1\t{compact(CLICK)}"]
+
+
+def test_main_writes_the_summary_of_a_trace_file(
+    summary: ModuleType, tmp_path: pathlib.Path,
+) -> None:
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text("\n".join([
+        state(1, CLICK, console_errors("ERROR na")),
+        state(2, "Reload", violation("noServerErrors", [502])),
+    ]) + "\n", encoding="utf-8")
+    out = tmp_path / "exploration-summary.txt"
+
+    code = summary.main([str(trace), str(out)])
+
+    assert code == 0
+    assert out.read_text(encoding="utf-8") == (
+        f"ERROR na\t1\t{compact(CLICK)}\n"
+        f'noServerErrors\t1\t{compact("Reload")}\n'
+    )
+
+
+def test_main_with_a_wrong_count_of_arguments_exits_2(
+    summary: ModuleType,
+) -> None:
+    assert summary.main(["trace.jsonl"]) == 2
