@@ -87,7 +87,7 @@
         </div>
         <div class="resource-footer">
           <span id="resource-count">{{ resourcePage?.totalResources }} resources</span>
-          @if (createWithDefaults) {
+          @if (errorMessage) {
           <span class="error-message">{{ errorMessage }}</span>
           }
         </div>
@@ -137,6 +137,9 @@
             </mat-form-field>
 
             <div>
+              @if(errorMessage) {
+              <div class="error-message">{{ errorMessage }}</div>
+              }
               <button
                 matButton
                 [disabled]="annotatorStep.invalid || isActionRunning"
@@ -145,7 +148,7 @@
                 >Next</button
               >
               @if(data.isResourceWorkflow) {
-              <button matButton matStepperPrevious class="back-button">Back</button>
+              <button matButton matStepperPrevious class="back-button" (click)="clearErrorMessage()">Back</button>
               }
             </div>
           </form>

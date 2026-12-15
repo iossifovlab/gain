@@ -1625,6 +1625,26 @@ describe('Annotator created by resource', () => {
       expect(closeSpy).toHaveBeenCalledTimes(1);
     });
 
+    it('should run one finish-with-defaults chain when the resource is clicked during the last two requests', () => {
+      const namesReply = new Subject<string[]>();
+      const ymlReply = new Subject<string>();
+      const getResourceAnnotatorsSpy = vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators')
+        .mockReturnValue(of(oneAnnotator()));
+      vi.spyOn(pipelineEditorServiceMock, 'getPipelineAttributesNames').mockReturnValue(namesReply);
+      const getAnnotatorYmlSpy = vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorYml').mockReturnValue(ymlReply);
+      const closeSpy = vi.spyOn(mockMatDialogRef, 'close');
+
+      component.selectResource(resourceId, true);
+      component.selectResource(resourceId, true);
+      namesReply.next([]);
+      component.selectResource(resourceId, true);
+      ymlReply.next('annotator: yml');
+
+      expect(getResourceAnnotatorsSpy).toHaveBeenCalledTimes(1);
+      expect(getAnnotatorYmlSpy).toHaveBeenCalledTimes(1);
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    });
+
     it('should send a new annotators request after the annotators request of a resource click fails', () => {
       const getResourceAnnotatorsSpy = vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators')
         .mockReturnValueOnce(throwError(() => new Error('annotators failed')));
@@ -1766,5 +1786,58 @@ describe('Annotator created by resource', () => {
 
         expect(button.disabled).toBe(false);
       });
+
+    it('should show no error on the configuration step after the annotator Next fails and then succeeds', () => {
+      goToAnnotatorStep();
+      const getAnnotatorConfigSpy = vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig')
+        .mockReturnValue(throwError(() => new Error('config failed')));
+      component.requestResources();
+      getAnnotatorConfigSpy.mockReturnValue(of(annotatorConfigMock));
+
+      component.requestResources();
+      fixture.detectChanges();
+
+      expect(component.stepper.selectedIndex).toBe(2);
+      const panel = (fixture.nativeElement as HTMLElement).querySelectorAll('[role="tabpanel"]')[2];
+      expect(panel.querySelector('.error-message')).toBeNull();
+    });
+
+    it('should clear the error message after the attributes Next fails and then succeeds', () => {
+      goToAttributesStep();
+      vi.spyOn(pipelineEditorServiceMock, 'getAttributesAggregators')
+        .mockReturnValueOnce(throwError(() => new Error('aggregators failed')))
+        .mockReturnValueOnce(of(aggregatorStates()));
+      component.requestAttributeAggregators();
+
+      component.requestAttributeAggregators();
+
+      expect(component.stepper.selectedIndex).toBe(4);
+      expect(component.errorMessage).toBe('');
+    });
+
+    it('should show the error on the annotator step when the annotator Next fails', () => {
+      goToAnnotatorStep();
+      vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig')
+        .mockReturnValue(throwError(() => new Error('config failed')));
+
+      component.requestResources();
+      fixture.detectChanges();
+
+      expect(component.stepper.selectedIndex).toBe(1);
+      const panel = (fixture.nativeElement as HTMLElement).querySelectorAll('[role="tabpanel"]')[1];
+      expect(panel.querySelector('.error-message').textContent).toContain('config failed');
+    });
+
+    it('should show the error on the resource step when the annotators request of Continue fails', () => {
+      vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators')
+        .mockReturnValue(throwError(() => new Error('annotators failed')));
+
+      component.selectResource(resourceId);
+      fixture.detectChanges();
+
+      expect(component.stepper.selectedIndex).toBe(0);
+      const panel = (fixture.nativeElement as HTMLElement).querySelectorAll('[role="tabpanel"]')[0];
+      expect(panel.querySelector('.resource-footer .error-message')?.textContent).toContain('annotators failed');
+    });
   });
 });

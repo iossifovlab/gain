@@ -417,6 +417,7 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
       switchMap(config => this.getPipelineAttributes(config))
     )).subscribe({
       next: res => {
+        this.clearErrorMessage();
         this.annotatorConfig = res;
         this.initializeFilteredResourceValues();
         this.setupResourceControls();
@@ -749,6 +750,7 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
       this.selectedAttributes.map(a => a.source)
     )).subscribe({
       next: res => {
+        this.clearErrorMessage();
         this.annotatorAttributes = this.selectedAttributes.map(selected => ({
           ...selected,
           aggregators: res.find(r => r.source === selected.source).aggregators ?? [],
