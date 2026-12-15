@@ -337,9 +337,7 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
           this.stepper.next();
         }
       },
-      error: (e: Error) => {
-        this.errorMessage = e.message;
-      }
+      error: (e: Error) => this.showRequestError(e)
     });
   }
 
@@ -434,9 +432,7 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
           this.stepper.next();
         }
       },
-      error: (e: Error) => {
-        this.errorMessage = e.message;
-      }
+      error: (e: Error) => this.showRequestError(e)
     });
   }
 
@@ -514,9 +510,7 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
           this.stepper.next();
         }
       },
-      error: (e: Error) => {
-        this.errorMessage = e.message;
-      }
+      error: (e: Error) => this.showRequestError(e)
     });
   }
 
@@ -566,9 +560,7 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
           this.onFinish();
         }
       },
-      error: (e: Error) => {
-        this.errorMessage = e.message;
-      }
+      error: (e: Error) => this.showRequestError(e)
     });
   }
 
@@ -607,9 +599,7 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
       next: res => {
         this.dialogRef.close('\n' + res);
       },
-      error: (e: Error) => {
-        this.errorMessage = e.message;
-      }
+      error: (e: Error) => this.showRequestError(e)
     });
   }
 
@@ -705,6 +695,10 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
     this.displayWarningMessage = false;
   }
 
+  private showRequestError(e: Error): void {
+    this.errorMessage = e.message;
+  }
+
   public getResourceById(): Resource {
     const id = this.resourceStep.get('resourceId').value;
     return this.resources().find(r => r.fullId === id);
@@ -765,9 +759,7 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
         }));
         this.stepper.next();
       },
-      error: (e: Error) => {
-        this.errorMessage = e.message;
-      }
+      error: (e: Error) => this.showRequestError(e)
     });
   }
 
