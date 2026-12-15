@@ -5,7 +5,7 @@ import { JobsService } from '../job-creation/jobs.service';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { SingleAnnotationService } from '../single-annotation.service';
-import { BehaviorSubject, Observable, of, throwError } from 'rxjs';
+import { BehaviorSubject, NEVER, Observable, of, throwError } from 'rxjs';
 import { Annotator, AnnotatorDetails, Resource, SingleAnnotationReport, Annotatable } from '../single-annotation';
 import { UserData } from '../users';
 import { UsersService } from '../users.service';
@@ -400,6 +400,9 @@ describe('SingleAnnotationComponent', () => {
     component.annotatableInput.setValue('not an allele');
     component.annotate();
     getReportSpy.mockClear();
+    // A report that never arrives keeps `loading` true if the service is called.
+    getReportSpy.mockReturnValue(NEVER);
+    onTestFinished(() => getReportSpy.mockRestore());
 
     component.annotatableInput.setValue('not an allele');
     component.annotate();
