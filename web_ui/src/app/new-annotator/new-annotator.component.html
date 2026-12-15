@@ -55,6 +55,7 @@
                   <button
                     [attr.id]="resource.id + '-continue-button'"
                     class="material-symbols-outlined action-button"
+                    [disabled]="isActionRunning"
                     (click)="selectResource(resource.fullId)"
                     title="Continue"
                     aria-label="Continue with this resource"
@@ -63,6 +64,7 @@
                   <button
                     [attr.id]="resource.id + '-finish-button'"
                     class="material-symbols-outlined action-button"
+                    [disabled]="isActionRunning"
                     (click)="selectResource(resource.fullId, true)"
                     title="Finish with defaults"
                     aria-label="Finish with defaults"
@@ -85,7 +87,7 @@
         </div>
         <div class="resource-footer">
           <span id="resource-count">{{ resourcePage?.totalResources }} resources</span>
-          @if (createWithDefaults) {
+          @if (errorMessage) {
           <span class="error-message">{{ errorMessage }}</span>
           }
         </div>
@@ -135,11 +137,18 @@
             </mat-form-field>
 
             <div>
-              <button matButton [disabled]="annotatorStep.invalid" class="next-button" (click)="requestResources()"
+              @if(errorMessage) {
+              <div class="error-message">{{ errorMessage }}</div>
+              }
+              <button
+                matButton
+                [disabled]="annotatorStep.invalid || isActionRunning"
+                class="next-button"
+                (click)="requestResources()"
                 >Next</button
               >
               @if(data.isResourceWorkflow) {
-              <button matButton matStepperPrevious class="back-button">Back</button>
+              <button matButton matStepperPrevious class="back-button" (click)="clearErrorMessage()">Back</button>
               }
             </div>
           </form>
@@ -224,7 +233,11 @@
               <div class="error-message">{{ errorMessage }}</div>
               }
               <button matButton matStepperPrevious class="back-button" (click)="clearErrorMessage()">Back</button>
-              <button matButton [disabled]="configurationStep.invalid" (click)="requestAttributes()" class="next-button"
+              <button
+                matButton
+                [disabled]="configurationStep.invalid || isActionRunning"
+                (click)="requestAttributes()"
+                class="next-button"
                 >Next</button
               >
             </div>
@@ -366,7 +379,7 @@
             <button mat-button matStepperPrevious class="back-button" (click)="clearErrorMessage()">Back</button>
             <button
               mat-button
-              [disabled]="!areAttributesValid"
+              [disabled]="!areAttributesValid || isActionRunning"
               (click)="requestAttributeAggregators()"
               class="next-button"
               >Next</button

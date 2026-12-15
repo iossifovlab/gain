@@ -31,7 +31,9 @@ import {
   distinctUntilChanged,
   Subject,
   catchError,
-  EMPTY
+  defer,
+  EMPTY,
+  finalize
 } from 'rxjs';
 import {
   AnnotatorConfig,
@@ -268,7 +270,35 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
+  /**
+   * True while an action runs: the chain of requests that one click on a
+   * step button started. The template disables the step buttons meanwhile.
+   */
+  public get isActionRunning(): boolean {
+    return this.pendingActionRequests > 0;
+  }
+
+  // Counts the requests of the running action that have not finished yet.
+  // A reply handler runs before its request counts as finished, so a request
+  // chained from a reply keeps the action running without a gap.
+  private pendingActionRequests = 0;
+
+  private trackActionRequest<T>(request: Observable<T>): Observable<T> {
+    return defer(() => {
+      this.pendingActionRequests++;
+      return request.pipe(
+        take(1),
+        finalize(() => {
+          this.pendingActionRequests--;
+        })
+      );
+    });
+  }
+
   public selectResource(id: string, navigate = false): void {
+    if (this.isActionRunning) {
+      return;
+    }
     this.createWithDefaults = navigate;
     this.clearErrorMessage();
     this.resourceStep.get('resourceId').setValue(id, { emitEvent: false });
@@ -285,32 +315,35 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   public requestResourceAnnotators(): void {
-    this.editorService.getResourceAnnotators(this.resourceStep.value.resourceId.trim()).pipe(
-      take(1),
-    ).subscribe(res => {
-      this.resourceAnnotators = res;
-      this.annotatorTypes = res.annotators.map(r => r.annotatorType);
-      const currentValue = this.annotatorStep.get('annotator').value;
-      this.filteredAnnotatorTypes = this.filterDropdownContent(currentValue, this.annotatorTypes);
-      if (this.resourceAnnotators.annotators.length === 1) {
-        this.autoSelectAnnotator(this.resourceAnnotators.annotators[0].annotatorType);
-      } else if (this.resourceAnnotators.defaultAnnotator) {
-        this.autoSelectAnnotator(this.resourceAnnotators.defaultAnnotator);
-      }
-
-      if (this.createWithDefaults) {
-        if (this.annotatorStep.invalid) {
-          this.errorMessage = 'Error while setting annotator in step 2';
+    this.trackActionRequest(
+      this.editorService.getResourceAnnotators(this.resourceStep.value.resourceId.trim())
+    ).subscribe({
+      next: res => {
+        this.resourceAnnotators = res;
+        this.annotatorTypes = res.annotators.map(r => r.annotatorType);
+        const currentValue = this.annotatorStep.get('annotator').value;
+        this.filteredAnnotatorTypes = this.filterDropdownContent(currentValue, this.annotatorTypes);
+        if (this.resourceAnnotators.annotators.length === 1) {
+          this.autoSelectAnnotator(this.resourceAnnotators.annotators[0].annotatorType);
+        } else if (this.resourceAnnotators.defaultAnnotator) {
+          this.autoSelectAnnotator(this.resourceAnnotators.defaultAnnotator);
         }
-      } else {
-        this.stepper.next();
-      }
+
+        if (this.createWithDefaults) {
+          if (this.annotatorStep.invalid) {
+            this.errorMessage = 'Error while setting annotator in step 2';
+          }
+        } else {
+          this.stepper.next();
+        }
+      },
+      error: (e: Error) => this.showRequestError(e)
     });
   }
 
   private autoSelectAnnotator(annotatorType: string): void {
     this.annotatorStep.get('annotator').setValue(annotatorType);
-    this.requestResources();
+    this.loadAnnotatorConfig();
   }
 
   private setupAnnotatorValueFiltering(): void {
@@ -359,6 +392,13 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   public requestResources(): void {
+    if (this.isActionRunning) {
+      return;
+    }
+    this.loadAnnotatorConfig();
+  }
+
+  private loadAnnotatorConfig(): void {
     let annotatorConfigObservable = this.editorService.getAnnotatorConfig(
       this.normalizeString(this.annotatorStep.value.annotator));
 
@@ -370,25 +410,29 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
       );
     }
 
-    annotatorConfigObservable.pipe(
+    this.trackActionRequest(annotatorConfigObservable.pipe(
       take(1),
       switchMap(config => this.getPipelineAttributes(config))
-    ).subscribe(res => {
-      this.annotatorConfig = res;
-      this.initializeFilteredResourceValues();
-      this.setupResourceControls();
-      this.autoselectInputGeneList();
+    )).subscribe({
+      next: res => {
+        this.clearErrorMessage();
+        this.annotatorConfig = res;
+        this.initializeFilteredResourceValues();
+        this.setupResourceControls();
+        this.autoselectInputGeneList();
 
 
-      if (this.data.isResourceWorkflow && this.createWithDefaults) {
-        if (this.configurationStep.invalid) {
-          this.errorMessage = 'Error while configuring annotator in step 3';
+        if (this.data.isResourceWorkflow && this.createWithDefaults) {
+          if (this.configurationStep.invalid) {
+            this.errorMessage = 'Error while configuring annotator in step 3';
+          } else {
+            this.loadAttributes();
+          }
         } else {
-          this.requestAttributes();
+          this.stepper.next();
         }
-      } else {
-        this.stepper.next();
-      }
+      },
+      error: (e: Error) => this.showRequestError(e)
     });
   }
 
@@ -445,8 +489,15 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   public requestAttributes(): void {
+    if (this.isActionRunning) {
+      return;
+    }
+    this.loadAttributes();
+  }
+
+  private loadAttributes(): void {
     this.attributesSubscription.unsubscribe();
-    this.attributesSubscription = this.getAttributesObservable().subscribe({
+    this.attributesSubscription = this.trackActionRequest(this.getAttributesObservable()).subscribe({
       next: res => {
         this.attributePage = res;
         this.selectedAttributes = cloneDeep(res.attributes.filter(a => a.selectedByDefault));
@@ -459,9 +510,7 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
           this.stepper.next();
         }
       },
-      error: (e: Error) => {
-        this.errorMessage = e.message;
-      }
+      error: (e: Error) => this.showRequestError(e)
     });
   }
 
@@ -495,18 +544,23 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private getPipelineAttributesNames(): void {
-    this.editorService.getPipelineAttributesNames(this.data.pipelineId).pipe(take(1)).subscribe(names => {
-      this.existingAttributeNames = new Set([...names]);
-      this.validateAttributes();
+    this.trackActionRequest(
+      this.editorService.getPipelineAttributesNames(this.data.pipelineId)
+    ).subscribe({
+      next: names => {
+        this.existingAttributeNames = new Set([...names]);
+        this.validateAttributes();
 
 
-      if (this.data.isResourceWorkflow && this.createWithDefaults) {
-        if (!this.areAttributesValid) {
-          this.errorMessage = 'Error while configuring attributes in step 4';
-          return;
+        if (this.data.isResourceWorkflow && this.createWithDefaults) {
+          if (!this.areAttributesValid) {
+            this.errorMessage = 'Error while configuring attributes in step 4';
+            return;
+          }
+          this.onFinish();
         }
-        this.onFinish();
-      }
+      },
+      error: (e: Error) => this.showRequestError(e)
     });
   }
 
@@ -536,18 +590,16 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
       }));
 
 
-    this.editorService.getAnnotatorYml(
+    this.trackActionRequest(this.editorService.getAnnotatorYml(
       this.data.pipelineId,
       this.annotatorStep.value.annotator,
       filtered,
       attributes,
-    ).pipe(take(1)).subscribe({
+    )).subscribe({
       next: res => {
         this.dialogRef.close('\n' + res);
       },
-      error: (e: Error) => {
-        this.errorMessage = e.message;
-      }
+      error: (e: Error) => this.showRequestError(e)
     });
   }
 
@@ -643,6 +695,10 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
     this.displayWarningMessage = false;
   }
 
+  private showRequestError(e: Error): void {
+    this.errorMessage = e.message;
+  }
+
   public getResourceById(): Resource {
     const id = this.resourceStep.get('resourceId').value;
     return this.resources().find(r => r.fullId === id);
@@ -683,20 +739,27 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   public requestAttributeAggregators(): void {
-    this.editorService.getAttributesAggregators(
+    if (this.isActionRunning) {
+      return;
+    }
+    this.trackActionRequest(this.editorService.getAttributesAggregators(
       this.annotatorStep.value.annotator,
       this.data.pipelineId,
       this.getPopulatedResourceValues(),
       this.selectedAttributes.map(a => a.source)
-    ).pipe(take(1)).subscribe(res => {
-      this.annotatorAttributes = this.selectedAttributes.map(selected => ({
-        ...selected,
-        aggregators: res.find(r => r.source === selected.source).aggregators ?? [],
-        defaultAggregator: res.find(r => r.source === selected.source).defaultAggregator ?? null,
-        selectedAggregator: res.find(r => r.source === selected.source).selectedAggregator ?? null,
-        parameterValue: res.find(r => r.source === selected.source).parameterValue ?? null
-      }));
-      this.stepper.next();
+    )).subscribe({
+      next: res => {
+        this.clearErrorMessage();
+        this.annotatorAttributes = this.selectedAttributes.map(selected => ({
+          ...selected,
+          aggregators: res.find(r => r.source === selected.source).aggregators ?? [],
+          defaultAggregator: res.find(r => r.source === selected.source).defaultAggregator ?? null,
+          selectedAggregator: res.find(r => r.source === selected.source).selectedAggregator ?? null,
+          parameterValue: res.find(r => r.source === selected.source).parameterValue ?? null
+        }));
+        this.stepper.next();
+      },
+      error: (e: Error) => this.showRequestError(e)
     });
   }
 

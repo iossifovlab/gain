@@ -4,7 +4,7 @@ import { NewAnnotatorComponent } from './new-annotator.component';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
-import { map, Observable, of, throwError } from 'rxjs';
+import { map, Observable, of, Subject, throwError } from 'rxjs';
 import { PipelineEditorService } from '../pipeline-editor.service';
 import {
   AnnotatorConfig,
@@ -1468,5 +1468,392 @@ describe('Annotator created by resource', () => {
     component.selectedAttributes = [attributesMock[0]]; // mpc — also present in getPipelineAttributesNames mock
     component['getPipelineAttributesNames']();
     expect(component.errorMessage).toBe('Error while configuring attributes in step 4');
+  });
+
+  describe('one action at a time', () => {
+    const resourceId = 'hg38/scores/phastCons20way';
+    const oneAnnotator = (): ResourceAnnotatorConfigs => new ResourceAnnotatorConfigs(
+      null,
+      [new ResourceAnnotator('effect_annotator', 'gene_models: hg19/gene_models/ccds_v201309')]
+    );
+
+    const goToAnnotatorStep = (): void => {
+      component.createWithDefaults = false;
+      component.resourceStep.get('resourceId').setValue(resourceId, { emitEvent: false });
+      component.resourceAnnotators = oneAnnotator();
+      component.annotatorTypes = ['effect_annotator'];
+      component.annotatorStep.get('annotator').setValue('effect_annotator');
+      component.stepper.selectedIndex = 1;
+    };
+
+    const goToConfigurationStep = (): void => {
+      vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators').mockReturnValueOnce(of(oneAnnotator()));
+      component.selectResource(resourceId);
+      expect(component.stepper.selectedIndex).toBe(2);
+    };
+
+    const goToAttributesStep = (): void => {
+      goToConfigurationStep();
+      component.requestAttributes();
+      expect(component.stepper.selectedIndex).toBe(3);
+    };
+
+    const aggregatorStates = (): AttributeAggregatorState[] => component.selectedAttributes.map(a => ({
+      source: a.source,
+      aggregators: ['min', 'max'],
+      defaultAggregator: 'min',
+      selectedAggregator: 'min',
+      parameterValue: null
+    }));
+
+    beforeEach(() => {
+      // The linear stepper leaves step 1 only when the resource form is valid.
+      component.resourceStep.get('resourceType').setValue('All');
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('should start one action when a resource is selected two times while its replies are pending', () => {
+      const annotatorsReply = new Subject<ResourceAnnotatorConfigs>();
+      const configReply = new Subject<AnnotatorConfig>();
+      const getResourceAnnotatorsSpy = vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators')
+        .mockReturnValue(annotatorsReply);
+      vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig').mockReturnValue(configReply);
+
+      component.selectResource(resourceId);
+      component.selectResource(resourceId);
+      annotatorsReply.next(oneAnnotator());
+      configReply.next(annotatorConfigMock);
+
+      expect(component.stepper.selectedIndex).toBe(2);
+      expect(getResourceAnnotatorsSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('should end on the configure annotator step after one click on a resource with one annotator', () => {
+      const annotatorsReply = new Subject<ResourceAnnotatorConfigs>();
+      const configReply = new Subject<AnnotatorConfig>();
+      vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators').mockReturnValue(annotatorsReply);
+      vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig').mockReturnValue(configReply);
+
+      component.selectResource(resourceId);
+      annotatorsReply.next(oneAnnotator());
+      configReply.next(annotatorConfigMock);
+
+      expect(component.stepper.selectedIndex).toBe(2);
+    });
+
+    it('should ignore a resource click while the annotator config of the running action is pending', () => {
+      const annotatorsReply = new Subject<ResourceAnnotatorConfigs>();
+      const configReply = new Subject<AnnotatorConfig>();
+      const getResourceAnnotatorsSpy = vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators')
+        .mockReturnValue(annotatorsReply);
+      vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig').mockReturnValue(configReply);
+
+      component.selectResource(resourceId);
+      annotatorsReply.next(oneAnnotator());
+      component.selectResource(resourceId);
+      configReply.next(annotatorConfigMock);
+
+      expect(getResourceAnnotatorsSpy).toHaveBeenCalledTimes(1);
+      expect(component.stepper.selectedIndex).toBe(2);
+    });
+
+    it('should send the annotator config requests of one click when the annotator Next is clicked twice', () => {
+      goToAnnotatorStep();
+      const configReply = new Subject<AnnotatorConfig>();
+      const getAnnotatorConfigSpy = vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig')
+        .mockReturnValue(configReply);
+      component.requestResources();
+      const callsOfOneClick = getAnnotatorConfigSpy.mock.calls.length;
+
+      component.requestResources();
+      configReply.next(annotatorConfigMock);
+
+      expect(getAnnotatorConfigSpy).toHaveBeenCalledTimes(callsOfOneClick);
+      expect(component.stepper.selectedIndex).toBe(2);
+    });
+
+    it('should send one attributes request when the configuration step Next is clicked two times', () => {
+      goToConfigurationStep();
+      const attributesReply = new Subject<AttributePage>();
+      const getAttributesSpy = vi.spyOn(pipelineEditorServiceMock, 'getAttributes')
+        .mockReturnValue(attributesReply);
+
+      component.requestAttributes();
+      component.requestAttributes();
+      attributesReply.next(attributePageMock);
+
+      expect(getAttributesSpy).toHaveBeenCalledTimes(1);
+      expect(component.stepper.selectedIndex).toBe(3);
+    });
+
+    it('should send one aggregators request when the attributes step Next is clicked two times', () => {
+      goToAttributesStep();
+      const aggregatorsReply = new Subject<AttributeAggregatorState[]>();
+      const getAttributesAggregatorsSpy = vi.spyOn(pipelineEditorServiceMock, 'getAttributesAggregators')
+        .mockReturnValue(aggregatorsReply);
+
+      component.requestAttributeAggregators();
+      component.requestAttributeAggregators();
+      aggregatorsReply.next(aggregatorStates());
+
+      expect(getAttributesAggregatorsSpy).toHaveBeenCalledTimes(1);
+      expect(component.stepper.selectedIndex).toBe(4);
+    });
+
+    it('should run one finish-with-defaults chain when the resource is clicked again during the chain', () => {
+      const configReply = new Subject<AnnotatorConfig>();
+      const attributesReply = new Subject<AttributePage>();
+      const getResourceAnnotatorsSpy = vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators')
+        .mockReturnValue(of(oneAnnotator()));
+      vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig').mockReturnValue(configReply);
+      vi.spyOn(pipelineEditorServiceMock, 'getAttributes').mockReturnValue(attributesReply);
+      vi.spyOn(pipelineEditorServiceMock, 'getPipelineAttributesNames').mockReturnValue(of<string[]>([]));
+      const getAnnotatorYmlSpy = vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorYml');
+      const closeSpy = vi.spyOn(mockMatDialogRef, 'close');
+
+      component.selectResource(resourceId, true);
+      component.selectResource(resourceId, true);
+      configReply.next(annotatorConfigMock);
+      component.selectResource(resourceId, true);
+      attributesReply.next(attributePageMock);
+
+      expect(getResourceAnnotatorsSpy).toHaveBeenCalledTimes(1);
+      expect(getAnnotatorYmlSpy).toHaveBeenCalledTimes(1);
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('should run one finish-with-defaults chain when the resource is clicked during the last two requests', () => {
+      const namesReply = new Subject<string[]>();
+      const ymlReply = new Subject<string>();
+      const getResourceAnnotatorsSpy = vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators')
+        .mockReturnValue(of(oneAnnotator()));
+      vi.spyOn(pipelineEditorServiceMock, 'getPipelineAttributesNames').mockReturnValue(namesReply);
+      const getAnnotatorYmlSpy = vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorYml').mockReturnValue(ymlReply);
+      const closeSpy = vi.spyOn(mockMatDialogRef, 'close');
+
+      component.selectResource(resourceId, true);
+      component.selectResource(resourceId, true);
+      namesReply.next([]);
+      component.selectResource(resourceId, true);
+      ymlReply.next('annotator: yml');
+
+      expect(getResourceAnnotatorsSpy).toHaveBeenCalledTimes(1);
+      expect(getAnnotatorYmlSpy).toHaveBeenCalledTimes(1);
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('should send a new annotators request after the annotators request of a resource click fails', () => {
+      const getResourceAnnotatorsSpy = vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators')
+        .mockReturnValueOnce(throwError(() => new Error('annotators failed')));
+      component.selectResource(resourceId);
+
+      component.selectResource(resourceId);
+
+      expect(getResourceAnnotatorsSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('should send new annotator config requests after the annotator config request fails', () => {
+      goToAnnotatorStep();
+      const getAnnotatorConfigSpy = vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig')
+        .mockReturnValue(throwError(() => new Error('config failed')));
+      component.requestResources();
+      const callsAfterFailure = getAnnotatorConfigSpy.mock.calls.length;
+      getAnnotatorConfigSpy.mockReturnValue(of(annotatorConfigMock));
+
+      component.requestResources();
+
+      expect(getAnnotatorConfigSpy.mock.calls.length).toBeGreaterThan(callsAfterFailure);
+    });
+
+    it('should send a new attributes request after the attributes request fails', () => {
+      goToConfigurationStep();
+      const getAttributesSpy = vi.spyOn(pipelineEditorServiceMock, 'getAttributes')
+        .mockReturnValueOnce(throwError(() => new Error('attributes failed')));
+      component.requestAttributes();
+
+      component.requestAttributes();
+
+      expect(getAttributesSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('should send a new aggregators request after the aggregators request fails', () => {
+      goToAttributesStep();
+      const getAttributesAggregatorsSpy = vi.spyOn(pipelineEditorServiceMock, 'getAttributesAggregators')
+        .mockReturnValueOnce(throwError(() => new Error('aggregators failed')))
+        .mockReturnValueOnce(of(aggregatorStates()));
+      component.requestAttributeAggregators();
+
+      component.requestAttributeAggregators();
+
+      expect(getAttributesAggregatorsSpy).toHaveBeenCalledTimes(2);
+    });
+
+    interface StepButtonCase {
+      button: string;
+      goToStep: () => void;
+      stepIndex: number;
+      selector: string;
+      request: 'getResourceAnnotators' | 'getAnnotatorConfig' | 'getAttributes' | 'getAttributesAggregators';
+      success: () => unknown;
+    }
+
+    const stepButtonCases: StepButtonCase[] = [
+      {
+        button: 'Continue of a resource row',
+        goToStep: (): void => {},
+        stepIndex: 0,
+        selector: 'button[title="Continue"]',
+        request: 'getResourceAnnotators',
+        success: () => new ResourceAnnotatorConfigs(null, [
+          new ResourceAnnotator('effect_annotator', 'gene_models: hg19/gene_models/ccds_v201309'),
+          new ResourceAnnotator('simple_effect_annotator', 'gene_models: hg19/gene_models/ccds_v201309')
+        ])
+      },
+      {
+        button: 'Finish with defaults of a resource row',
+        goToStep: (): void => {},
+        stepIndex: 0,
+        selector: 'button[title="Finish with defaults"]',
+        request: 'getResourceAnnotators',
+        success: () => new ResourceAnnotatorConfigs(null, [
+          new ResourceAnnotator('effect_annotator', 'gene_models: hg19/gene_models/ccds_v201309'),
+          new ResourceAnnotator('simple_effect_annotator', 'gene_models: hg19/gene_models/ccds_v201309')
+        ])
+      },
+      {
+        button: 'Next of the annotator step',
+        goToStep: () => goToAnnotatorStep(),
+        stepIndex: 1,
+        selector: '.next-button',
+        request: 'getAnnotatorConfig',
+        success: () => annotatorConfigMock
+      },
+      {
+        button: 'Next of the configuration step',
+        goToStep: () => goToConfigurationStep(),
+        stepIndex: 2,
+        selector: '.next-button',
+        request: 'getAttributes',
+        success: () => attributePageMock
+      },
+      {
+        button: 'Next of the attributes step',
+        goToStep: () => goToAttributesStep(),
+        stepIndex: 3,
+        selector: '.next-button',
+        request: 'getAttributesAggregators',
+        success: () => aggregatorStates()
+      }
+    ];
+
+    const clickStepButton = (testCase: StepButtonCase): { button: HTMLButtonElement, reply: Subject<unknown> } => {
+      vi.spyOn(pipelineEditorServiceMock, 'getPipelineAttributesNames').mockReturnValue(of<string[]>([]));
+      testCase.goToStep();
+      fixture.detectChanges();
+      const panel = (fixture.nativeElement as HTMLElement)
+        .querySelectorAll('[role="tabpanel"]')[testCase.stepIndex];
+      const button = panel.querySelector<HTMLButtonElement>(testCase.selector);
+      const reply = new Subject<unknown>();
+      vi.spyOn(pipelineEditorServiceMock, testCase.request)
+        .mockReturnValue(reply as Observable<unknown> as Observable<never>);
+
+      button.click();
+      fixture.detectChanges();
+      return { button: button, reply: reply };
+    };
+
+    it.each(stepButtonCases)('should disable $button while its action runs and enable it after a success reply',
+      (testCase) => {
+        const { button, reply } = clickStepButton(testCase);
+        expect(button.disabled).toBe(true);
+
+        reply.next(testCase.success());
+        fixture.detectChanges();
+
+        expect(button.disabled).toBe(false);
+      });
+
+    it.each(stepButtonCases)('should disable $button while its action runs and enable it after an error reply',
+      (testCase) => {
+        const { button, reply } = clickStepButton(testCase);
+        expect(button.disabled).toBe(true);
+
+        reply.error(new Error('request failed'));
+        fixture.detectChanges();
+
+        expect(button.disabled).toBe(false);
+      });
+
+    it('should show no error on the configuration step after the annotator Next fails and then succeeds', () => {
+      goToAnnotatorStep();
+      const getAnnotatorConfigSpy = vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig')
+        .mockReturnValue(throwError(() => new Error('config failed')));
+      component.requestResources();
+      getAnnotatorConfigSpy.mockReturnValue(of(annotatorConfigMock));
+
+      component.requestResources();
+      fixture.detectChanges();
+
+      expect(component.stepper.selectedIndex).toBe(2);
+      const panel = (fixture.nativeElement as HTMLElement).querySelectorAll('[role="tabpanel"]')[2];
+      expect(panel.querySelector('.error-message')).toBeNull();
+    });
+
+    it('should clear the error message after the attributes Next fails and then succeeds', () => {
+      goToAttributesStep();
+      vi.spyOn(pipelineEditorServiceMock, 'getAttributesAggregators')
+        .mockReturnValueOnce(throwError(() => new Error('aggregators failed')))
+        .mockReturnValueOnce(of(aggregatorStates()));
+      component.requestAttributeAggregators();
+
+      component.requestAttributeAggregators();
+
+      expect(component.stepper.selectedIndex).toBe(4);
+      expect(component.errorMessage).toBe('');
+    });
+
+    it('should show the error on the annotator step when the annotator Next fails', () => {
+      goToAnnotatorStep();
+      vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig')
+        .mockReturnValue(throwError(() => new Error('config failed')));
+
+      component.requestResources();
+      fixture.detectChanges();
+
+      expect(component.stepper.selectedIndex).toBe(1);
+      const panel = (fixture.nativeElement as HTMLElement).querySelectorAll('[role="tabpanel"]')[1];
+      expect(panel.querySelector('.error-message').textContent).toContain('config failed');
+    });
+
+    it('should clear the error of the annotator step when the user goes back to the resource step', () => {
+      goToAnnotatorStep();
+      vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorConfig')
+        .mockReturnValue(throwError(() => new Error('config failed')));
+      component.requestResources();
+      fixture.detectChanges();
+      const panels = (fixture.nativeElement as HTMLElement).querySelectorAll('[role="tabpanel"]');
+      const backButton = panels[1].querySelector<HTMLButtonElement>('.back-button');
+
+      backButton.click();
+      fixture.detectChanges();
+
+      expect(component.stepper.selectedIndex).toBe(0);
+      expect(panels[0].querySelector('.resource-footer .error-message')).toBeNull();
+    });
+
+    it('should show the error on the resource step when the annotators request of Continue fails', () => {
+      vi.spyOn(pipelineEditorServiceMock, 'getResourceAnnotators')
+        .mockReturnValue(throwError(() => new Error('annotators failed')));
+
+      component.selectResource(resourceId);
+      fixture.detectChanges();
+
+      expect(component.stepper.selectedIndex).toBe(0);
+      const panel = (fixture.nativeElement as HTMLElement).querySelectorAll('[role="tabpanel"]')[0];
+      expect(panel.querySelector('.resource-footer .error-message')?.textContent).toContain('annotators failed');
+    });
   });
 });
