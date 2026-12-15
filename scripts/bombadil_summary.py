@@ -59,25 +59,25 @@ def _snapshot_values(violation: Any) -> Iterator[Any]:
             yield from _snapshot_values(item)
 
 
-def _console_keys(violation: Any) -> Iterator[str]:
+def _snapshot_entries(violation: Any) -> Iterator[Any]:
+    """Yield each entry of the snapshot values that are lists."""
     for value in _snapshot_values(violation):
-        if not isinstance(value, list):
-            continue
-        for entry in value:
-            if isinstance(entry, dict) and entry.get("level") == "error" \
-                    and isinstance(entry.get("message"), str):
-                yield entry["message"].split("\n", 1)[0]
+        if isinstance(value, list):
+            yield from value
+
+
+def _console_keys(violation: Any) -> Iterator[str]:
+    for entry in _snapshot_entries(violation):
+        if isinstance(entry, dict) and entry.get("level") == "error" \
+                and isinstance(entry.get("message"), str):
+            yield entry["message"].split("\n", 1)[0]
 
 
 def _exception_keys(violation: Any, *, rejections: bool) -> Iterator[str]:
-    for value in _snapshot_values(violation):
-        if not isinstance(value, list):
-            continue
-        for text in value:
-            if not isinstance(text, str) or not text.startswith("Uncaught"):
-                continue
-            if text.startswith(REJECTION) == rejections:
-                yield text.split("\n", 1)[0]
+    for text in _snapshot_entries(violation):
+        if isinstance(text, str) and text.startswith("Uncaught") \
+                and text.startswith(REJECTION) == rejections:
+            yield text.split("\n", 1)[0]
 
 
 def _violation_keys(violation: dict) -> list[str]:

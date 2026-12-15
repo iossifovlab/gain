@@ -1203,20 +1203,18 @@ EOF
                         } finally {
                             sh '''
                                 set -a; . ./web_infra/.env; set +a
-                                docker compose \
-                                    --env-file web_infra/.env \
-                                    -p "$COMPOSE_PROJECT" \
-                                    -f web_infra/compose-jenkins.yaml \
-                                    --profile explore \
-                                    logs --no-color \
+                                compose() {
+                                    docker compose \
+                                        --env-file web_infra/.env \
+                                        -p "$COMPOSE_PROJECT" \
+                                        -f web_infra/compose-jenkins.yaml \
+                                        --profile explore \
+                                        "$@"
+                                }
+                                compose logs --no-color \
                                     > reports/explore/compose.log \
                                     2>&1 || true
-                                docker compose \
-                                    --env-file web_infra/.env \
-                                    -p "$COMPOSE_PROJECT" \
-                                    -f web_infra/compose-jenkins.yaml \
-                                    --profile explore \
-                                    down -v --remove-orphans || true
+                                compose down -v --remove-orphans || true
                                 if [ -f reports/explore/trace.jsonl ]; then
                                     python3 scripts/bombadil_summary.py \
                                         reports/explore/trace.jsonl \

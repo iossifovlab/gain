@@ -456,7 +456,6 @@ services:
     environment:
       # No passwd entry for the agent uid, so HOME would be `/`.
       HOME: /tmp
-      CHROME: /usr/local/bin/chrome
     entrypoint:
       - sh
       - -c
