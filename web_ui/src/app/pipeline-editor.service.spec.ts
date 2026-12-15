@@ -303,6 +303,36 @@ describe('PipelineEditorService', () => {
     expect(res).toStrictEqual(['normalized_allele', 'hg19_annotatable']);
   });
 
+  it('should map a failed request of pipeline attributes to a user-facing message', async() => {
+    vi.spyOn(HttpClient.prototype, 'get').mockReturnValue(
+      throwError(() => new HttpErrorResponse({ status: 429, statusText: 'Too Many Requests' }))
+    );
+
+    const getResponse = service.getPipelineAttributes('pipelineId', 'input_annotatable');
+
+    await expect(lastValueFrom(getResponse)).rejects.toThrow('Error occurred!');
+  });
+
+  it('should map a failed request of annotator config to a user-facing message', async() => {
+    vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(
+      throwError(() => new HttpErrorResponse({ status: 429, statusText: 'Too Many Requests' }))
+    );
+
+    const getResponse = service.getAnnotatorConfig('allele_score');
+
+    await expect(lastValueFrom(getResponse)).rejects.toThrow('Error occurred!');
+  });
+
+  it('should map a failed request of pipeline attribute names to a user-facing message', async() => {
+    vi.spyOn(HttpClient.prototype, 'get').mockReturnValue(
+      throwError(() => new HttpErrorResponse({ status: 429, statusText: 'Too Many Requests' }))
+    );
+
+    const getResponse = service.getPipelineAttributesNames('pipelineId');
+
+    await expect(lastValueFrom(getResponse)).rejects.toThrow('Error occurred!');
+  });
+
   const liftoverAttribute: AnnotatorAttribute = {
     source: 'liftover_annotatable',
     name: 'liftover_annotatable',

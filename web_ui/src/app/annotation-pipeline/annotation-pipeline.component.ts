@@ -799,12 +799,20 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
     this.displayUnsavedPipelineIndication();
   }
 
+  public get editorPipelineId(): string {
+    return this.currentTemporaryPipelineId || this.selectedPipeline?.id;
+  }
+
   public openAnnotatorFormModal(isResourceWorkflow = false): void {
+    const pipelineId = this.editorPipelineId;
+    if (!pipelineId) {
+      return;
+    }
     const isMobile = this.viewportService.isMobile();
     const newAnnotatorModal = this.dialog.open(NewAnnotatorComponent, {
       id: 'newAnnotator',
       data: {
-        pipelineId: this.currentTemporaryPipelineId || this.selectedPipeline?.id,
+        pipelineId: pipelineId,
         isResourceWorkflow: isResourceWorkflow
       },
       height: isMobile ? '85vh' : '70vh',

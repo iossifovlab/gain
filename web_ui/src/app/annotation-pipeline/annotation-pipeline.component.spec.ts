@@ -1773,6 +1773,64 @@ describe('AnnotationPipelineComponent', () => {
       });
   });
 
+  describe('without a pipeline id', () => {
+    function buttonByText(container: string, text: string): HTMLButtonElement {
+      const buttons = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>(
+        `${container} button`
+      );
+      return Array.from(buttons).find(b => b.textContent.includes(text));
+    }
+
+    beforeEach(() => {
+      component.currentTemporaryPipelineId = '';
+      component.selectedPipeline = null;
+      component.configError = '';
+      component.disableActions = false;
+    });
+
+    it('should disable the desktop new annotator and new resource buttons and open no dialog', () => {
+      const openSpy = vi.spyOn(mockMatRef, 'open');
+      fixture.detectChanges();
+
+      component.openAnnotatorFormModal();
+      component.openAnnotatorFormModal(true);
+
+      expect(buttonByText('#pipeline-actions', 'New annotator').disabled).toBe(true);
+      expect(buttonByText('#pipeline-actions', 'New resource').disabled).toBe(true);
+      expect(openSpy).not.toHaveBeenCalled();
+    });
+
+    it('should disable the mobile new annotator and new resource buttons', () => {
+      component.showMobileActions = true;
+      fixture.detectChanges();
+
+      expect(buttonByText('#mobile-actions-menu', 'New annotator').disabled).toBe(true);
+      expect(buttonByText('#mobile-actions-menu', 'New resource').disabled).toBe(true);
+    });
+
+    it('should enable the new annotator and new resource buttons with only a temporary pipeline id', () => {
+      component.currentTemporaryPipelineId = '1234';
+      component.showMobileActions = true;
+      fixture.detectChanges();
+
+      expect(buttonByText('#pipeline-actions', 'New annotator').disabled).toBe(false);
+      expect(buttonByText('#pipeline-actions', 'New resource').disabled).toBe(false);
+      expect(buttonByText('#mobile-actions-menu', 'New annotator').disabled).toBe(false);
+      expect(buttonByText('#mobile-actions-menu', 'New resource').disabled).toBe(false);
+    });
+
+    it('should enable the new annotator and new resource buttons with only a selected pipeline id', () => {
+      component.selectedPipeline = new Pipeline('1', 'pipeline-name', 'content', 'user', 'loaded');
+      component.showMobileActions = true;
+      fixture.detectChanges();
+
+      expect(buttonByText('#pipeline-actions', 'New annotator').disabled).toBe(false);
+      expect(buttonByText('#pipeline-actions', 'New resource').disabled).toBe(false);
+      expect(buttonByText('#mobile-actions-menu', 'New annotator').disabled).toBe(false);
+      expect(buttonByText('#mobile-actions-menu', 'New resource').disabled).toBe(false);
+    });
+  });
+
   it('should disable pipeline action buttons on save as click', () => {
     component.saveAs();
     expect(component.disableActions).toBe(true);
