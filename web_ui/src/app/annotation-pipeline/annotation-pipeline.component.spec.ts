@@ -2216,6 +2216,41 @@ describe('AnnotationPipelineComponent', () => {
       expect(callsAfterEachDelay).toStrictEqual([1, 2, 2, 3, 3, 4, 4, 5, 5, 6]);
     });
 
+    it('stops the pending poll when the component is destroyed', () => {
+      vi.useFakeTimers();
+      const getPipelineInfo = vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
+        .mockReturnValue(of(loadingInfo()));
+      pipelineStateService.selectedPipelineId.set('');
+      pipelineStateService.currentTemporaryPipelineId.set('tmpA');
+      component.currentTemporaryPipelineStatus = 'loading';
+      fixture.detectChanges();
+      expect(getPipelineInfo.mock.calls).toStrictEqual([['tmpA']]);
+
+      fixture.destroy();
+      vi.advanceTimersByTime(PIPELINE_INFO_POLL_MAX_DELAY_MS * 4);
+
+      expect(getPipelineInfo.mock.calls).toStrictEqual([['tmpA']]);
+    });
+
+    it('cancels the pending poll when the user switches pipelines', () => {
+      vi.useFakeTimers();
+      vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
+        .mockReturnValueOnce(of(loadingInfo()))
+        .mockReturnValueOnce(NEVER);
+      pipelineStateService.selectedPipelineId.set('');
+      pipelineStateService.currentTemporaryPipelineId.set('tmpA');
+      component.currentTemporaryPipelineStatus = 'loading';
+      fixture.detectChanges();
+      const pollOfA = component['pipelineInfoPoll'];
+      expect(pollOfA.closed).toBe(false);
+
+      // The request for tmpB stays in flight, so no new poll replaces the old one.
+      pipelineStateService.currentTemporaryPipelineId.set('tmpB');
+      fixture.detectChanges();
+
+      expect(pollOfA.closed).toBe(true);
+    });
+
     it('asks again at once when a websocket frame says the build ended', () => {
       vi.useFakeTimers();
       const notifications = new Subject<PipelineNotification>();

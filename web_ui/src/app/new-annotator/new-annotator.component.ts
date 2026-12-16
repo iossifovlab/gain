@@ -40,6 +40,7 @@ import {
   finalize,
   repeat,
   retry,
+  takeUntil,
   throwError,
   timer
 } from 'rxjs';
@@ -113,8 +114,10 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
   public searchError = '';
   public displayWarningMessage = false;
   public isAttributeLoading = false;
-  // True while a request waits for the build of the pipeline to end.
-  public pipelineLoading = false;
+  // Counts the requests that wait for the build of the pipeline to end.
+  private pipelineLoadingWaits = 0;
+  // Stops the waits for the build of the pipeline when the dialog closes.
+  private readonly destroyed$ = new Subject<void>();
   private attributePanel: HTMLElement = null;
   private attributePanelScrollHandler: (() => void) = null;
   public tooltipContent =
@@ -243,7 +246,14 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
+  /** True while a request waits for the build of the pipeline to end. */
+  public get pipelineLoading(): boolean {
+    return this.pipelineLoadingWaits > 0;
+  }
+
   public ngOnDestroy(): void {
+    this.destroyed$.next();
+    this.destroyed$.complete();
     this.observer?.disconnect();
     this.attributesSubscription?.unsubscribe();
     this.resourceSearchSubscription?.unsubscribe();
@@ -330,16 +340,17 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
           if (!(err instanceof PipelineLoadingError)) {
             return throwError(() => err);
           }
-          this.pipelineLoading = true;
+          this.pipelineLoadingWaits++;
           // A kept `loaded` answer is stale: the backend builds the pipeline.
           this.annotationPipelineService.invalidateCache(this.data.pipelineId);
           return this.pipelineLoaded().pipe(
             finalize(() => {
-              this.pipelineLoading = false;
+              this.pipelineLoadingWaits--;
             })
           );
         }
-      })
+      }),
+      takeUntil(this.destroyed$)
     );
   }
 

@@ -300,3 +300,41 @@ async def test_status_restarts_a_cancelled_build(
     assert loading.json() == LOADING
     assert loaded.status_code == 200, loaded.content
     assert loaded.json()["status"] == "loaded"
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_each_endpoint_answers_404_for_a_missing_pipeline(
+    cold_cache: LRUPipelineCache,
+) -> None:
+    """A missing pipeline is a 404, never a ``loading`` answer."""
+    missing = "does/not/exist"
+    client = AsyncClient()
+
+    responses = [
+        await client.get(f"{STATUS_URL}?pipeline_id={missing}"),
+        await client.get(
+            f"/api/editor/pipeline_attributes?pipeline_id={missing}"),
+        await _post(client, "/api/editor/annotator_attributes", {
+            "annotator_type": "position_score",
+            "resource_id": "scores/pos1",
+            "pipeline_id": missing,
+        }),
+        await _post(client, "/api/editor/annotator_yaml", {
+            "annotator_type": "position_score",
+            "resource_id": "scores/pos1",
+            "pipeline_id": missing,
+            "attributes": [
+                {"name": "pos1", "source": "pos1", "internal": False},
+            ],
+        }),
+        await _post(client, "/api/editor/annotator_aggregators", {
+            "annotator_type": "position_score_annotator",
+            "resource_id": "scores/pos1",
+            "pipeline_id": missing,
+            "attribute_sources": ["pos1"],
+        }),
+    ]
+
+    assert [response.status_code for response in responses] == [404] * 5
+    assert not cold_cache.has_pipeline(missing)

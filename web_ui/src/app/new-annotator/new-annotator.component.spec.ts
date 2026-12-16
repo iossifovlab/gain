@@ -1058,6 +1058,58 @@ describe('NewAnnotatorComponent', () => {
     vi.useRealTimers();
   });
 
+  it('stops the poll and the retry when the dialog closes on a loading pipeline', () => {
+    vi.useFakeTimers();
+    let requests = 0;
+    vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorYml').mockReturnValueOnce(defer(() => {
+      requests++;
+      return requests === 1 ? throwError(() => new PipelineLoadingError()) : of('yml');
+    }));
+    const getPipelineInfo = vi.spyOn(TestBed.inject(AnnotationPipelineService), 'getPipelineInfo')
+      .mockReturnValueOnce(of(new PipelineInfo(undefined, undefined, undefined, undefined, 'loading')))
+      .mockReturnValue(of(new PipelineInfo(1, 1, [], [])));
+    const close = vi.spyOn(mockMatDialogRef, 'close');
+    component.configurationStep.setControl('resource_id', new FormControl('gene_properties/gene_scores/RVIS'));
+    component.annotatorStep.setControl('annotator', new FormControl('gene_set_annotator'));
+    component.selectedAttributes = [];
+    component.onFinish();
+    expect(getPipelineInfo).toHaveBeenCalledTimes(1);
+
+    fixture.destroy();
+    vi.advanceTimersByTime(PIPELINE_INFO_POLL_FIRST_DELAY_MS * 16);
+
+    expect(getPipelineInfo).toHaveBeenCalledTimes(1);
+    expect(requests).toBe(1);
+    expect(close).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('keeps its loading state until every waiting request asks again', () => {
+    const firstLoaded = new Subject<PipelineInfo>();
+    const secondLoaded = new Subject<PipelineInfo>();
+    vi.spyOn(TestBed.inject(AnnotationPipelineService), 'getPipelineInfo')
+      .mockReturnValueOnce(firstLoaded)
+      .mockReturnValueOnce(secondLoaded);
+    const waitingRequest = (): Observable<string> => {
+      let requests = 0;
+      return defer(() => {
+        requests++;
+        return requests === 1 ? throwError(() => new PipelineLoadingError()) : of('done');
+      });
+    };
+    component['trackActionRequest'](waitingRequest()).subscribe();
+    component['trackActionRequest'](waitingRequest()).subscribe();
+    expect(component.pipelineLoading).toBe(true);
+
+    firstLoaded.next(new PipelineInfo(1, 1, [], []));
+
+    expect(component.pipelineLoading).toBe(true);
+
+    secondLoaded.next(new PipelineInfo(1, 1, [], []));
+
+    expect(component.pipelineLoading).toBe(false);
+  });
+
   function loadingMessage(): Element | null {
     return (fixture.nativeElement as HTMLElement).querySelector('#pipeline-loading-message');
   }
