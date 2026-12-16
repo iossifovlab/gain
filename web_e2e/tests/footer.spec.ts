@@ -71,6 +71,10 @@ async function computedStyleOf(page: Page, selector: string, property: string): 
   );
 }
 
+function expectWithinOnePixel(actual: number, expected: number): void {
+  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(ONE_PIXEL);
+}
+
 // The space from the bottom of the pipeline editor to the top of the
 // annotation component, when the two stack on a narrow screen.
 async function stackedGap(page: Page): Promise<number> {
@@ -278,14 +282,13 @@ test.describe('Footer', () => {
       const jobsComponent = await boxOf(page, ANNOTATION_COMPONENT);
       const uploadField = await boxOf(page, '#file-upload-field');
 
-      expect(Math.abs(jobsPipeline.x - singlePipeline.x)).toBeLessThanOrEqual(ONE_PIXEL);
-      expect(Math.abs(jobsPipeline.y - singlePipeline.y)).toBeLessThanOrEqual(ONE_PIXEL);
-      expect(Math.abs(jobsPipeline.width - singlePipeline.width)).toBeLessThanOrEqual(ONE_PIXEL);
-      expect(Math.abs(jobsPipeline.height - singlePipeline.height)).toBeLessThanOrEqual(ONE_PIXEL);
-      expect(Math.abs(jobsComponent.x - singleComponent.x)).toBeLessThanOrEqual(ONE_PIXEL);
+      for (const edge of ['x', 'y', 'width', 'height'] as const) {
+        expectWithinOnePixel(jobsPipeline[edge], singlePipeline[edge]);
+      }
+      expectWithinOnePixel(jobsComponent.x, singleComponent.x);
       expect(wrapperMargin).toBe('20px');
       expect(containerGap).toBe('10px');
-      expect(Math.abs(uploadField.x - jobsComponent.x - contentPadding)).toBeLessThanOrEqual(ONE_PIXEL);
+      expectWithinOnePixel(uploadField.x - jobsComponent.x, contentPadding);
     });
   });
 
@@ -297,7 +300,7 @@ test.describe('Footer', () => {
         await openAnnotationPage(page, path);
 
         const gap = await stackedGap(page);
-        expect(Math.abs(gap - 40)).toBeLessThanOrEqual(ONE_PIXEL);
+        expectWithinOnePixel(gap, 40);
       });
     }
   });
