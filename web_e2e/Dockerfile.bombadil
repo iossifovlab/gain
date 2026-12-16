@@ -1,0 +1,29 @@
+# The image of the "explore" service of web_infra/compose-jenkins.yaml:
+# Bombadil plus a Chromium for it to drive (gain#2689). The Playwright
+# image is the one that Dockerfile.playwright uses, and it ships the
+# Chromium.
+FROM mcr.microsoft.com/playwright:v1.62.1-noble
+
+# The release binary of Bombadil v0.8.1. The build fails when the
+# download does not match the SHA-256 of the release.
+ADD --checksum=sha256:5a776ff47bf7408dda3878abd13b8e7757bdf05ec3a7249fcb95b9764181023f \
+    --chmod=755 \
+    https://github.com/antithesishq/bombadil/releases/download/v0.8.1/bombadil-x86_64-linux \
+    /usr/local/bin/bombadil
+
+# Bombadil runs the browser that CHROME names. The folder of the
+# Playwright Chromium carries its build number, so the build links the
+# one Chromium of the image to a fixed path.
+RUN set -eu; \
+    set -- /ms-playwright/chromium-*/chrome-linux*/chrome; \
+    if [ "$#" -ne 1 ] || [ ! -x "$1" ]; then \
+        echo "expected one Playwright Chromium, found: $*" >&2; \
+        exit 1; \
+    fi; \
+    ln -s "$1" /usr/local/bin/chrome
+
+ENV CHROME=/usr/local/bin/chrome
+
+WORKDIR /app
+
+COPY bombadil ./web_e2e/bombadil

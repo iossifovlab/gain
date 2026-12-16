@@ -234,6 +234,12 @@ pipeline {
                                 name: 'SUPERSEDE_ON_FAST_FORWARD',
                                 value: false,
                             ),
+                            // The Bombadil exploration runs nightly
+                            // only (gain#2689).
+                            booleanParam(
+                                name: 'RUN_EXPLORATION',
+                                value: true,
+                            ),
                         ]
                         if (pull) {
                             e2eParams << string(
