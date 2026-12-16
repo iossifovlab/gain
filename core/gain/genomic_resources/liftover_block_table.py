@@ -92,9 +92,9 @@ class _ChainHeader:
     chain_id: str | None
 
 
-def _parse_header(line: str) -> _ChainHeader:
-    fields = line.split()
-    if fields[0] != "chain" or len(fields) not in {12, 13}:
+def _parse_header(fields: list[str]) -> _ChainHeader:
+    line = " ".join(fields)
+    if len(fields) not in {12, 13}:
         raise ChainFormatError(f"invalid chain header: {line!r}")
     if fields[4] != "+":
         raise ChainFormatError(
@@ -204,7 +204,7 @@ def read_chain_blocks(lines: Iterable[str]) -> pa.Table:
             if header is not None:
                 raise ChainFormatError(
                     f"chain {header.chain_id} has no last block line")
-            header = _parse_header(" ".join(fields))
+            header = _parse_header(fields)
             start, tstart = header.start, header.tstart
             continue
         if header is None:
@@ -392,8 +392,9 @@ _DUCKDB_CONFIG = {
 def _connect() -> duckdb.DuckDBPyConnection:
     import duckdb  # pylint: disable=import-outside-toplevel
 
-    known = set(duckdb.connect().execute(
-        "SELECT name FROM duckdb_settings()").fetchnumpy()["name"])
+    with duckdb.connect() as probe:
+        known = set(probe.execute(
+            "SELECT name FROM duckdb_settings()").fetchnumpy()["name"])
     return duckdb.connect(config={
         name: value for name, value in _DUCKDB_CONFIG.items()
         if name in known})
@@ -439,9 +440,9 @@ class BlockTableReader:
             raise MissingBlockTableError(resource.resource_id)
         proto = resource.proto
         url = proto.get_resource_file_url(resource, BLOCK_TABLE_FILENAME)
-        scheme = urlparse(url).scheme
-        if scheme in {"", "file"}:
-            return urlparse(url).path
+        parsed = urlparse(url)
+        if parsed.scheme in {"", "file"}:
+            return parsed.path
         if isinstance(proto, CachingProtocol) or \
                 not isinstance(proto, FsspecReadOnlyProtocol):
             raise TypeError(
