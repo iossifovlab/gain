@@ -6,7 +6,6 @@
 # *.localhost (antithesishq/bombadil#483), so the app never starts on
 # http://frontend. The script forwards 127.0.0.1:8080 to frontend:80
 # with socat and runs Bombadil on http://127.0.0.1:8080.
-
 #
 # Environment:
 #   BOMBADIL_REPORTS       the folder of trace.bin and trace.jsonl
