@@ -147,6 +147,22 @@ test.describe('Cache headers of the frontend', () => {
     expect(response.headers()['etag']).toBeTruthy();
   });
 
+  // mod_deflate must keep the ETag of a gzipped file, or the no-cache files
+  // under /assets/ never revalidate to a 304 (iossifovlab/gain#2652).
+  test('a gzipped Monaco file revalidates to 304', async({ request }) => {
+    const first = await request.get(`${MONACO_VS}/loader.js`, {
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+    const etag = first.headers()['etag'];
+    expect(etag).toBeTruthy();
+
+    const response = await request.get(`${MONACO_VS}/loader.js`, {
+      headers: { 'Accept-Encoding': 'gzip', 'If-None-Match': etag },
+    });
+
+    expect(response.status()).toBe(304);
+  });
+
   test('the hashed main bundle is sent plain without gzip', async({
     request,
   }) => {
