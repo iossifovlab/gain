@@ -691,12 +691,18 @@ async def test_async_aggregators_unbuildable_pipeline_maps_to_400() -> None:
     }
     try:
         client = AsyncClient()
-        response = await _post_json(client, AGGREGATORS_POST_URL, {
-            "annotator_type": "position_score_annotator",
-            "resource_id": "scores/pos1",
-            "pipeline_id": bad_id,
-            "attribute_sources": ["pos1"],
-        })
+        # The first request starts the build and answers 202 (gain#2654),
+        # so the test asks again until the build failed.
+        for _ in range(POLL_LIMIT):
+            response = await _post_json(client, AGGREGATORS_POST_URL, {
+                "annotator_type": "position_score_annotator",
+                "resource_id": "scores/pos1",
+                "pipeline_id": bad_id,
+                "attribute_sources": ["pos1"],
+            })
+            if response.status_code != 202:
+                break
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
         assert response.status_code == 400, response.content
     finally:
         annotation_base_view.GRR_PIPELINES.clear()

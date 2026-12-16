@@ -166,7 +166,13 @@ async def test_async_status_unbuildable_pipeline_maps_to_400() -> None:
     }
     try:
         client = AsyncClient()
-        response = await client.get(f"{STATUS_URL}?pipeline_id={bad_id}")
+        # The first request starts the build and answers ``loading``
+        # (gain#2654), so the test asks again until the build failed.
+        for _ in range(POLL_LIMIT):
+            response = await client.get(f"{STATUS_URL}?pipeline_id={bad_id}")
+            if response.status_code != 200:
+                break
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
         assert response.status_code == 400, response.content
     finally:
         annotation_base_view.GRR_PIPELINES.clear()

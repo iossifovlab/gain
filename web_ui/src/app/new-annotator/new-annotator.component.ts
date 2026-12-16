@@ -331,6 +331,8 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
             return throwError(() => err);
           }
           this.pipelineLoading = true;
+          // A kept `loaded` answer is stale: the backend builds the pipeline.
+          this.annotationPipelineService.invalidateCache(this.data.pipelineId);
           return this.pipelineLoaded().pipe(
             finalize(() => {
               this.pipelineLoading = false;

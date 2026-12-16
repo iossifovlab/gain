@@ -146,6 +146,19 @@ describe('AnnotationPipelineService', () => {
     expect(res.status).toBe('loading');
   });
 
+  // A backend from before gain#2654 sends the counts and no status key.
+  it('reads a body with counts and no status as loaded', async() => {
+    /* eslint-disable camelcase */
+    vi.spyOn(HttpClient.prototype, 'get').mockReturnValue(of({
+      annotators_count: 1, annotatables: [], attributes_count: 2, gene_lists: []
+    }));
+    /* eslint-enable */
+
+    const res = await lastValueFrom(service.getPipelineInfo('pipelineId').pipe(take(1)));
+
+    expect(res.status).toBe('loaded');
+  });
+
   it('sends a new request after a loading answer', async() => {
     const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({status: 'loading'}));

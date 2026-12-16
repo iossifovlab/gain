@@ -2,7 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { NewAnnotatorComponent } from './new-annotator.component';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { defer, map, Observable, of, Subject, throwError } from 'rxjs';
 import { PipelineEditorService, PipelineLoadingError } from '../pipeline-editor.service';
@@ -1023,6 +1023,38 @@ describe('NewAnnotatorComponent', () => {
     expect(close).toHaveBeenCalledWith('\nyml');
     expect(loadingMessage()).toBeNull();
     expect(component.errorMessage).toBe('');
+    vi.useRealTimers();
+  });
+
+  // The client can keep a `loaded` answer while the backend has lost the
+  // pipeline, for example after a restart. The poll then must ask the backend.
+  it('polls the backend on a 202 when the client keeps a loaded answer', () => {
+    vi.useFakeTimers();
+    const httpTesting = TestBed.inject(HttpTestingController);
+    const pipelineService = TestBed.inject(AnnotationPipelineService);
+    pipelineService.getPipelineInfo('pipelineId').subscribe();
+    httpTesting.expectOne(r => r.url.includes('pipeline_status')).flush({ status: 'loaded' });
+    let requests = 0;
+    vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorYml').mockReturnValueOnce(defer(() => {
+      requests++;
+      return requests === 1 ? throwError(() => new PipelineLoadingError()) : of('yml');
+    }));
+    const close = vi.spyOn(mockMatDialogRef, 'close');
+    component.configurationStep.setControl('resource_id', new FormControl('gene_properties/gene_scores/RVIS'));
+    component.annotatorStep.setControl('annotator', new FormControl('gene_set_annotator'));
+    component.selectedAttributes = [];
+
+    component.onFinish();
+    fixture.detectChanges();
+
+    expect(requests).toBe(1);
+    expect(loadingMessage()).not.toBeNull();
+    httpTesting.expectOne(r => r.url.includes('pipeline_status')).flush({ status: 'loaded' });
+    fixture.detectChanges();
+
+    expect(requests).toBe(2);
+    expect(close).toHaveBeenCalledWith('\nyml');
+    httpTesting.verify();
     vi.useRealTimers();
   });
 

@@ -34,7 +34,19 @@ export class PipelineInfo {
       json['annotators_count'] as number,
       json['annotatables'] as string[],
       json['gene_lists'] as string[],
-      json['status'] === 'loaded' ? 'loaded' : 'loading',
+      PipelineInfo.statusOf(json),
     );
+  }
+
+  // A backend from before iossifovlab/gain#2654 sends the counts and no
+  // `status` key: the counts mean that the pipeline is loaded.
+  private static statusOf(json: object): PipelineInfoStatus {
+    if (json['status'] === 'loaded') {
+      return 'loaded';
+    }
+    if (json['status'] === undefined && json['attributes_count'] !== undefined) {
+      return 'loaded';
+    }
+    return 'loading';
   }
 }

@@ -2196,6 +2196,26 @@ describe('AnnotationPipelineComponent', () => {
       expect(component.currentTemporaryPipelineStatus).toBe('loaded');
     });
 
+    it('doubles the delay of each poll up to the cap', () => {
+      vi.useFakeTimers();
+      const getPipelineInfo = vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
+        .mockReturnValue(of(loadingInfo()));
+      pipelineStateService.selectedPipelineId.set('');
+      pipelineStateService.currentTemporaryPipelineId.set('tmpA');
+      component.currentTemporaryPipelineStatus = 'loading';
+      fixture.detectChanges();
+      const callsAfterEachDelay: number[] = [];
+
+      for (const delayMs of [1000, 2000, 4000, 8000, 8000]) {
+        vi.advanceTimersByTime(delayMs - 1);
+        callsAfterEachDelay.push(getPipelineInfo.mock.calls.length);
+        vi.advanceTimersByTime(1);
+        callsAfterEachDelay.push(getPipelineInfo.mock.calls.length);
+      }
+
+      expect(callsAfterEachDelay).toStrictEqual([1, 2, 2, 3, 3, 4, 4, 5, 5, 6]);
+    });
+
     it('asks again at once when a websocket frame says the build ended', () => {
       vi.useFakeTimers();
       const notifications = new Subject<PipelineNotification>();
