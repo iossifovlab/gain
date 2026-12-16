@@ -106,12 +106,13 @@ test.describe('Pipeline documentation download', () => {
       resp => resp.url().includes('api/pipelines/user'), { timeout: 30000 }
     );
     /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access,
-                      @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment */
+                      @typescript-eslint/no-unsafe-call */
     await page.evaluate(() => {
-      const monaco = (window as any).monaco;
-      monaco.editor.getModels()[0].applyEdits([
-        { range: new monaco.Range(1, 1, 1, 1), text: '# edited\n' }
-      ]);
+      // A plain IRange object, so no `any` value is assigned.
+      (window as any).monaco.editor.getModels()[0].applyEdits([{
+        range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 },
+        text: '# edited\n',
+      }]);
     });
     /* eslint-enable */
     await autoSaveResponse;

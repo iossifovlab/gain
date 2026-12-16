@@ -940,7 +940,10 @@ EOF
         stage('Type-check and lint e2e specs') {
             when { expression { env.SUPERSEDED != 'true' } }
             steps {
-                catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {
+                // catchInterruptions: false lets an abort or the job
+                // timeout stop the build, not only this stage.
+                catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE',
+                           catchInterruptions: false) {
                     sh '''
                         set -a; . ./web_infra/.env; set +a
                         compose() {
