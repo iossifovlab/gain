@@ -35,7 +35,13 @@
 // a lint regression sit silent until the 09:00 digest
 // (seqpipe/infra#110).
 def zulipAlert(String status, String emoji) {
-    String suffix = ''
+    // A finding of the stage `Type-check and lint e2e specs` marks
+    // the build UNSTABLE with no failing test. Name the finding, so
+    // the alert does not blame infra (gain#2707).
+    String specNote = env.E2E_SPEC_CHECK_FAILED == 'true'
+        ? ' — tsc or eslint finding in the e2e specs'
+        : ''
+    String suffix = specNote
     try {
         def results = currentBuild.rawBuild.getAction(
             hudson.tasks.test.AbstractTestResultAction)
@@ -46,15 +52,15 @@ def zulipAlert(String status, String emoji) {
             // which is what decides "re-run" vs "investigate"
             // without opening Jenkins.
             suffix = results.failCount > 0
-                ? " — ${results.failCount} test(s) failed"
-                : ' — no failing tests (infra/teardown)'
+                ? " — ${results.failCount} test(s) failed${specNote}"
+                : (specNote ?: ' — no failing tests (infra/teardown)')
         }
     } catch (ignored) {
         // getAction() needs a one-time In-process Script
         // Approval (seqpipe/infra#106). Until that lands the
         // alert still fires, just without the count: the
         // reporting must never break the report.
-        suffix = ''
+        suffix = specNote
     }
     return "@**channel** ${emoji} " +
         "[${env.JOB_NAME} ${currentBuild.displayName}]" +
@@ -944,7 +950,11 @@ EOF
                 // timeout stop the build, not only this stage.
                 catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE',
                            catchInterruptions: false) {
-                    sh '''
+                  script {
+                    // returnStatus keeps the exit code, so the stage
+                    // can record a finding for zulipAlert() before it
+                    // fails. An abort still throws out of `sh`.
+                    int rc = sh(returnStatus: true, script: '''
                         set -a; . ./web_infra/.env; set +a
                         compose() {
                             docker compose \
@@ -963,7 +973,12 @@ EOF
                             || LINT_RC=$?
                         echo "tsc --noEmit exit $TSC_RC, npm run lint exit $LINT_RC"
                         [ "$TSC_RC" -eq 0 ] && [ "$LINT_RC" -eq 0 ]
-                    '''
+                    ''')
+                    if (rc != 0) {
+                        env.E2E_SPEC_CHECK_FAILED = 'true'
+                        error('tsc --noEmit or npm run lint found a problem')
+                    }
+                  }
                 }
             }
         }
