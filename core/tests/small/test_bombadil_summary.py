@@ -200,7 +200,7 @@ def test_a_key_that_repeats_in_one_state_counts_once(
     assert result == [f"ERROR na\t1\t{compact(CLICK)}"]
 
 
-def test_main_writes_the_summary_of_a_trace_file(
+def test_main_with_no_known_errors_marks_each_line_new(
     summary: ModuleType, tmp_path: pathlib.Path,
 ) -> None:
     trace = tmp_path / "trace.jsonl"
@@ -214,8 +214,8 @@ def test_main_writes_the_summary_of_a_trace_file(
 
     assert code == 0
     assert out.read_text(encoding="utf-8") == (
-        f"ERROR na\t1\t{compact(CLICK)}\n"
-        f'noServerErrors\t1\t{compact("Reload")}\n'
+        f"new\tERROR na\t1\t{compact(CLICK)}\n"
+        f'new\tnoServerErrors\t1\t{compact("Reload")}\n'
     )
 
 
@@ -223,3 +223,250 @@ def test_main_with_a_wrong_count_of_arguments_exits_2(
     summary: ModuleType,
 ) -> None:
     assert summary.main(["trace.jsonl"]) == 2
+
+
+KNOWN_ERRORS = (
+    "# Known errors of the exploration.\n"
+    "\n"
+    "#2686\tERROR TypeError: Cannot read properties of undefined "
+    r"\(reading '(annotatorUrl|get)'\)"
+    "\n"
+)
+
+
+def test_a_key_that_an_entry_matches_is_known_and_others_are_new(
+    summary: ModuleType,
+) -> None:
+    known = summary.parse_known_errors(KNOWN_ERRORS.splitlines())
+    lines = [
+        state(1, CLICK, console_errors(TYPE_ERROR)),
+        state(2, CLICK, console_errors(TYPE_ERROR)),
+        state(3, TYPE_TEXT, console_errors("ERROR na")),
+    ]
+
+    result = summary.mark(summary.summarize(lines), known)
+
+    assert result == [
+        f"known\t{TYPE_ERROR}\t2\t{compact(CLICK)}",
+        f"new\tERROR na\t1\t{compact(TYPE_TEXT)}",
+    ]
+
+
+def test_an_entry_must_match_the_whole_key(summary: ModuleType) -> None:
+    known = summary.parse_known_errors(["#2687\tna"])
+    key = (
+        "ERROR TypeError: Cannot read properties of undefined "
+        "(reading 'name')"
+    )
+    lines = [state(1, CLICK, console_errors(key))]
+
+    result = summary.mark(summary.summarize(lines), known)
+
+    assert result == [f"new\t{key}\t1\t{compact(CLICK)}"]
+
+
+def test_an_entry_that_matches_only_the_start_of_a_key_is_new(
+    summary: ModuleType,
+) -> None:
+    known = summary.parse_known_errors(["#2687\tERROR na"])
+    key = "ERROR name is undefined"
+    lines = [state(1, CLICK, console_errors(key))]
+
+    result = summary.mark(summary.summarize(lines), known)
+
+    assert result == [f"new\t{key}\t1\t{compact(CLICK)}"]
+
+
+def test_comment_lines_and_empty_lines_are_skipped(
+    summary: ModuleType,
+) -> None:
+    lines = ["# a comment", "", "   ", "#2687\tERROR na", "# another"]
+
+    known = summary.parse_known_errors(lines)
+
+    assert [(entry.issue, entry.pattern.pattern) for entry in known] == [
+        ("#2687", "ERROR na"),
+    ]
+
+
+@pytest.mark.parametrize("bad", [
+    "ERROR na",
+    "\tERROR na",
+    "2687\tERROR na",
+    "see #2687\tERROR na",
+    "#2687\tERROR (",
+])
+def test_a_line_with_no_tab_or_no_issue_is_an_error_naming_the_line(
+    summary: ModuleType, bad: str,
+) -> None:
+    lines = ["# a comment", "#2686\tERROR J: NG01052", bad]
+
+    with pytest.raises(ValueError, match="line 3"):
+        summary.parse_known_errors(lines)
+
+
+REPO_KNOWN_ERRORS = REPO_ROOT / "scripts" / "bombadil_known_errors.txt"
+
+
+def test_each_entry_of_the_repo_file_compiles_and_names_an_issue(
+    summary: ModuleType,
+) -> None:
+    lines = REPO_KNOWN_ERRORS.read_text(encoding="utf-8").splitlines()
+
+    entries = summary.parse_known_errors(lines)
+
+    assert entries
+
+
+UNDEFINED = "ERROR TypeError: Cannot read properties of undefined"
+
+
+@pytest.mark.parametrize("key", [
+    f"{UNDEFINED} (reading 'annotatorUrl')",
+    f"{UNDEFINED} (reading 'get')",
+    f"{UNDEFINED} (reading 'totalAttributes')",
+    "ERROR J: NG01052",
+    "ERROR na",
+    f"{UNDEFINED} (reading 'chromosome')",
+])
+def test_the_repo_file_marks_each_seed_key_known(
+    summary: ModuleType, key: str,
+) -> None:
+    known = summary.parse_known_errors(
+        REPO_KNOWN_ERRORS.read_text(encoding="utf-8").splitlines())
+
+    result = summary.mark([f"{key}\t1\tnull"], known)
+
+    assert result == [f"known\t{key}\t1\tnull"]
+
+
+BUILD_URL = "https://nemo.seqpipe.org/job/gain-web-e2e/42/"
+
+
+def write_trace(path: pathlib.Path, *lines: str) -> pathlib.Path:
+    path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    return path
+
+
+def test_main_writes_a_message_of_the_new_lines(
+    summary: ModuleType, tmp_path: pathlib.Path,
+) -> None:
+    trace = write_trace(
+        tmp_path / "trace.jsonl",
+        state(1, CLICK, console_errors(TYPE_ERROR)),
+        state(2, TYPE_TEXT, console_errors("ERROR na")),
+        state(3, "Reload", console_errors("ERROR na")),
+    )
+    known = tmp_path / "known.txt"
+    known.write_text("#2687\tERROR na\n", encoding="utf-8")
+    out = tmp_path / "exploration-summary.txt"
+
+    code = summary.main([
+        str(trace), str(out),
+        "--known-errors", str(known), "--build-url", BUILD_URL,
+    ])
+
+    assert code == 0
+    assert out.read_text(encoding="utf-8") == (
+        f"known\tERROR na\t2\t{compact(TYPE_TEXT)}\n"
+        f"new\t{TYPE_ERROR}\t1\t{compact(CLICK)}\n"
+    )
+    message = (tmp_path / "exploration-new.md").read_text(encoding="utf-8")
+    assert message == (
+        "The Bombadil exploration found 1 new error.\n"
+        f"Build: {BUILD_URL}\n"
+        "\n"
+        "Each line has the key, the count of states and the action "
+        "before the first state.\n"
+        "\n"
+        "```text\n"
+        f"{TYPE_ERROR}\t1\t{compact(CLICK)}\n"
+        "```\n"
+    )
+
+
+def test_main_with_only_known_lines_writes_no_message(
+    summary: ModuleType, tmp_path: pathlib.Path,
+) -> None:
+    trace = write_trace(
+        tmp_path / "trace.jsonl",
+        state(1, CLICK, console_errors("ERROR na")),
+    )
+    known = tmp_path / "known.txt"
+    known.write_text("#2687\tERROR na\n", encoding="utf-8")
+    out = tmp_path / "exploration-summary.txt"
+    (tmp_path / "exploration-new.md").write_text(
+        "a message of an earlier run\n", encoding="utf-8")
+
+    code = summary.main([
+        str(trace), str(out),
+        "--known-errors", str(known), "--build-url", BUILD_URL,
+    ])
+
+    assert code == 0
+    assert out.read_text(encoding="utf-8") == (
+        f"known\tERROR na\t1\t{compact(CLICK)}\n"
+    )
+    assert not (tmp_path / "exploration-new.md").exists()
+
+
+def test_main_with_a_malformed_known_errors_file_keeps_the_summary(
+    summary: ModuleType, tmp_path: pathlib.Path,
+) -> None:
+    trace = write_trace(
+        tmp_path / "trace.jsonl",
+        state(1, CLICK, console_errors("ERROR na")),
+    )
+    known = tmp_path / "known.txt"
+    known.write_text("#2687 ERROR na\n", encoding="utf-8")
+    out = tmp_path / "exploration-summary.txt"
+
+    code = summary.main([
+        str(trace), str(out),
+        "--known-errors", str(known), "--build-url", BUILD_URL,
+    ])
+
+    assert code == 1
+    assert out.read_text(encoding="utf-8") == (
+        f"new\tERROR na\t1\t{compact(CLICK)}\n"
+    )
+    message = (tmp_path / "exploration-new.md").read_text(encoding="utf-8")
+    assert (
+        "The known-errors file did not parse, so each line is new: "
+        "known errors, line 1: no tab\n"
+    ) in message
+
+
+def test_main_with_a_malformed_known_errors_file_and_no_error_writes_a_message(
+    summary: ModuleType, tmp_path: pathlib.Path,
+) -> None:
+    trace = write_trace(tmp_path / "trace.jsonl", state(1, CLICK))
+    known = tmp_path / "known.txt"
+    known.write_text("#2687 ERROR na\n", encoding="utf-8")
+    out = tmp_path / "exploration-summary.txt"
+
+    code = summary.main([
+        str(trace), str(out),
+        "--known-errors", str(known), "--build-url", BUILD_URL,
+    ])
+
+    assert code == 1
+    assert out.read_text(encoding="utf-8") == ""
+    message = (tmp_path / "exploration-new.md").read_text(encoding="utf-8")
+    assert message == (
+        "The Bombadil exploration found 0 new errors.\n"
+        f"Build: {BUILD_URL}\n"
+        "The known-errors file did not parse, so each line is new: "
+        "known errors, line 1: no tab\n"
+    )
+
+
+def test_a_key_with_backticks_does_not_close_the_fence(
+    summary: ModuleType,
+) -> None:
+    marked = ["new\t```\t1\tnull", "new\tx ```` y\t1\tnull"]
+
+    message = summary.new_message(marked, BUILD_URL)
+
+    assert message.endswith(
+        "`````text\n```\t1\tnull\nx ```` y\t1\tnull\n`````\n")
