@@ -45,7 +45,8 @@ test.describe('Histogram visibility and red markers', () => {
     await expect(container.locator('.single-score-marker')).toHaveCount(valueCount);
   });
 
-  test('list-aggregated single categorical value shows the histogram with a marker for the shown value', async({ page }) => {
+  test('list-aggregated single categorical value shows the histogram ' +
+    'with a marker for the shown value', async({ page }) => {
     const singleAnnotation = new SingleAnnotation(page);
     // CLNSIG is aggregated with the list aggregator, which preserves the
     // score domain element-wise, so its categorical histogram is shown.

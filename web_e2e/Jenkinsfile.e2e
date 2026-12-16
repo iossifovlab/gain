@@ -35,7 +35,20 @@
 // a lint regression sit silent until the 09:00 digest
 // (seqpipe/infra#110).
 def zulipAlert(String status, String emoji) {
-    String suffix = ''
+    // A finding of the stage `Type-check and lint e2e specs` marks
+    // the build UNSTABLE with no failing test. Name the finding, so
+    // the alert does not blame infra (gain#2707).
+    String specNote = env.E2E_SPEC_CHECK_FAILED == 'true'
+        ? ' — tsc or eslint finding in the e2e specs'
+        : ''
+    // With no test count (no JUnit result, or no script approval),
+    // a spec finding explains an UNSTABLE build only. A spec finding
+    // never fails a build, so a FAILED alert names infra/teardown
+    // first and the spec finding after it.
+    String suffix = (specNote && status != 'UNSTABLE')
+        ? ' — infra/teardown' + specNote
+        : specNote
+    String noCountSuffix = suffix
     try {
         def results = currentBuild.rawBuild.getAction(
             hudson.tasks.test.AbstractTestResultAction)
@@ -44,17 +57,23 @@ def zulipAlert(String status, String emoji) {
             // far as failing a test — a teardown / sidecar /
             // agent problem rather than a code break. Saying
             // which is what decides "re-run" vs "investigate"
-            // without opening Jenkins.
-            suffix = results.failCount > 0
-                ? " — ${results.failCount} test(s) failed"
-                : ' — no failing tests (infra/teardown)'
+            // without opening Jenkins. A spec finding alone makes
+            // the build UNSTABLE only, so a FAILED build with no
+            // failing test still names infra/teardown.
+            if (results.failCount > 0) {
+                suffix = " — ${results.failCount} test(s) failed${specNote}"
+            } else if (specNote && status == 'UNSTABLE') {
+                suffix = specNote
+            } else {
+                suffix = ' — no failing tests (infra/teardown)' + specNote
+            }
         }
     } catch (ignored) {
         // getAction() needs a one-time In-process Script
         // Approval (seqpipe/infra#106). Until that lands the
         // alert still fires, just without the count: the
         // reporting must never break the report.
-        suffix = ''
+        suffix = noCountSuffix
     }
     return "@**channel** ${emoji} " +
         "[${env.JOB_NAME} ${currentBuild.displayName}]" +
@@ -928,6 +947,52 @@ EOF
                         -f web_infra/compose-jenkins.yaml \
                         build e2e-tests
                 '''
+            }
+        }
+
+        // Type-check and lint the specs in the e2e image that the stage
+        // above built (gain#2707). The image already ran `npm ci`, so
+        // `--no-deps` starts no other service, and `npx --no-install`
+        // stops a download if `tsc` is missing. Both commands run, so
+        // the log shows the output of each. A finding of either marks
+        // the stage and the build UNSTABLE, and `Run e2e` still runs.
+        stage('Type-check and lint e2e specs') {
+            when { expression { env.SUPERSEDED != 'true' } }
+            steps {
+                // catchInterruptions: false lets an abort or the job
+                // timeout stop the build, not only this stage.
+                catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE',
+                           catchInterruptions: false) {
+                  script {
+                    // returnStatus keeps the exit code, so the stage
+                    // can record a finding for zulipAlert() before it
+                    // fails. An abort still throws out of `sh`.
+                    int rc = sh(returnStatus: true, script: '''
+                        set -a; . ./web_infra/.env; set +a
+                        compose() {
+                            docker compose \
+                                --env-file web_infra/.env \
+                                -p "$COMPOSE_PROJECT" \
+                                -f web_infra/compose-jenkins.yaml \
+                                "$@"
+                        }
+                        TSC_RC=0
+                        compose run --rm --no-deps e2e-tests \
+                            npx --no-install tsc --noEmit \
+                            || TSC_RC=$?
+                        LINT_RC=0
+                        compose run --rm --no-deps e2e-tests \
+                            npm run lint \
+                            || LINT_RC=$?
+                        echo "tsc --noEmit exit $TSC_RC, npm run lint exit $LINT_RC"
+                        [ "$TSC_RC" -eq 0 ] && [ "$LINT_RC" -eq 0 ]
+                    ''')
+                    if (rc != 0) {
+                        env.E2E_SPEC_CHECK_FAILED = 'true'
+                        error('tsc --noEmit or npm run lint found a problem')
+                    }
+                  }
+                }
             }
         }
 

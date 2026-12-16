@@ -112,6 +112,7 @@ cd core && uv run --no-sync mypy --config-file ../mypy.ini gain tests ../scripts
 cd core && uv run --no-sync pylint --rcfile=../pylintrc gain ../scripts
 ```
 
+- For a change to `web_e2e`, run `npx --no-install tsc --noEmit` and `npm run lint` in `web_e2e`. The `gain-web-e2e` build runs both, and `npm run lint` runs `eslint . --max-warnings 0`, so one warning marks the build UNSTABLE (#2707).
 - The repo-root `scripts/` belongs to no project, so the `core` stage carries it. For the other projects run the package *and* `scripts` from the project directory. For `spliceai_annotator`, mypy checks `tests` too, as CI does (#2444): `cd spliceai_annotator && uv run --no-sync mypy spliceai_annotator scripts tests` and `uv run --no-sync pylint --rcfile=pylintrc spliceai_annotator scripts` (#1327).
 - cwd matters: `mypy gain` reads `gain` as a path and fails from the root, and without `--config-file ../mypy.ini` it silently falls back to defaults looser than CI's (there is no `core/mypy.ini`). `pylint gain` reads an installed module and works from either. Run mypy from the project directory specifically: elsewhere the package resolves to the installed distribution, which ships no `py.typed`, and reports `import-untyped`.
 - Pylint-only catch ruff and mypy miss: `C0103` on a module-level `UPPER_CASE` constant that is reassigned (e.g. in `try`/`except`); assign such constants once.

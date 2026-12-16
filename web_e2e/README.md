@@ -14,6 +14,12 @@ the page objects, `fixtures/` the files the specs upload.
   without `docker compose build e2e-tests` runs the previous spec
   (gain#1353 found this the hard way). With `CI=1` the suite targets
   `http://frontend`, the compose network's UI service.
+- **Type-check and lint gate:** after `Build e2e image`, the stage
+  `Type-check and lint e2e specs` runs `npx --no-install tsc --noEmit`
+  and `npm run lint` in that image. `npm run lint` runs
+  `eslint . --max-warnings 0`, so one warning fails it. A failure of
+  either command marks the build UNSTABLE, and the nightly then skips
+  `Deploy on pooh`. Run both commands locally before a push.
 - **Locally**, against a stack serving the UI on `localhost:4200`:
 
   ```bash
