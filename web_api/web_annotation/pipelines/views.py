@@ -63,13 +63,15 @@ _T = TypeVar("_T")
 
 INVALID_PIPELINE_NAME = "Invalid pipeline name!"
 PIPELINE_NAME_TOO_LONG = "Pipeline name is too long!"
+_MAX_FILE_NAME_BYTES = 255
 
 
 def _config_path_max_length() -> int:
-    """Return the longest config path that a pipeline row can store.
+    """Return the longest config path, in characters, that a row can store.
 
-    The limit also bounds the file name below 255 bytes while it is
-    100, so the view needs no check of its own for the file name.
+    The limit counts characters, not bytes. A name of multi-byte
+    characters can fit it and still make a file name over
+    ``_MAX_FILE_NAME_BYTES``, so the view checks the file name too.
     """
     meta = BasePipeline._meta  # ruff: ignore[private-member-access]
     field = meta.get_field("config_path")
@@ -178,8 +180,9 @@ class UserPipeline(AnnotationBaseView):
         """Resolve the config path of a new saved pipeline, or a refusal.
 
         The path is ``<name>.yaml`` in the directory of the owner. The
-        view refuses a path that leaves that directory, and a path that
-        is longer than ``BasePipeline.config_path`` can store.
+        view refuses a path that leaves that directory, a path that is
+        longer than ``BasePipeline.config_path`` can store, and a file
+        name that is longer than the file system allows.
         """
         try:
             user_dir = user_storage_dir(
@@ -204,7 +207,11 @@ class UserPipeline(AnnotationBaseView):
                 {"reason": INVALID_PIPELINE_NAME},
                 status=views.status.HTTP_400_BAD_REQUEST,
             )
-        if len(candidate) > _config_path_max_length():
+        if (
+            len(candidate) > _config_path_max_length()
+            or len(os.path.basename(candidate).encode())
+            > _MAX_FILE_NAME_BYTES
+        ):
             return Response(
                 {"reason": PIPELINE_NAME_TOO_LONG},
                 status=views.status.HTTP_400_BAD_REQUEST,

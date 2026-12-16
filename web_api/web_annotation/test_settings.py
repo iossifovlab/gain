@@ -8,8 +8,12 @@ import yaml
 from .settings import *  # ruff: ignore[undefined-local-with-import-star]
 from .settings_default import resolve_prewarm_grr_pipelines
 
-# Dir for all data storage
-DATA_STORAGE_DIR = tempfile.mkdtemp()
+# Dir for all data storage. A saved pipeline refuses a config path that is
+# longer than ``BasePipeline.config_path`` can store, so the root stays
+# short: a long TMPDIR, such as the one of macOS, would refuse normal names.
+_SHORT_TMP = "/tmp"  # ruff: ignore[hardcoded-temp-file] -- mkdtemp is unique
+DATA_STORAGE_DIR = tempfile.mkdtemp(
+    dir=_SHORT_TMP if os.path.isdir(_SHORT_TMP) else None)
 # Subdir to store uploaded annotation configurations in
 ANNOTATION_CONFIG_STORAGE_DIR = f"{DATA_STORAGE_DIR}/annotation-configs"
 # Subdir to store uploaded files in before they are annotated
