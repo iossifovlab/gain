@@ -22,6 +22,16 @@
 reports="${BOMBADIL_REPORTS:-/reports}"
 forward_wait="${BOMBADIL_FORWARD_WAIT:-10}"
 
+# Check the wait before socat starts: $((...)) aborts the shell on a
+# value that is not a whole number, and the forward then stays alive.
+case "$forward_wait" in
+    '' | *[!0-9]*)
+        echo "bombadil_explore: BOMBADIL_FORWARD_WAIT must be whole" \
+            "seconds for the socat forward, not '${forward_wait}'" >&2
+        exit 1
+        ;;
+esac
+
 socat TCP-LISTEN:8080,bind=127.0.0.1,reuseaddr,fork TCP:frontend:80 &
 socat_pid=$!
 

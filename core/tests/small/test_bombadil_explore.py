@@ -139,8 +139,13 @@ def test_the_first_socat_call_forwards_the_loopback_port_to_the_frontend(
 ) -> None:
     run_explore(stub_bin, reports, stub_log)
 
-    assert calls(stub_log, "socat")[0] == [
-        "TCP-LISTEN:8080,bind=127.0.0.1,reuseaddr,fork", "TCP:frontend:80"]
+    # The background forward and the first port check can record their
+    # calls in either order, so find the forward by its content.
+    forwards = [
+        call for call in calls(stub_log, "socat")
+        if call[0].startswith("TCP-LISTEN:")]
+    assert forwards == [[
+        "TCP-LISTEN:8080,bind=127.0.0.1,reuseaddr,fork", "TCP:frontend:80"]]
 
 
 def test_bombadil_tests_the_loopback_origin_into_the_reports_folder(
@@ -184,14 +189,30 @@ def test_the_script_exits_with_the_code_of_bombadil_browser_test(
     assert result.returncode == test_rc, result.stderr
 
 
-def test_a_failed_bombadil_trace_after_a_clean_run_exits_1(
+@pytest.mark.parametrize(("test_rc", "expected_rc"), [(0, 1), (2, 2)])
+def test_a_failed_bombadil_trace_turns_only_a_clean_run_into_1(
     stub_bin: pathlib.Path, reports: pathlib.Path, stub_log: pathlib.Path,
+    test_rc: int, expected_rc: int,
 ) -> None:
-    result = run_explore(stub_bin, reports, stub_log, STUB_TRACE_RC="3")
+    result = run_explore(
+        stub_bin, reports, stub_log,
+        STUB_TEST_RC=str(test_rc), STUB_TRACE_RC="3")
 
     assert [call[0] for call in calls(stub_log, "bombadil")] == [
         "browser", "trace"]
-    assert result.returncode == 1, result.stderr
+    assert result.returncode == expected_rc, result.stderr
+
+
+def test_a_wait_that_is_not_whole_seconds_starts_no_forward(
+    stub_bin: pathlib.Path, reports: pathlib.Path, stub_log: pathlib.Path,
+) -> None:
+    result = run_explore(
+        stub_bin, reports, stub_log, BOMBADIL_FORWARD_WAIT="1.5")
+
+    assert result.returncode == 1
+    assert "socat" in result.stdout + result.stderr
+    assert calls(stub_log, "socat") == []
+    assert calls(stub_log, "bombadil") == []
 
 
 def test_a_socat_that_exits_at_once_stops_the_script_before_bombadil(
