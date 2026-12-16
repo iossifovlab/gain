@@ -1,15 +1,25 @@
 # pylint: disable=W0621,C0114,C0116
+import ast
 import contextlib
+import importlib.metadata
 import logging
 import pathlib
-from collections.abc import Generator
+import random
+import sys
+import tomllib
+from collections.abc import Callable, Generator
 from itertools import starmap
 
+import duckdb
 import pyarrow.parquet as pq
 import pytest
+from gain.genomic_resources import liftover_block_table
 from gain.genomic_resources.cached_repository import GenomicResourceCachedRepo
 from gain.genomic_resources.cli import cli_manage
-from gain.genomic_resources.fsspec_protocol import FsspecReadOnlyProtocol
+from gain.genomic_resources.fsspec_protocol import (
+    FsspecReadOnlyProtocol,
+    build_fsspec_protocol,
+)
 from gain.genomic_resources.liftover_block_table import (
     MissingBlockTableError,
 )
@@ -34,8 +44,10 @@ from gain.genomic_resources.testing.liftover_chain_builder import (
     LiftoverChainBuilder,
     a_liftover_chain,
 )
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
-from .conftest import RunInThreads
+from .conftest import RunInThreads, serving_http
 
 BLOCK_TABLE = "statistics/blocks.parquet"
 
@@ -107,12 +119,14 @@ def served_repo(
     yield GenomicResourceProtocolRepo(dest)
 
 
-def lift_three_ways(chain: LiftoverChain) -> tuple[list, list, list]:
-    points = list(starmap(chain.lookup_coordinate, QUERIES))
-    batch = chain.lookup_coordinates(QUERIES)
+def lift_three_ways(
+    chain: LiftoverChain, queries: list[tuple[str, int]] = QUERIES,
+) -> tuple[list, list, list]:
+    points = list(starmap(chain.lookup_coordinate, queries))
+    batch = chain.lookup_coordinates(queries)
     assert chain.liftover is None
     chain.open()
-    reference = list(starmap(chain.convert_coordinate, QUERIES))
+    reference = list(starmap(chain.convert_coordinate, queries))
     return points, batch, reference
 
 
@@ -146,6 +160,138 @@ def test_the_table_lookups_agree_with_pyliftover(
     assert {lifted[2] for lifted in reference if lifted} == {"+", "-"}
     assert points == reference
     assert batch == reference
+
+
+#: Batches that start inside a block, cover one contig or a sub-range,
+#: or come in an order that is not sorted.
+BATCH_SHAPES = {
+    "mid-block": [("1", 25), ("1", 60)],
+    "one-contig-sub-range": [("2", pos) for pos in range(30, 70)],
+    "reversed": QUERIES[::-1],
+    "shuffled": random.Random(2653).sample(  # ruff: ignore[suspicious-non-cryptographic-random-usage]
+        QUERIES, 40),
+}
+
+
+@pytest.mark.parametrize(
+    "queries", BATCH_SHAPES.values(), ids=BATCH_SHAPES.keys())
+def test_the_batch_lookup_agrees_with_pyliftover_on_any_batch(
+    tmp_path: pathlib.Path, queries: list[tuple[str, int]],
+) -> None:
+    repo = a_grr().with_resource(
+        "chain", a_chain_with_gaps_strands_and_renames()).build_repo(tmp_path)
+    repair(tmp_path)
+    chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
+
+    points, batch, reference = lift_three_ways(chain, queries)
+
+    assert any(lifted is not None for lifted in reference)
+    assert points == reference
+    assert batch == reference
+
+
+#: A zero-size block that starts where the next block of its chain starts.
+ZERO_SIZE_BLOCK_AT_A_BLOCK_START = (
+    "chain 1000 chr1 100 + 10 30 chr1 100 + 10 35 1\n0 0 5\n20",
+)
+
+#: A zero-size block of one chain inside a block of another chain.
+ZERO_SIZE_BLOCK_INSIDE_ANOTHER_CHAIN = (
+    "chain 2000 chr1 100 + 0 60 chr1 100 + 0 60 1\n60",
+    "chain 1000 chr1 100 + 30 80 chr5 100 + 30 80 2\n0 40 40\n10",
+)
+
+
+@pytest.mark.parametrize("chains", [
+    ZERO_SIZE_BLOCK_AT_A_BLOCK_START,
+    ZERO_SIZE_BLOCK_INSIDE_ANOTHER_CHAIN,
+], ids=["at-a-block-start", "inside-another-chain"])
+def test_the_lookups_skip_zero_size_blocks_as_pyliftover_does(
+    tmp_path: pathlib.Path, chains: tuple[str, ...],
+) -> None:
+    builder = a_liftover_chain()
+    for chain_text in chains:
+        builder = builder.with_chain(chain_text)
+    repo = a_grr().with_resource("chain", builder).build_repo(tmp_path)
+    repair(tmp_path)
+    chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
+    queries = [("chr1", pos) for pos in range(1, 101)]
+
+    assert chain.has_block_table()
+    points, batch, reference = lift_three_ways(chain, queries)
+
+    assert any(lifted is not None for lifted in reference)
+    assert points == reference
+    assert batch == reference
+
+
+def _top_level_imports(module: pathlib.Path) -> set[str]:
+    names: set[str] = set()
+    for node in ast.parse(module.read_text()).body:
+        if isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and \
+                node.level == 0:
+            names.add(node.module.split(".")[0])
+    return names
+
+
+def test_the_block_table_imports_only_runtime_dependencies() -> None:
+    module = pathlib.Path(liftover_block_table.__file__)
+    pyproject = tomllib.loads(
+        (module.parents[2] / "pyproject.toml").read_text())
+    declared = {
+        canonicalize_name(Requirement(spec).name)
+        for spec in pyproject["project"]["dependencies"]}
+    distributions = importlib.metadata.packages_distributions()
+    third_party = {
+        name for name in _top_level_imports(module)
+        if name not in sys.stdlib_module_names
+        and name not in {"__future__", "gain"}}
+
+    undeclared = {
+        name for name in third_party
+        if not {canonicalize_name(dist) for dist in distributions[name]}
+        & declared}
+
+    assert third_party
+    assert undeclared == set()
+
+
+_SECRET = "s3cr3t-do-not-log"  # ruff: ignore[hardcoded-password-string]
+
+
+def _error_chain(error: BaseException) -> list[BaseException]:
+    chain: list[BaseException] = []
+    current: BaseException | None = error
+    while current is not None and current not in chain:
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+    return chain
+
+
+@pytest.mark.parametrize("lookup", [
+    lambda chain: chain.lookup_coordinate("chr1", 5),
+    lambda chain: chain.lookup_coordinates([("chr1", 5)]),
+], ids=["point", "batch"])
+def test_a_lookup_error_carries_no_url_credentials(
+    tmp_path: pathlib.Path, lookup: Callable[[LiftoverChain], object],
+) -> None:
+    a_grr().with_resource("chain", a_liftover_chain()).build_repo(tmp_path)
+    repair(tmp_path)
+    (tmp_path / "chain" / BLOCK_TABLE).write_bytes(b"not a parquet file")
+
+    with serving_http(tmp_path) as url:
+        authed = url.replace("http://", f"http://alice:{_SECRET}@")
+        repo = GenomicResourceProtocolRepo(
+            build_fsspec_protocol("authed-chain", authed))
+        chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
+        with pytest.raises(duckdb.Error) as caught:
+            lookup(chain)
+
+    messages = [str(error) for error in _error_chain(caught.value)]
+    assert "127.0.0.1" in " ".join(messages)
+    assert not any(_SECRET in message for message in messages)
 
 
 def test_a_chain_that_is_not_repaired_has_no_table(

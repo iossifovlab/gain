@@ -34,6 +34,9 @@ from fsspec.implementations.http import HTTPFileSystem
 from gain import logging
 from gain.genomic_resources.cached_repository import CachingProtocol
 from gain.genomic_resources.fsspec_protocol import FsspecReadOnlyProtocol
+from gain.genomic_resources.fsspec_redaction import (
+    _run_redacting_url_credentials,
+)
 from gain.genomic_resources.repository import (
     GenomicResource,
     ReadWriteRepositoryProtocol,
@@ -126,7 +129,13 @@ class _BlockColumns:
     def add(
         self, header: _ChainHeader, start: int, tstart: int, size: int,
     ) -> None:
-        """Add one block; ``tstart`` is on the strand of the chain."""
+        """Add one block; ``tstart`` is on the strand of the chain.
+
+        A block of size zero or less adds no row, as in ``pyliftover``,
+        which lifts no position through such a block.
+        """
+        if size <= 0:
+            return
         if header.strand == "-":
             forward_tstart = header.tsize - tstart - size
         else:
@@ -330,7 +339,7 @@ class _DuckDBHTTPFileSystem(HTTPFileSystem):  # pylint: disable=abstract-method
 
 #: The target position of a 0-based source position ``q.pos`` in a block
 #: ``b``, 0-based on the forward strand of the target. The point query
-#: spells the same expression.
+#: and the batch query share it.
 _TARGET_POSITION_SQL = """
     CASE WHEN b.strand = '-'
         THEN b.tend - 1 - (q.pos - b.start)
@@ -338,14 +347,10 @@ _TARGET_POSITION_SQL = """
     END
 """
 
-_POINT_QUERY = """
+# ruff: ignore[hardcoded-sql-expression] -- the expression is a constant
+_POINT_QUERY = f"""
     SELECT
-        b.tchrom,
-        CASE WHEN b.strand = '-'
-            THEN b.tend - 1 - (q.pos - b.start)
-            ELSE b.tstart + (q.pos - b.start)
-        END,
-        b.strand, b.score
+        b.tchrom, {_TARGET_POSITION_SQL}, b.strand, b.score
     FROM read_parquet($url) AS b, (SELECT $pos::BIGINT AS pos) AS q
     WHERE b.chrom = $chrom AND b.start <= q.pos AND q.pos < b."end"
     ORDER BY b.start
@@ -414,9 +419,16 @@ class BlockTableReader:
         self.resource = resource
         self._lock = threading.Lock()
         self._connection: duckdb.DuckDBPyConnection | None = None
-        self._registered = False
+        self._url: str | None = None
 
     def _table_url(self) -> str:
+        """Resolve the URL of the table once, at the first lookup."""
+        with self._lock:
+            if self._url is None:
+                self._url = self._resolve_url_locked()
+            return self._url
+
+    def _resolve_url_locked(self) -> str:
         resource = self.resource
         if not resource.file_exists(BLOCK_TABLE_FILENAME):
             raise MissingBlockTableError(resource.resource_id)
@@ -430,16 +442,9 @@ class BlockTableReader:
             raise TypeError(
                 f"liftover chain <{resource.resource_id}>: the block table "
                 f"is not readable from a {type(proto).__name__}")
-        self._register(proto.filesystem)
+        self._connection_locked().register_filesystem(
+            _duckdb_filesystem(proto.filesystem))
         return url
-
-    def _register(self, filesystem: fsspec.AbstractFileSystem) -> None:
-        with self._lock:
-            if self._registered:
-                return
-            self._connection_locked().register_filesystem(
-                _duckdb_filesystem(filesystem))
-            self._registered = True
 
     def _connection_locked(self) -> duckdb.DuckDBPyConnection:
         if self._connection is None:
@@ -467,9 +472,10 @@ class BlockTableReader:
         url = self._table_url()
         cursor = self._cursor()
         try:
-            row = cursor.execute(
-                _POINT_QUERY, {"url": url, "chrom": chrom, "pos": pos},
-            ).fetchone()
+            row = _run_redacting_url_credentials(
+                lambda: cursor.execute(
+                    _POINT_QUERY, {"url": url, "chrom": chrom, "pos": pos},
+                ).fetchone())
         finally:
             cursor.close()
         if row is None:
@@ -519,7 +525,8 @@ class BlockTableReader:
         cursor = self._cursor()
         try:
             cursor.register("_liftover_queries", queries)
-            rows = cursor.execute(query, params).fetchall()
+            rows = _run_redacting_url_credentials(
+                lambda: cursor.execute(query, params).fetchall())
         finally:
             cursor.close()
         for idx, tchrom, tpos, strand, score in rows:
