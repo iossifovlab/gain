@@ -24,6 +24,13 @@ RUN set -eu; \
 
 ENV CHROME=/usr/local/bin/chrome
 
+# scripts/bombadil_explore.sh forwards 127.0.0.1:8080 to the frontend
+# with socat, because Bombadil 0.8.x drops each script on another
+# origin (antithesishq/bombadil#483, gain#2699).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends socat \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY bombadil ./web_e2e/bombadil
