@@ -43,6 +43,7 @@ requirements:
     - dask-jobqueue >=0.9
     - distributed >=2026.1
     - docker-py >=7.1
+    - python-duckdb >=1.5,<3
     - filelock >=3.19
     - fsspec >=2026.2
     - h5py >=3.11

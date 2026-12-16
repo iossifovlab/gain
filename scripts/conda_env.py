@@ -47,6 +47,8 @@ CONDA_NAMES: Mapping[str, str] = MappingProxyType({
     # level name on import (#1569). dask-core is PyPI's `dask`.
     "dask": "dask-core",
     "docker": "docker-py",
+    # conda-forge names the Python binding of DuckDB `python-duckdb`.
+    "duckdb": "python-duckdb",
     "matplotlib": "matplotlib-base",
     # conda-forge packages PyTorch as `pytorch`; PyPI calls it `torch`.
     "torch": "pytorch",
