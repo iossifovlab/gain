@@ -931,6 +931,40 @@ EOF
             }
         }
 
+        // Type-check and lint the specs in the e2e image that the stage
+        // above built (gain#2707). The image already ran `npm ci`, so
+        // `--no-deps` starts no other service, and `npx --no-install`
+        // stops a download if `tsc` is missing. Both commands run, so
+        // the log shows the output of each. A finding of either marks
+        // the stage and the build UNSTABLE, and `Run e2e` still runs.
+        stage('Type-check and lint e2e specs') {
+            when { expression { env.SUPERSEDED != 'true' } }
+            steps {
+                catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {
+                    sh '''
+                        set -a; . ./web_infra/.env; set +a
+                        compose() {
+                            docker compose \
+                                --env-file web_infra/.env \
+                                -p "$COMPOSE_PROJECT" \
+                                -f web_infra/compose-jenkins.yaml \
+                                "$@"
+                        }
+                        TSC_RC=0
+                        compose run --rm --no-deps e2e-tests \
+                            npx --no-install tsc --noEmit \
+                            || TSC_RC=$?
+                        LINT_RC=0
+                        compose run --rm --no-deps e2e-tests \
+                            npm run lint \
+                            || LINT_RC=$?
+                        echo "tsc --noEmit exit $TSC_RC, npm run lint exit $LINT_RC"
+                        [ "$TSC_RC" -eq 0 ] && [ "$LINT_RC" -eq 0 ]
+                    '''
+                }
+            }
+        }
+
         stage('Instance import') {
             when { expression { env.SUPERSEDED != 'true' } }
             steps {

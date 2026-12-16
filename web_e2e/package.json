@@ -2,7 +2,7 @@
   "name": "e2e-tests",
   "version": "0.0.0",
   "scripts": {
-    "lint": "eslint ."
+    "lint": "eslint . --max-warnings 0"
   },
   "private": true,
   "dependencies": {

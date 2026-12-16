@@ -45,8 +45,8 @@ export default defineConfig({
   outputDir: process.env.CI ? '/reports/test-results' : './test-results',
   fullyParallel: false,
   /* Reporter to use. See https://playwright.dev/docs/test-reporters */
-  reporter: process.env.CI ? 
-    [['junit', { outputFile: '/reports/junit-report.xml' }]] : 
+  reporter: process.env.CI ?
+    [['junit', { outputFile: '/reports/junit-report.xml' }]] :
     [['html']],
   use: {
     /* Base URL to use in actions like `await page.goto('/')`. */
