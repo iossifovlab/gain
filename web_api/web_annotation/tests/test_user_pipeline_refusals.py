@@ -389,10 +389,11 @@ def _owner_dir() -> str:
 def test_create_with_a_config_path_over_the_field_limit_is_refused(
     clients: dict[str, Client],
 ) -> None:
-    prefix_length = len(os.path.join(_owner_dir(), ".yaml"))
-    name = "p" * max(1, _config_path_limit() + 10 - prefix_length)
-    assert len(os.path.join(_owner_dir(), f"{name}.yaml")) >= (
-        _config_path_limit() + 10)
+    owner_dir = _owner_dir()
+    limit = _config_path_limit()
+    prefix_length = len(os.path.join(owner_dir, ".yaml"))
+    name = "p" * max(1, limit + 10 - prefix_length)
+    assert len(os.path.join(owner_dir, f"{name}.yaml")) >= limit + 10
     assert len(f"{name}.yaml".encode()) < 255
     files_before = _config_files()
     pipelines_before = Pipeline.objects.count()
@@ -410,10 +411,12 @@ def test_create_with_a_config_path_over_the_field_limit_is_refused(
 def test_create_with_a_config_path_of_exactly_the_field_limit_is_saved(
     clients: dict[str, Client],
 ) -> None:
-    prefix_length = len(os.path.join(_owner_dir(), ".yaml"))
-    name = "p" * (_config_path_limit() - prefix_length)
-    config_path = os.path.join(_owner_dir(), f"{name}.yaml")
-    assert len(config_path) == _config_path_limit()
+    owner_dir = _owner_dir()
+    limit = _config_path_limit()
+    prefix_length = len(os.path.join(owner_dir, ".yaml"))
+    name = "p" * (limit - prefix_length)
+    config_path = os.path.join(owner_dir, f"{name}.yaml")
+    assert len(config_path) == limit
 
     response = _post_named_pipeline(clients["user"], name)
 
