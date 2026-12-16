@@ -20,10 +20,9 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import IO, Any, Final
+from typing import IO, TYPE_CHECKING, Any, Final
 from urllib.parse import urlparse
 
-import duckdb
 import fsspec
 import numpy as np
 import pyarrow as pa
@@ -41,6 +40,11 @@ from gain.genomic_resources.repository import (
     GenomicResource,
     ReadWriteRepositoryProtocol,
 )
+
+if TYPE_CHECKING:
+    # DuckDB is imported at the first lookup: a DuckDB 2 build stops with
+    # SIGILL on a CPU without AVX2, and ``import gain.grr`` must not.
+    import duckdb
 
 logger = logging.getLogger(__name__)
 
@@ -386,6 +390,8 @@ _DUCKDB_CONFIG = {
 
 
 def _connect() -> duckdb.DuckDBPyConnection:
+    import duckdb  # pylint: disable=import-outside-toplevel
+
     known = set(duckdb.connect().execute(
         "SELECT name FROM duckdb_settings()").fetchnumpy()["name"])
     return duckdb.connect(config={

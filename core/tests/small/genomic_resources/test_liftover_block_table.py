@@ -5,9 +5,11 @@ import importlib.metadata
 import logging
 import pathlib
 import random
+import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Generator
+from datetime import UTC, datetime, timedelta
 from itertools import starmap
 
 import duckdb
@@ -95,6 +97,26 @@ def repair(root: pathlib.Path) -> None:
     cli_manage(["repo-repair", "-R", str(root), "-j", "1"])
 
 
+def repair_resource(root: pathlib.Path) -> None:
+    cli_manage([
+        "resource-repair", "-R", str(root), "--resource", "chain",
+        "-j", "1"])
+
+
+#: The two repair commands that build the table of the ``chain`` resource.
+REPAIRS = {"repo-repair": repair, "resource-repair": repair_resource}
+
+
+def chain_repo(
+    root: pathlib.Path, cache: pathlib.Path, *, cached: bool,
+) -> GenomicResourceRepo:
+    """Read the filesystem GRR at ``root``, through a cache if asked."""
+    repo: GenomicResourceRepo = build_filesystem_test_repository(root)
+    if cached:
+        repo = GenomicResourceCachedRepo(repo, str(cache))
+    return repo
+
+
 @contextlib.contextmanager
 def served_repo(
     root: pathlib.Path, scheme: str,
@@ -130,12 +152,13 @@ def lift_three_ways(
     return points, batch, reference
 
 
+@pytest.mark.parametrize("repair_with", REPAIRS.values(), ids=REPAIRS.keys())
 def test_repair_builds_the_block_table_of_a_chain(
-    tmp_path: pathlib.Path,
+    tmp_path: pathlib.Path, repair_with: Callable[[pathlib.Path], None],
 ) -> None:
     a_grr().with_resource("chain", a_liftover_chain()).build_repo(tmp_path)
 
-    repair(tmp_path)
+    repair_with(tmp_path)
 
     assert (tmp_path / "chain" / BLOCK_TABLE).is_file()
 
@@ -319,23 +342,27 @@ def test_a_repaired_chain_has_a_table(tmp_path: pathlib.Path) -> None:
     assert chain.has_block_table()
 
 
+@pytest.mark.parametrize("cached", [False, True], ids=["direct", "cached"])
+@pytest.mark.parametrize("repair_with", REPAIRS.values(), ids=REPAIRS.keys())
 def test_a_repair_after_a_moved_block_gives_the_new_target(
-    tmp_path: pathlib.Path,
+    tmp_path: pathlib.Path, repair_with: Callable[[pathlib.Path], None],
+    cached: bool,
 ) -> None:
+    root, cache = tmp_path / "grr", tmp_path / "cache"
     a_grr().with_resource("chain", a_liftover_chain().with_chain(
         "chain 1000 chr1 100 + 0 100 chr1 110 + 10 110 1\n100",
-    )).build_repo(tmp_path)
-    repair(tmp_path)
+    )).build_repo(root)
+    repair_with(root)
     before = build_liftover_chain_from_resource(
-        build_filesystem_test_repository(tmp_path).get_resource("chain"),
+        chain_repo(root, cache, cached=cached).get_resource("chain"),
     ).lookup_coordinate("chr1", 5)
 
     a_liftover_chain().with_chain(
         "chain 1000 chr1 100 + 0 100 chr1 150 + 50 150 1\n100",
-    ).realize_into(tmp_path / "chain")
-    repair(tmp_path)
+    ).realize_into(root / "chain")
+    repair_with(root)
     after = build_liftover_chain_from_resource(
-        build_filesystem_test_repository(tmp_path).get_resource("chain"),
+        chain_repo(root, cache, cached=cached).get_resource("chain"),
     ).lookup_coordinate("chr1", 5)
 
     assert before == ("chr1", 15, "+", 1000)
@@ -389,17 +416,19 @@ def test_a_repair_drops_the_table_when_blocks_start_to_overlap(
     assert not chain.has_block_table()
 
 
+@pytest.mark.parametrize("cached", [False, True], ids=["direct", "cached"])
 def test_a_lookup_after_the_table_is_dropped_raises_the_named_error(
-    tmp_path: pathlib.Path,
+    tmp_path: pathlib.Path, cached: bool,
 ) -> None:
-    a_grr().with_resource("chain", a_liftover_chain()).build_repo(tmp_path)
-    repair(tmp_path)
+    root, cache = tmp_path / "grr", tmp_path / "cache"
+    a_grr().with_resource("chain", a_liftover_chain()).build_repo(root)
+    repair(root)
     chain = build_liftover_chain_from_resource(
-        build_filesystem_test_repository(tmp_path).get_resource("chain"))
+        chain_repo(root, cache, cached=cached).get_resource("chain"))
     assert chain.lookup_coordinate("chr1", 5) is not None
 
-    a_chain_with_overlapping_blocks().realize_into(tmp_path / "chain")
-    repair(tmp_path)
+    a_chain_with_overlapping_blocks().realize_into(root / "chain")
+    repair(root)
 
     with pytest.raises(MissingBlockTableError, match="<chain>"):
         chain.lookup_coordinate("chr1", 5)
@@ -473,3 +502,34 @@ def test_the_lookups_are_safe_from_several_threads(
 
     assert errors == []
     assert results == [expected] * 8
+
+
+@pytest.mark.parametrize(("info", "expected"), [
+    ({}, datetime(1970, 1, 1, tzinfo=UTC)),
+    ({"Last-Modified": ""}, datetime(1970, 1, 1, tzinfo=UTC)),
+    ({"Last-Modified": "Wed, 16 Dec 2026 10:20:30 GMT"},
+     datetime(2026, 12, 16, 10, 20, 30, tzinfo=UTC)),
+], ids=["no-header", "empty-header", "header"])
+def test_the_http_filesystem_of_duckdb_gives_an_aware_modified_time(
+    monkeypatch: pytest.MonkeyPatch, info: dict[str, str],
+    expected: datetime,
+) -> None:
+    filesystem = liftover_block_table._DuckDBHTTPFileSystem()  # pylint: disable=protected-access
+    monkeypatch.setattr(filesystem, "info", lambda _path: info)
+
+    modified = filesystem.modified("http://grr.example/blocks.parquet")
+
+    assert modified == expected
+    assert modified.utcoffset() == timedelta(0)
+
+
+def test_importing_the_grr_facade_loads_no_duckdb() -> None:
+    probe = (
+        "import sys, gain.grr; "
+        "print('duckdb' in sys.modules)")
+
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True, text=True, check=True)
+
+    assert result.stdout.strip() == "False"
