@@ -239,7 +239,7 @@ def _top_level_imports(module: pathlib.Path) -> set[str]:
 def test_the_block_table_imports_only_runtime_dependencies() -> None:
     module = pathlib.Path(liftover_block_table.__file__)
     pyproject = tomllib.loads(
-        (module.parents[2] / "pyproject.toml").read_text())
+        (pathlib.Path(__file__).parents[3] / "pyproject.toml").read_text())
     declared = {
         canonicalize_name(Requirement(spec).name)
         for spec in pyproject["project"]["dependencies"]}
@@ -387,6 +387,24 @@ def test_a_repair_drops_the_table_when_blocks_start_to_overlap(
     chain = build_liftover_chain_from_resource(
         build_filesystem_test_repository(tmp_path).get_resource("chain"))
     assert not chain.has_block_table()
+
+
+def test_a_lookup_after_the_table_is_dropped_raises_the_named_error(
+    tmp_path: pathlib.Path,
+) -> None:
+    a_grr().with_resource("chain", a_liftover_chain()).build_repo(tmp_path)
+    repair(tmp_path)
+    chain = build_liftover_chain_from_resource(
+        build_filesystem_test_repository(tmp_path).get_resource("chain"))
+    assert chain.lookup_coordinate("chr1", 5) is not None
+
+    a_chain_with_overlapping_blocks().realize_into(tmp_path / "chain")
+    repair(tmp_path)
+
+    with pytest.raises(MissingBlockTableError, match="<chain>"):
+        chain.lookup_coordinate("chr1", 5)
+    with pytest.raises(MissingBlockTableError, match="<chain>"):
+        chain.lookup_coordinates([("chr1", 5)])
 
 
 def a_chain_of_unit_blocks(chrom: str, blocks: int, chain_id: int) -> str:

@@ -419,16 +419,15 @@ class BlockTableReader:
         self.resource = resource
         self._lock = threading.Lock()
         self._connection: duckdb.DuckDBPyConnection | None = None
-        self._url: str | None = None
+        self._registered = False
 
     def _table_url(self) -> str:
-        """Resolve the URL of the table once, at the first lookup."""
-        with self._lock:
-            if self._url is None:
-                self._url = self._resolve_url_locked()
-            return self._url
+        """Resolve the URL of the table at each lookup.
 
-    def _resolve_url_locked(self) -> str:
+        A repair can delete the table, and a cached GRR refreshes its
+        local copy in ``get_resource_file_url``, so only the filesystem
+        registration is done once.
+        """
         resource = self.resource
         if not resource.file_exists(BLOCK_TABLE_FILENAME):
             raise MissingBlockTableError(resource.resource_id)
@@ -442,8 +441,11 @@ class BlockTableReader:
             raise TypeError(
                 f"liftover chain <{resource.resource_id}>: the block table "
                 f"is not readable from a {type(proto).__name__}")
-        self._connection_locked().register_filesystem(
-            _duckdb_filesystem(proto.filesystem))
+        with self._lock:
+            if not self._registered:
+                self._connection_locked().register_filesystem(
+                    _duckdb_filesystem(proto.filesystem))
+                self._registered = True
         return url
 
     def _connection_locked(self) -> duckdb.DuckDBPyConnection:
