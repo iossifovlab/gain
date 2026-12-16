@@ -18,6 +18,7 @@ from django.test import Client
 from gain.genomic_resources.repository import GenomicResourceRepo
 from pytest_mock import MockerFixture
 
+from web_annotation import annotation_base_view
 from web_annotation.annotation_base_view import AnnotationMixin
 from web_annotation.executor import SequentialTaskExecutor
 from web_annotation.models import User
@@ -237,20 +238,28 @@ def test_status_is_404_when_the_owner_caches_the_pipeline_mid_request(
 
 
 @pytest.mark.django_db
-def test_status_of_another_user_leaves_the_cached_entry_alone(
+def test_status_of_another_user_leaves_a_cancelled_entry_alone(
     mocker: MockerFixture,
-    cache: LRUPipelineCache,
+    test_grr: GenomicResourceRepo,
+    held_build: threading.Event,
     user_client: Client,
     other_client: Client,
 ) -> None:
+    cache = LRUPipelineCache(test_grr, 16, load_workers=1)
+    mocker.patch.object(AnnotationMixin, "lru_cache", new=cache)
+    blocker_id = "t4c8/t4c8_pipeline"
+    cache.put_pipeline(
+        blocker_id, annotation_base_view.GRR_PIPELINES[blocker_id]["content"])
     pipeline_id = _save_pipeline(user_client, "own")
-    cache.get_pipeline(pipeline_id)
-    unload = mocker.spy(cache, "unload_if_cancelled")
+    cancelled = cache.get_pipeline_future(pipeline_id)
+    assert cancelled.cancel(), "the build was not queued"
 
     response = other_client.get(f"{STATUS_URL}?pipeline_id={pipeline_id}")
 
     assert response.status_code == 404, response.content
-    unload.assert_not_called()
+    assert cache.has_pipeline(pipeline_id)
+    assert cache.get_pipeline_future(pipeline_id) is cancelled
+    assert cancelled.cancelled()
 
 
 @pytest.mark.django_db

@@ -556,10 +556,22 @@ class AnnotationMixin:
         The pin/unpin and ``has_pipeline`` bookkeeping inside the cache are
         microsecond lock operations and stay on the loop thread.
         """
+        return await self._aget_pipeline(pipeline_id, user, checked=False)
+
+    async def _aget_pipeline(
+        self, pipeline_id: str, user: BaseUser, *, checked: bool,
+    ) -> ThreadSafePipeline:
+        """Run ``aget_pipeline``; skip the hit check if ``checked``.
+
+        A caller that has already run the access check of the user for
+        this request passes ``checked=True``.
+        """
         last_error: BaseException | None = None
         for attempt in range(self.GET_PIPELINE_MAX_ATTEMPTS):
             if self.lru_cache.has_pipeline(pipeline_id):
-                await self._acheck_pipeline_access_or_404(pipeline_id, user)
+                if not checked:
+                    await self._acheck_pipeline_access_or_404(
+                        pipeline_id, user)
             else:
                 await self._aput_pipeline_or_404(pipeline_id, user)
             try:
@@ -607,7 +619,8 @@ class AnnotationMixin:
         if unloaded or not cache.has_pipeline(pipeline_id):
             await self._aput_pipeline_or_404(pipeline_id, user)
         if cache.is_pipeline_loaded(pipeline_id):
-            return await self.aget_pipeline(pipeline_id, user)
+            return await self._aget_pipeline(
+                pipeline_id, user, checked=True)
         build_error = cache.get_pipeline_error(pipeline_id)
         if build_error is not None:
             raise self._build_error_to_drf(build_error) from build_error
