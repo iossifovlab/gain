@@ -39,6 +39,7 @@ from web_annotation.models import (
     BasePipeline,
     BaseUser,
     Job,
+    TemporaryPipeline,
     User,
 )
 from web_annotation.pipeline_cache import (
@@ -338,6 +339,49 @@ class AnnotationMixin:
             force=force,
         )
 
+    def _check_pipeline_access(
+        self, pipeline_id: str, user: BaseUser,
+    ) -> None:
+        """Raise a lookup error unless ``user`` may read ``pipeline_id``.
+
+        The check resolves the source of the pipeline in the order of
+        ``put_pipeline``, and it does not read the config or start a
+        build. A GRR pipeline is public. A temporary pipeline belongs to
+        the session that has its id. A saved pipeline goes through
+        ``user.get_pipeline``, which checks the owner.
+
+        The errors are those of ``PIPELINE_LOOKUP_ERRORS``, the same as the
+        source resolution of ``put_pipeline`` raises on a cache miss.
+        """
+        if pipeline_id in self.grr_pipelines:
+            return
+        temporary = TemporaryPipeline.objects.filter(
+            session_id=pipeline_id).exists()
+        if not temporary:
+            user.get_pipeline(pipeline_id)
+        elif pipeline_id != user.session_id:
+            raise ValueError("Session ID does not match user session!")
+
+    def _check_pipeline_access_or_404(
+        self, pipeline_id: str, user: BaseUser,
+    ) -> None:
+        """Run ``_check_pipeline_access``, and map a failure to 404."""
+        try:
+            self._check_pipeline_access(pipeline_id, user)
+        except PIPELINE_LOOKUP_ERRORS as lookup_error:
+            raise self._missing_pipeline_to_drf(
+                pipeline_id) from lookup_error
+
+    async def _acheck_pipeline_access_or_404(
+        self, pipeline_id: str, user: BaseUser,
+    ) -> None:
+        """Async ``_check_pipeline_access_or_404``, run off the loop.
+
+        The check runs ORM queries, which raise on the loop thread.
+        """
+        await sync_to_async(self._check_pipeline_access_or_404)(
+            pipeline_id, user)
+
     def put_grr_pipeline(self, pipeline_id: str) -> None:
         """Load a GRR pipeline by ID and notify the global channel.
 
@@ -465,7 +509,9 @@ class AnnotationMixin:
         # goal (``LoadPipeline`` already uses the helper, #1666).
         last_error: PipelineNotCached | None = None
         for attempt in range(self.GET_PIPELINE_MAX_ATTEMPTS):
-            if not self.lru_cache.has_pipeline(pipeline_id):
+            if self.lru_cache.has_pipeline(pipeline_id):
+                self._check_pipeline_access(pipeline_id, user)
+            else:
                 self.put_pipeline(pipeline_id, user)
             try:
                 return self.lru_cache.get_pipeline(pipeline_id)
@@ -510,9 +556,23 @@ class AnnotationMixin:
         The pin/unpin and ``has_pipeline`` bookkeeping inside the cache are
         microsecond lock operations and stay on the loop thread.
         """
+        return await self._aget_pipeline(pipeline_id, user, checked=False)
+
+    async def _aget_pipeline(
+        self, pipeline_id: str, user: BaseUser, *, checked: bool,
+    ) -> ThreadSafePipeline:
+        """Run ``aget_pipeline``; skip the hit check if ``checked``.
+
+        A caller that has already run the access check of the user for
+        this request passes ``checked=True``.
+        """
         last_error: BaseException | None = None
         for attempt in range(self.GET_PIPELINE_MAX_ATTEMPTS):
-            if not self.lru_cache.has_pipeline(pipeline_id):
+            if self.lru_cache.has_pipeline(pipeline_id):
+                if not checked:
+                    await self._acheck_pipeline_access_or_404(
+                        pipeline_id, user)
+            else:
                 await self._aput_pipeline_or_404(pipeline_id, user)
             try:
                 return await self.lru_cache.aget_pipeline(pipeline_id)
@@ -546,13 +606,21 @@ class AnnotationMixin:
         ``unload_if_cancelled`` runs via ``sync_to_async``: the unload fires
         the delete callback, whose ``async_to_sync`` raises on the loop
         thread.
+
+        The access check of the user runs first, on every request, so a
+        request that fails it gets the 404 of a missing pipeline and
+        changes nothing in the cache. The check does not depend on what
+        the cache holds, so an entry that appears during the request
+        cannot skip it.
         """
         cache = self.lru_cache
+        await self._acheck_pipeline_access_or_404(pipeline_id, user)
         unloaded = await sync_to_async(cache.unload_if_cancelled)(pipeline_id)
         if unloaded or not cache.has_pipeline(pipeline_id):
             await self._aput_pipeline_or_404(pipeline_id, user)
         if cache.is_pipeline_loaded(pipeline_id):
-            return await self.aget_pipeline(pipeline_id, user)
+            return await self._aget_pipeline(
+                pipeline_id, user, checked=True)
         build_error = cache.get_pipeline_error(pipeline_id)
         if build_error is not None:
             raise self._build_error_to_drf(build_error) from build_error
@@ -622,7 +690,7 @@ class AnnotationMixin:
             pipeline = self.get_pipeline(pipeline_id, request.user)
             if pipeline is None:
                 raise KeyError(f"Pipeline {pipeline_id} not found!")
-        except (ValueError, TypeError) as e:
+        except (*PIPELINE_LOOKUP_ERRORS, TypeError) as e:
             return Response(
                 {"reason": str(e)},
                 status=views.status.HTTP_400_BAD_REQUEST,

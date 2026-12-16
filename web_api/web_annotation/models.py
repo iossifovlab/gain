@@ -159,15 +159,7 @@ class UserWrapper(BaseUser):
 
     def get_pipeline(self, pipeline_id: str) -> BasePipeline:
         """Get pipeline from respective table, checking ownership."""
-        pipeline = Pipeline.objects.filter(
-            pk=int(pipeline_id),
-        ).first()
-        if pipeline is None:
-            raise ValueError(f"Pipeline {pipeline_id} not found!")
-        if not self.check_pipeline_owner(cast(BasePipeline, pipeline)):
-            raise ValueError("User not authorized to access pipeline!")
-
-        return cast(BasePipeline, pipeline)
+        return self.user.get_pipeline(pipeline_id)
 
     def get_pipelines(self) -> list[BasePipeline]:
         """Get pipelines for user."""
@@ -267,6 +259,22 @@ class User(AbstractUser):
         """Check if user is owner of the pipeline."""
         assert isinstance(pipeline, Pipeline)
         return pipeline.owner == self.as_owner
+
+    def get_pipeline(self, pipeline_id: str) -> BasePipeline:
+        """Get a saved pipeline of this user.
+
+        Raises ``ValueError`` for an id that is not an integer, for a
+        missing pipeline and for a pipeline of another user.
+        """
+        pipeline = Pipeline.objects.filter(
+            pk=int(pipeline_id),
+        ).first()
+        if pipeline is None:
+            raise ValueError(f"Pipeline {pipeline_id} not found!")
+        if not self.check_pipeline_owner(cast(BasePipeline, pipeline)):
+            raise ValueError("User not authorized to access pipeline!")
+
+        return cast(BasePipeline, pipeline)
 
     def change_password(self, new_password: str) -> None:
         """Update user with new password."""
