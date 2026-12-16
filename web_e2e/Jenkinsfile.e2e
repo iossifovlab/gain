@@ -41,7 +41,14 @@ def zulipAlert(String status, String emoji) {
     String specNote = env.E2E_SPEC_CHECK_FAILED == 'true'
         ? ' — tsc or eslint finding in the e2e specs'
         : ''
-    String suffix = specNote
+    // With no test count (no JUnit result, or no script approval),
+    // a spec finding explains an UNSTABLE build only. A spec finding
+    // never fails a build, so a FAILED alert names infra/teardown
+    // first and the spec finding after it.
+    String suffix = (specNote && status != 'UNSTABLE')
+        ? ' — infra/teardown' + specNote
+        : specNote
+    String noCountSuffix = suffix
     try {
         def results = currentBuild.rawBuild.getAction(
             hudson.tasks.test.AbstractTestResultAction)
@@ -66,7 +73,7 @@ def zulipAlert(String status, String emoji) {
         // Approval (seqpipe/infra#106). Until that lands the
         // alert still fires, just without the count: the
         // reporting must never break the report.
-        suffix = specNote
+        suffix = noCountSuffix
     }
     return "@**channel** ${emoji} " +
         "[${env.JOB_NAME} ${currentBuild.displayName}]" +
