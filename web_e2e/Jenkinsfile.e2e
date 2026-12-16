@@ -50,10 +50,16 @@ def zulipAlert(String status, String emoji) {
             // far as failing a test — a teardown / sidecar /
             // agent problem rather than a code break. Saying
             // which is what decides "re-run" vs "investigate"
-            // without opening Jenkins.
-            suffix = results.failCount > 0
-                ? " — ${results.failCount} test(s) failed${specNote}"
-                : (specNote ?: ' — no failing tests (infra/teardown)')
+            // without opening Jenkins. A spec finding alone makes
+            // the build UNSTABLE only, so a FAILED build with no
+            // failing test still names infra/teardown.
+            if (results.failCount > 0) {
+                suffix = " — ${results.failCount} test(s) failed${specNote}"
+            } else if (specNote && status == 'UNSTABLE') {
+                suffix = specNote
+            } else {
+                suffix = ' — no failing tests (infra/teardown)' + specNote
+            }
         }
     } catch (ignored) {
         // getAction() needs a one-time In-process Script
