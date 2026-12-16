@@ -1,6 +1,6 @@
 import { inject, Injectable } from '@angular/core';
 import { environment } from '../../environments/environment';
-import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, HttpParams, HttpResponse } from '@angular/common/http';
 import { catchError, forkJoin, map, Observable, of, switchMap, tap, throwError } from 'rxjs';
 import {
   AggregatorConfig,
@@ -13,6 +13,39 @@ import {
   ResourcePage,
   AggregatorsResponse
 } from './new-annotator/annotator';
+
+/**
+ * The error of an editor request that needs a pipeline still being built.
+ *
+ * While the build of the pipeline runs, `annotator_attributes`,
+ * `annotator_yaml`, `pipeline_attributes` and `annotator_aggregators` answer
+ * 202 with `{"status": "loading"}` (iossifovlab/gain#2654). The caller asks
+ * again after `pipeline_status` reports the pipeline `loaded`.
+ */
+export class PipelineLoadingError extends Error {
+  public constructor() {
+    super('The pipeline is loading.');
+    this.name = 'PipelineLoadingError';
+  }
+}
+
+/** The status of an editor answer while the build of the pipeline runs. */
+const PIPELINE_LOADING_STATUS = 202;
+
+/** Return the body of an editor answer, or throw for a 202. */
+function bodyOfLoadedPipeline<T>(response: HttpResponse<T>): T {
+  if (response.status === PIPELINE_LOADING_STATUS) {
+    throw new PipelineLoadingError();
+  }
+  return response.body;
+}
+
+/** Let a `PipelineLoadingError` through the error mapping of a request. */
+function passLoading<T>(mapError: (err: HttpErrorResponse) => Observable<T>) {
+  return (err: unknown): Observable<T> => err instanceof PipelineLoadingError
+    ? throwError(() => err)
+    : mapError(err as HttpErrorResponse);
+}
 
 @Injectable({
   providedIn: 'root',
@@ -94,9 +127,10 @@ export class PipelineEditorService {
     const options = { headers: {'X-CSRFToken': this.getCSRFToken()}, withCredentials: true };
     return this.http.get<string[]>(
       `${this.getPipelineAttributesUrl}?pipeline_id=${pipelineId}&attribute_type=${attributeType}`,
-      options
+      {...options, observe: 'response'}
     ).pipe(
-      catchError(() => throwError(() => new Error('Error occurred!')))
+      map(bodyOfLoadedPipeline),
+      catchError(passLoading(() => throwError(() => new Error('Error occurred!'))))
     );
   }
 
@@ -121,15 +155,16 @@ export class PipelineEditorService {
     return this.http.post<AttributePage>(
       this.getAttributesUrl,
       Object.assign(body, resources),
-      options
+      {...options, observe: 'response'}
     ).pipe(
+      map(bodyOfLoadedPipeline),
       map((response: object) => AttributePage.fromJson(response)),
-      catchError((err: HttpErrorResponse) => {
+      catchError(passLoading((err: HttpErrorResponse) => {
         switch (err.status) {
           case 400: return throwError(() => new Error((err.error as {error: string})['error']));
           default: return throwError(() => new Error('Error occurred!'));
         }
-      })
+      }))
     );
   }
 
@@ -164,14 +199,15 @@ export class PipelineEditorService {
     return this.http.post<string>(
       this.getAnnotatorYmlUrl,
       Object.assign(body, resources),
-      options
+      {...options, observe: 'response'}
     ).pipe(
-      catchError((err: HttpErrorResponse) => {
+      map(bodyOfLoadedPipeline),
+      catchError(passLoading((err: HttpErrorResponse) => {
         switch (err.status) {
           case 400: return throwError(() => new Error((err.error as {error: string})['error']));
           default: return throwError(() => new Error('Error occurred!'));
         }
-      }));
+      })));
   }
 
   public getResourceTypes(): Observable<string[]> {
@@ -225,9 +261,10 @@ export class PipelineEditorService {
     }
     return this.http.get<string[]>(
       url,
-      options
+      {...options, observe: 'response'}
     ).pipe(
-      catchError(() => throwError(() => new Error('Error occurred!')))
+      map(bodyOfLoadedPipeline),
+      catchError(passLoading(() => throwError(() => new Error('Error occurred!'))))
     );
   }
 
@@ -266,8 +303,8 @@ export class PipelineEditorService {
     return this.http.post<AttributeAggregatorsResponse>(
       this.getAttributesAggregatorsUrl,
       body,
-      options
-    ).pipe(map((configs) =>
+      {...options, observe: 'response'}
+    ).pipe(map(bodyOfLoadedPipeline), map((configs) =>
       Object.entries(configs).map(([source, config]) => ({
         source: source,
         aggregators: config?.aggregators ?? [],

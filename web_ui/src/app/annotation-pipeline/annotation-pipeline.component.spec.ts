@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { AnnotationPipelineComponent, VALIDATE_DEBOUNCE_MS } from './annotation-pipeline.component';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { BehaviorSubject, NEVER, Observable, of, Subject, throwError } from 'rxjs';
 import { JobCreationComponent } from '../job-creation/job-creation.component';
@@ -16,7 +16,7 @@ import { provideMonacoEditor } from 'ngx-monaco-editor-v2';
 import { By } from '@angular/platform-browser';
 import { SocketNotificationsService } from '../socket-notifications/socket-notifications.service';
 import { PipelineNotification } from '../socket-notifications/socket-notifications';
-import { PipelineInfo } from '../annotation-pipeline';
+import { PIPELINE_INFO_POLL_MAX_DELAY_MS, PipelineInfo } from '../annotation-pipeline';
 import { NewAnnotatorComponent } from '../new-annotator/new-annotator.component';
 import { AnnotationPipelineStateService } from './annotation-pipeline-state.service';
 
@@ -85,6 +85,11 @@ class MatDialogMock {
   public open(templateRef: TemplateRef<ElementRef>, config: MatDialogConfig<string>): MatDialogRefMock {
     return new MatDialogRefMock();
   }
+}
+
+/** The `pipeline_status` answer while the build of the pipeline runs. */
+function loadingInfo(): PipelineInfo {
+  return new PipelineInfo(undefined, undefined, undefined, undefined, 'loading');
 }
 
 class AnnotationPipelineServiceMock {
@@ -2165,6 +2170,66 @@ describe('AnnotationPipelineComponent', () => {
         ['menu5 annotators', 'menu_open7 attributes', 'edit_note2 annotatables', 'grain3 gene list']
       );
       expect(component.currentTemporaryPipelineStatus).toBe('loaded');
+    });
+
+    // No websocket frame for the pipeline arrives here: the frame can be lost
+    // (#160), so the poll alone must reach the loaded state (gain#2654).
+    it('polls pipeline_status until it answers loaded', () => {
+      vi.useFakeTimers();
+      const getPipelineInfo = vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
+        .mockReturnValueOnce(of(loadingInfo()))
+        .mockReturnValueOnce(of(new PipelineInfo(7, 5, ['a', 'b'], ['g', 'h', 'i'])));
+      pipelineStateService.selectedPipelineId.set('');
+      pipelineStateService.currentTemporaryPipelineId.set('tmpA');
+      component.currentTemporaryPipelineStatus = 'loading';
+      fixture.detectChanges();
+
+      expect(statusItems()).toStrictEqual(placeholders);
+      expect(component.currentTemporaryPipelineStatus).toBe('loading');
+
+      vi.advanceTimersByTime(PIPELINE_INFO_POLL_MAX_DELAY_MS);
+
+      expect(getPipelineInfo.mock.calls).toStrictEqual([['tmpA'], ['tmpA']]);
+      expect(statusItems()).toStrictEqual(
+        ['menu5 annotators', 'menu_open7 attributes', 'edit_note2 annotatables', 'grain3 gene list']
+      );
+      expect(component.currentTemporaryPipelineStatus).toBe('loaded');
+    });
+
+    it('asks again at once when a websocket frame says the build ended', () => {
+      vi.useFakeTimers();
+      const notifications = new Subject<PipelineNotification>();
+      vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+        .mockReturnValue(notifications.asObservable());
+      component.ngOnInit();
+      const getPipelineInfo = vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
+        .mockReturnValueOnce(of(loadingInfo()))
+        .mockReturnValueOnce(of(new PipelineInfo(7, 5, ['a', 'b'], ['g', 'h', 'i'])));
+      pipelineStateService.selectedPipelineId.set('');
+      pipelineStateService.currentTemporaryPipelineId.set('tmpA');
+      fixture.detectChanges();
+
+      notifications.next(new PipelineNotification('tmpA', 'loaded'));
+
+      expect(getPipelineInfo.mock.calls).toStrictEqual([['tmpA'], ['tmpA']]);
+      expect(statusItems()).toStrictEqual(
+        ['menu5 annotators', 'menu_open7 attributes', 'edit_note2 annotatables', 'grain3 gene list']
+      );
+    });
+
+    it('marks the temporary pipeline failed on a 400', () => {
+      vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo').mockReturnValueOnce(
+        throwError(() => new HttpErrorResponse({status: 400, error: ['Pipeline could not be loaded: bad']}))
+      );
+      pipelineStateService.selectedPipelineId.set('');
+      pipelineStateService.currentTemporaryPipelineId.set('tmpA');
+      component.selectedPipeline = null;
+      component.currentTemporaryPipelineStatus = 'loading';
+      fixture.detectChanges();
+
+      expect(statusItems()).toStrictEqual(zeros);
+      expect(component.currentTemporaryPipelineStatus).toBe('failed');
+      expect(component.loadError).toBe('Pipeline could not be loaded: bad');
     });
 
     it('shows zeros when the request fails', () => {

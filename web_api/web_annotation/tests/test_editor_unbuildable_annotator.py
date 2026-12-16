@@ -16,6 +16,8 @@ from typing import Any
 import pytest
 from django.test import Client
 
+pytestmark = pytest.mark.usefixtures("loaded_editor_pipelines")
+
 ANNOTATOR_ATTRIBUTES_URL = "/api/editor/annotator_attributes"
 ANNOTATOR_AGGREGATORS_URL = "/api/editor/annotator_aggregators"
 EDITOR_URLS = [ANNOTATOR_ATTRIBUTES_URL, ANNOTATOR_AGGREGATORS_URL]

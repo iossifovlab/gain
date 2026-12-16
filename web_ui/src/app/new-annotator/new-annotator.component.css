@@ -643,3 +643,8 @@ input[type="checkbox"]:checked {
 .editable-name:focus-visible {
   outline-color: #85a2b9;
 }
+
+.pipeline-loading-message {
+  margin: 0 0 8px;
+  color: #5f6b76;
+}

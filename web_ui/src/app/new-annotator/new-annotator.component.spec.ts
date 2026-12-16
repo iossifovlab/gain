@@ -4,8 +4,10 @@ import { NewAnnotatorComponent } from './new-annotator.component';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
-import { map, Observable, of, Subject, throwError } from 'rxjs';
-import { PipelineEditorService } from '../pipeline-editor.service';
+import { defer, map, Observable, of, Subject, throwError } from 'rxjs';
+import { PipelineEditorService, PipelineLoadingError } from '../pipeline-editor.service';
+import { AnnotationPipelineService } from '../annotation-pipeline.service';
+import { PIPELINE_INFO_POLL_FIRST_DELAY_MS, PipelineInfo } from '../annotation-pipeline';
 import {
   AnnotatorConfig,
   AttributeData,
@@ -989,6 +991,44 @@ describe('NewAnnotatorComponent', () => {
       expect(inputs.filter(i => i.classList.contains('invalid-field'))).toStrictEqual([]);
     });
   });
+
+  // While the build of the pipeline runs, the editor endpoints answer 202
+  // (gain#2654), and the service signals it with a PipelineLoadingError.
+  it('shows its loading state on a 202 and asks again after the pipeline is loaded', () => {
+    vi.useFakeTimers();
+    // Each subscription sends the request again, as with HttpClient.
+    let requests = 0;
+    vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorYml').mockReturnValueOnce(defer(() => {
+      requests++;
+      return requests === 1 ? throwError(() => new PipelineLoadingError()) : of('yml');
+    }));
+    vi.spyOn(TestBed.inject(AnnotationPipelineService), 'getPipelineInfo')
+      .mockReturnValueOnce(of(new PipelineInfo(undefined, undefined, undefined, undefined, 'loading')))
+      .mockReturnValueOnce(of(new PipelineInfo(1, 1, [], [])));
+    const close = vi.spyOn(mockMatDialogRef, 'close');
+    component.configurationStep.setControl('resource_id', new FormControl('gene_properties/gene_scores/RVIS'));
+    component.annotatorStep.setControl('annotator', new FormControl('gene_set_annotator'));
+    component.selectedAttributes = [];
+
+    component.onFinish();
+    fixture.detectChanges();
+
+    expect(loadingMessage()).not.toBeNull();
+    expect(close).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(PIPELINE_INFO_POLL_FIRST_DELAY_MS);
+    fixture.detectChanges();
+
+    expect(requests).toBe(2);
+    expect(close).toHaveBeenCalledWith('\nyml');
+    expect(loadingMessage()).toBeNull();
+    expect(component.errorMessage).toBe('');
+    vi.useRealTimers();
+  });
+
+  function loadingMessage(): Element | null {
+    return (fixture.nativeElement as HTMLElement).querySelector('#pipeline-loading-message');
+  }
 
   it('should set errorMessage when getAnnotatorYml fails in onFinish', () => {
     vi.spyOn(pipelineEditorServiceMock, 'getAnnotatorYml').mockReturnValueOnce(

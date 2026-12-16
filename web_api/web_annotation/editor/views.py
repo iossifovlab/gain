@@ -39,6 +39,18 @@ from web_annotation.authentication import WebAnnotationAuthentication
 from web_annotation.pipeline_cache import ThreadSafePipeline
 from web_annotation.utils import non_object_body_response
 
+#: The body of an editor answer while the build of the pipeline runs.
+LOADING_BODY: dict[str, str] = {"status": "loading"}
+
+
+def _loading_response() -> Response:
+    """Answer 202 for a request that needs a pipeline still being built.
+
+    No editor request waits for a pipeline build (gain#2654): the client
+    asks again after ``pipeline_status`` reports ``loaded``.
+    """
+    return Response(dict(LOADING_BODY), status=status.HTTP_202_ACCEPTED)
+
 
 class _InvalidSearchTermError(Exception):
     """Raised off-loop when a search term is not a string.
@@ -496,11 +508,12 @@ class AnnotatorTypes(EditorView):
 class AnnotatorAttributes(AsyncEditorView):
     """View for annotator attributes.
 
-    Async (#166): the long pole -- the GRR pipeline build wait -- leaves the
-    event loop via ``aget_pipeline``. The annotator factory build and the
-    attribute-spec computation that follow touch GRR metadata, so they run off
-    the loop via ``sync_to_async`` (asgiref default thread_sensitive). Build
-    failure -> 400, missing -> 404 mapping is inherited from ``aget_pipeline``.
+    The view never waits for the pipeline build: it answers 202 with
+    ``{"status": "loading"}`` while the build runs. The annotator factory
+    build and the attribute-spec computation touch GRR metadata, so they run
+    off the loop via ``sync_to_async`` (asgiref default thread_sensitive).
+    Build failure -> 400, missing -> 404 mapping comes from
+    ``aget_pipeline_if_loaded``.
     ``request.data`` is parsed by adrf without blocking the loop. There is no
     ORM and no ``annotate()`` here, so no dedicated executor is needed.
     """
@@ -559,14 +572,17 @@ class AnnotatorAttributes(AsyncEditorView):
 
         search_term = data.pop("search", None)
 
-        # Long pole: await the GRR pipeline build OFF the event loop. Build
-        # failure -> 400, missing -> 404 mapping comes from aget_pipeline.
+        # Build failure -> 400, missing -> 404 mapping comes from
+        # aget_pipeline_if_loaded; a build that runs answers 202.
         # Resolved before the unknown-type check to preserve the exact prior
         # validation order of the sync handler. The search-term string-type
         # check stays inside _collect_attributes (after the factory build) so a
         # dual-invalid request -- non-string search AND an unbuildable annotator
         # config -- still yields the build's 400, exactly as master did.
-        pipeline = await self.aget_pipeline(pipeline_id, request.user)
+        pipeline = await self.aget_pipeline_if_loaded(
+            pipeline_id, request.user)
+        if pipeline is None:
+            return _loading_response()
 
         data["work_dir"] = "/tmp"  # ruff: ignore[hardcoded-temp-file]
 
@@ -659,8 +675,8 @@ class AnnotatorAttributes(AsyncEditorView):
 class PipelineAttributes(AsyncEditorView):
     """View for annotator attributes.
 
-    Async (#165): the only long pole -- the GRR pipeline build wait -- leaves
-    the event loop via ``aget_pipeline``. The pipeline-metadata reads
+    The view never waits for the pipeline build: it answers 202 with
+    ``{"status": "loading"}`` while the build runs. The pipeline-metadata reads
     (``get_attributes`` / ``get_attributes_by_type``) touch GRR, so they run
     off the loop via ``sync_to_async`` (asgiref default thread_sensitive). There
     is no ``annotate()`` and no ORM here, so no dedicated executor is needed.
@@ -684,9 +700,12 @@ class PipelineAttributes(AsyncEditorView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Long pole: await the GRR pipeline build OFF the event loop. Build
-        # failure -> 400, missing -> 404 mapping comes from aget_pipeline.
-        pipeline = await self.aget_pipeline(pipeline_id, request.user)
+        # Build failure -> 400, missing -> 404 mapping comes from
+        # aget_pipeline_if_loaded; a build that runs answers 202.
+        pipeline = await self.aget_pipeline_if_loaded(
+            pipeline_id, request.user)
+        if pipeline is None:
+            return _loading_response()
 
         result = await sync_to_async(self._collect_attribute_names)(
             pipeline, attribute_type,
@@ -709,11 +728,12 @@ class PipelineAttributes(AsyncEditorView):
 class AnnotatorYAML(AsyncEditorView):
     """View for annotator configuration in YAML format.
 
-    Async (#166): the GRR pipeline build wait leaves the event loop via
-    ``aget_pipeline``. The subsequent ``build_pipeline_annotator`` /
-    repeated-attribute check and config serialization touch GRR metadata, so
-    they run off the loop via ``sync_to_async``. Build failure -> 400, missing
-    -> 404 mapping is inherited from ``aget_pipeline``; ``request.data`` is
+    The view never waits for the pipeline build: it answers 202 with
+    ``{"status": "loading"}`` while the build runs. The subsequent
+    ``build_pipeline_annotator`` / repeated-attribute check and config
+    serialization touch GRR metadata, so they run off the loop via
+    ``sync_to_async``. Build failure -> 400, missing -> 404 mapping comes
+    from ``aget_pipeline_if_loaded``; ``request.data`` is
     parsed by adrf without blocking the loop. No ORM, no ``annotate()``.
     """
 
@@ -742,9 +762,12 @@ class AnnotatorYAML(AsyncEditorView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Long pole: await the GRR pipeline build OFF the event loop. Build
-        # failure -> 400, missing -> 404 mapping comes from aget_pipeline.
-        pipeline = await self.aget_pipeline(pipeline_id, request.user)
+        # Build failure -> 400, missing -> 404 mapping comes from
+        # aget_pipeline_if_loaded; a build that runs answers 202.
+        pipeline = await self.aget_pipeline_if_loaded(
+            pipeline_id, request.user)
+        if pipeline is None:
+            return _loading_response()
 
         annotator_type = data.pop("annotator_type")
 
@@ -903,10 +926,12 @@ class ResourceAnnotators(EditorView):
 class PipelineStatus(AsyncEditorView):
     """View for pipeline status and statistics.
 
-    Async (#165): the GRR build wait leaves the event loop via
-    ``aget_pipeline``; the pipeline-metadata reads (attribute/annotator counts)
-    touch GRR and run off the loop via ``sync_to_async``. No ``annotate()`` and
-    no ORM here.
+    The view starts the build of a pipeline that is not cached and never
+    waits for it: the body has ``"status": "loading"`` while the build runs,
+    and ``"status": "loaded"`` with the pipeline statistics after it. A
+    failed build answers 400, and a pipeline that does not exist answers
+    404. The pipeline-metadata reads touch GRR and run off the loop via
+    ``sync_to_async``. No ``annotate()`` and no ORM here.
     """
 
     authentication_classes: ClassVar = [WebAnnotationAuthentication]
@@ -920,9 +945,10 @@ class PipelineStatus(AsyncEditorView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Long pole: await the GRR pipeline build OFF the event loop. Build
-        # failure -> 400, missing -> 404 mapping comes from aget_pipeline.
-        pipeline = await self.aget_pipeline(pipeline_id, request.user)
+        pipeline = await self.aget_pipeline_if_loaded(
+            pipeline_id, request.user)
+        if pipeline is None:
+            return Response(dict(LOADING_BODY), status=status.HTTP_200_OK)
 
         status_info = await sync_to_async(self._build_status_info)(pipeline)
 
@@ -932,6 +958,7 @@ class PipelineStatus(AsyncEditorView):
     def _build_status_info(pipeline: ThreadSafePipeline) -> dict[str, Any]:
         """Read pipeline metadata off the loop (touches GRR)."""
         return {
+            "status": "loaded",
             "attributes_count": len(pipeline.get_attributes()),
             "annotators_count": len(pipeline.annotators),
             "annotatables": [
@@ -966,10 +993,11 @@ class Aggregators(EditorView):
 class AnnotatorAggregators(AsyncEditorView):
     """View for computing valid aggregators per attribute source.
 
-    Async (#166): the GRR pipeline build wait leaves the event loop via
-    ``aget_pipeline``. The annotator factory build and per-source spec lookup
-    touch GRR metadata, so they run off the loop via ``sync_to_async``. Build
-    failure -> 400, missing -> 404 mapping is inherited from ``aget_pipeline``;
+    The view never waits for the pipeline build: it answers 202 with
+    ``{"status": "loading"}`` while the build runs. The annotator factory
+    build and per-source spec lookup touch GRR metadata, so they run off the
+    loop via ``sync_to_async``. Build failure -> 400, missing -> 404 mapping
+    comes from ``aget_pipeline_if_loaded``;
     ``request.data`` is parsed by adrf without blocking the loop. No ORM, no
     ``annotate()``.
     """
@@ -1013,9 +1041,12 @@ class AnnotatorAggregators(AsyncEditorView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Long pole: await the GRR pipeline build OFF the event loop. Build
-        # failure -> 400, missing -> 404 mapping comes from aget_pipeline.
-        pipeline = await self.aget_pipeline(pipeline_id, request.user)
+        # Build failure -> 400, missing -> 404 mapping comes from
+        # aget_pipeline_if_loaded; a build that runs answers 202.
+        pipeline = await self.aget_pipeline_if_loaded(
+            pipeline_id, request.user)
+        if pipeline is None:
+            return _loading_response()
         data["work_dir"] = "/tmp"  # ruff: ignore[hardcoded-temp-file]
 
         if annotator_type not in get_available_annotator_types():

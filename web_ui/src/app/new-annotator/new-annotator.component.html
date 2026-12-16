@@ -1,4 +1,9 @@
 <h2 id="modal-header">{{ data.isResourceWorkflow ? 'New resource' : 'New annotator' }}</h2>
+@if (pipelineLoading) {
+<div id="pipeline-loading-message" class="pipeline-loading-message">
+  The pipeline is loading. The editor continues when it is loaded.
+</div>
+}
 <div class="stepper-container">
   <mat-stepper #stepper [linear]="true" class="custom-stepper">
     @if(data.isResourceWorkflow) {

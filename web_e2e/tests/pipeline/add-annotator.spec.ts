@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { PipelineEditor } from '../../pages/pipeline-editor.page';
 import * as utils from '../../utils';
-import { customDefaultPipeline } from './helpers';
+import { customDefaultPipeline, isLoadedPipelineStatus } from './helpers';
 import { AnnotatorDialog } from '../../pages/annotator.dialog';
 
 test.describe('Add annotator to pipeline tests', () => {
@@ -148,10 +148,7 @@ test.describe('Add annotator to pipeline tests', () => {
       page.waitForResponse(
         resp => resp.url().includes('api/pipelines/load') // wait for pipeline to be saved and loaded
       ),
-      page.waitForResponse(
-        resp => resp.url().includes('api/editor/pipeline_status?pipeline_id'),
-        {timeout: 300000}
-      )
+      page.waitForResponse(isLoadedPipelineStatus, {timeout: 300000})
     ]);
 
     await PipelineEditor.waitForLoaded(page);

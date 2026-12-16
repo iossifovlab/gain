@@ -13,6 +13,7 @@ from gain.genomic_resources.repository_factory import (
     build_genomic_resource_repository,
 )
 
+from web_annotation.annotation_base_view import GRR_PIPELINES, AnnotationMixin
 from web_annotation.models import Job, User
 from web_annotation.pipeline_cache import LRUPipelineCache
 from web_annotation.pipelines.views import PipelineValidation
@@ -83,6 +84,27 @@ def patched_lru_cache(
         new=cache,
     )
     return cache
+
+
+#: The GRR pipelines of the test GRR that the editor tests read.
+EDITOR_PIPELINE_IDS = ("pipeline/test_pipeline", "t4c8/t4c8_pipeline")
+
+
+@pytest.fixture
+def loaded_editor_pipelines() -> None:
+    """Build the GRR pipelines of the editor tests, and wait for the builds.
+
+    No editor endpoint waits for a pipeline build (gain#2654): while the
+    build runs, ``pipeline_status`` answers ``loading`` and the other editor
+    endpoints answer 202. A test of the data of an endpoint uses this
+    fixture, so the endpoint finds the pipeline loaded.
+    """
+    cache = AnnotationMixin.lru_cache
+    for pipeline_id in EDITOR_PIPELINE_IDS:
+        if not cache.has_pipeline(pipeline_id):
+            cache.put_pipeline(
+                pipeline_id, GRR_PIPELINES[pipeline_id]["content"])
+        cache.get_pipeline(pipeline_id)
 
 
 @pytest.fixture(autouse=True)

@@ -295,9 +295,14 @@ services:
     # "Error occurred! (HTTP 502)" (anonymous-user.spec.ts:111 was the
     # canonical flake; annotation-jobs.spec.ts:105 blew
     # .loaded-editor's 120s wait the same way). The endpoint is
-    # anonymous-readable and blocks in pipeline_cache.py:get_pipeline
-    # until the future resolves; --fail rejects non-2xx, --max-time
-    # bounds each call.
+    # anonymous-readable and does not wait for the build (gain#2654):
+    # it starts the build and answers 200 at once, with
+    # `"status": "loading"` while the build runs and
+    # `"status": "loaded"` after it. So a probe passes only when the
+    # body says `loaded`: a `loading` answer fails the probe, and the
+    # healthcheck keeps waiting. A `loading` answer prints
+    # `pipeline_status 200`, never a 4xx line. --fail rejects non-2xx,
+    # --max-time bounds each call.
     #
     # hs1_clinical_annotation needs its own, longer budget: its last
     # effect_annotator reads hs1/gene_models/ncbiRefSeq_20250529, the
@@ -353,7 +358,9 @@ services:
         curl -sS --fail-with-body --max-time "$$1" -o /tmp/probe.body
         -w 'pipeline_status %{http_code}\n'
         "http://localhost:9001/api/editor/pipeline_status?pipeline_id=$$2";
-        rc=$$?; cat /tmp/probe.body; echo; return $$rc;
+        rc=$$?; cat /tmp/probe.body; echo;
+        [ "$$rc" -eq 0 ] || return $$rc;
+        grep -Eq '"status": *"loaded"' /tmp/probe.body;
         };
         probe 120 pipeline/hg38_clinical_annotation &&
         probe 300 pipeline/hs1_clinical_annotation &&
