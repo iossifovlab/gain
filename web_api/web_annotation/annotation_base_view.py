@@ -595,13 +595,14 @@ class AnnotationMixin:
         the delete callback, whose ``async_to_sync`` raises on the loop
         thread.
 
-        For a pipeline in the cache, the access check of the user runs
-        first, so a request that fails it gets the 404 of a missing
-        pipeline and changes nothing in the cache.
+        The access check of the user runs first, on every request, so a
+        request that fails it gets the 404 of a missing pipeline and
+        changes nothing in the cache. The check does not depend on what
+        the cache holds, so an entry that appears during the request
+        cannot skip it.
         """
         cache = self.lru_cache
-        if cache.has_pipeline(pipeline_id):
-            await self._acheck_pipeline_access_or_404(pipeline_id, user)
+        await self._acheck_pipeline_access_or_404(pipeline_id, user)
         unloaded = await sync_to_async(cache.unload_if_cancelled)(pipeline_id)
         if unloaded or not cache.has_pipeline(pipeline_id):
             await self._aput_pipeline_or_404(pipeline_id, user)

@@ -215,6 +215,45 @@ def test_status_of_a_failed_pipeline_of_another_user_is_404(
 
 
 @pytest.mark.django_db
+def test_status_is_404_when_the_owner_caches_the_pipeline_mid_request(
+    mocker: MockerFixture,
+    cache: LRUPipelineCache,
+    user_client: Client,
+    other_client: Client,
+) -> None:
+    pipeline_id = _save_pipeline(user_client, "own")
+    cache.unload_pipeline(pipeline_id)
+
+    def owner_puts_the_pipeline(cached_id: str) -> bool:
+        cache.put_pipeline(cached_id, CONFIG)
+        return False
+
+    mocker.patch.object(
+        cache, "unload_if_cancelled", side_effect=owner_puts_the_pipeline)
+
+    response = other_client.get(f"{STATUS_URL}?pipeline_id={pipeline_id}")
+
+    assert response.status_code == 404, response.content
+
+
+@pytest.mark.django_db
+def test_status_of_another_user_leaves_the_cached_entry_alone(
+    mocker: MockerFixture,
+    cache: LRUPipelineCache,
+    user_client: Client,
+    other_client: Client,
+) -> None:
+    pipeline_id = _save_pipeline(user_client, "own")
+    cache.get_pipeline(pipeline_id)
+    unload = mocker.spy(cache, "unload_if_cancelled")
+
+    response = other_client.get(f"{STATUS_URL}?pipeline_id={pipeline_id}")
+
+    assert response.status_code == 404, response.content
+    unload.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_owner_gets_the_status_of_a_cached_pipeline(
     cache: LRUPipelineCache,
     user_client: Client,
