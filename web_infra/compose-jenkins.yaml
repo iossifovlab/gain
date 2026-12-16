@@ -425,15 +425,25 @@ services:
   # reports/explore as the agent before compose runs, for the reason of
   # the e2e-tests binds above.
   #
+  # The entrypoint is scripts/bombadil_explore.sh (gain#2699). Bombadil
+  # 0.8.x drops each script on an origin that is not 127.0.0.1 or
+  # *.localhost (antithesishq/bombadil#483), so the app never starts on
+  # http://frontend. The script forwards 127.0.0.1:8080 to frontend:80
+  # with socat and runs Bombadil on http://127.0.0.1:8080. The forward
+  # is plain TCP, so Apache in frontend-e2e gets the Host
+  # 127.0.0.1:8080, the same as the Origin of a POST.
+  #
   # The service writes two files to /reports: trace.bin (the trace of
   # the run) and trace.jsonl (the trace as one JSON object for each
   # state). The stage then runs scripts/bombadil_summary.py on
   # trace.jsonl. The exit code is the one of `bombadil browser test`:
   # 0 for a run without violations, 2 for violations, 1 for an error.
-  # A failed `bombadil trace` turns a 0 into a 1.
+  # A failed `bombadil trace` turns a 0 into a 1. The script exits 1
+  # without a Bombadil run when the forward does not open.
   #
-  # --no-sandbox: the Chromium sandbox needs user namespaces, which the
-  # container does not give a non-root uid.
+  # The script runs Bombadil with --no-sandbox: the Chromium sandbox
+  # needs user namespaces, which the container does not give a
+  # non-root uid.
   explore:
     profiles: ["explore"]
     build:
@@ -445,6 +455,7 @@ services:
     volumes:
       - ../reports/explore:/reports
       - ../web_e2e/bombadil:/app/web_e2e/bombadil:ro
+      - ../scripts/bombadil_explore.sh:/app/scripts/bombadil_explore.sh:ro
     depends_on:
       mail:
         condition: service_started
@@ -455,17 +466,6 @@ services:
     environment:
       # No passwd entry for the agent uid, so HOME would be `/`.
       HOME: /tmp
-    entrypoint:
-      - sh
-      - -c
-      - >-
-        rc=0;
-        bombadil browser test --headless --no-sandbox --time-limit 12m
-        --output-path /reports/trace.bin
-        http://frontend/single-annotation web_e2e/bombadil/gain.ts
-        || rc=$$?;
-        if [ -f /reports/trace.bin ]; then
-        bombadil trace --json /reports/trace.bin > /reports/trace.jsonl
-        || { [ "$$rc" -ne 0 ] || rc=1; };
-        fi;
-        exit "$$rc"
+    # `sh` runs the script, so the mode of the file in the checkout does
+    # not matter.
+    entrypoint: ["sh", "/app/scripts/bombadil_explore.sh"]

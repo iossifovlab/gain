@@ -1,8 +1,11 @@
 // The Bombadil specification of the GAIn web UI (gain#2689).
 //
 // The "Explore" stage of web_e2e/Jenkinsfile.e2e runs it against the
-// e2e stack: `bombadil browser test ... http://frontend/single-annotation
-// web_e2e/bombadil/gain.ts`. Bombadil reads every property and every
+// e2e stack. scripts/bombadil_explore.sh runs `bombadil browser test ...
+// http://127.0.0.1:8080/single-annotation web_e2e/bombadil/gain.ts`,
+// through a socat forward to the frontend: Bombadil 0.8.x drops each
+// script on an origin that is not 127.0.0.1 or *.localhost
+// (antithesishq/bombadil#483). Bombadil reads every property and every
 // action generator that this module exports.
 //
 // The Playwright tsconfig and the eslint config exclude this folder.

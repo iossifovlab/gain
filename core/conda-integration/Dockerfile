@@ -131,6 +131,10 @@ COPY --chown=mambauser:mambauser scripts/bioconda_lag_check.py \
 # either file is absent (#2689, #2690).
 COPY --chown=mambauser:mambauser scripts/bombadil_summary.py \
     scripts/bombadil_known_errors.txt /testbed/scripts/
+# tests/small/test_bombadil_explore.py runs scripts/bombadil_explore.sh
+# and fails, not skips, when the script is absent (#2699).
+COPY --chown=mambauser:mambauser scripts/bombadil_explore.sh \
+    /testbed/scripts/
 # tests/small/test_release_notes.py loads scripts/release_notes.py and
 # fails, not skips, when the script is absent (#2364).
 COPY --chown=mambauser:mambauser scripts/release_notes.py \
