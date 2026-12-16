@@ -734,3 +734,33 @@ describe('web_ui/httpd.conf Cache-Control', () => {
     expect(cacheControlOf(confText, '/media/roboto-ABCD1234.woff2')).toBe('public, immutable');
   });
 });
+
+describe('web_ui/httpd.conf compression', () => {
+  // Brotli for a request that accepts br, gzip for the others
+  // (iossifovlab/gain#2708).
+  const lines = confText
+    .replace(/\\\r?\n/g, ' ')
+    .split('\n')
+    .map((line) => line.trim());
+
+  it('loads mod_brotli', () => {
+    expect(lines).toContainEqual(
+      expect.stringMatching(/^LoadModule\s+brotli_module\s+modules\/mod_brotli\.so$/));
+  });
+
+  it('compresses the text types with brotli first, then gzip', () => {
+    const filters = lines.filter((line) => /^AddOutputFilterByType\s/i.test(line));
+
+    expect(filters).toHaveLength(1);
+    expect(filters[0]).toMatch(/^AddOutputFilterByType\s+BROTLI_COMPRESS;DEFLATE\s/);
+    expect(filters[0]).toContain('text/javascript');
+  });
+
+  it('keeps the ETag of a brotli response', () => {
+    expect(lines).toContain('BrotliAlterETag NoChange');
+  });
+
+  it('keeps the ETag of a gzip response', () => {
+    expect(lines).toContain('DeflateAlterETag NoChange');
+  });
+});
