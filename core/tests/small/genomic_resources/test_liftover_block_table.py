@@ -1,0 +1,311 @@
+# pylint: disable=W0621,C0114,C0116
+import contextlib
+import logging
+import pathlib
+from collections.abc import Generator
+from itertools import starmap
+
+import pyarrow.parquet as pq
+import pytest
+from gain.genomic_resources.cached_repository import GenomicResourceCachedRepo
+from gain.genomic_resources.cli import cli_manage
+from gain.genomic_resources.fsspec_protocol import FsspecReadOnlyProtocol
+from gain.genomic_resources.liftover_block_table import (
+    MissingBlockTableError,
+)
+from gain.genomic_resources.liftover_chain import (
+    LiftoverChain,
+    build_liftover_chain_from_resource,
+)
+from gain.genomic_resources.repository import (
+    GenomicResourceProtocolRepo,
+    GenomicResourceRepo,
+)
+from gain.genomic_resources.testing import (
+    build_filesystem_test_protocol,
+    build_filesystem_test_repository,
+    build_http_test_protocol,
+    build_inmemory_test_protocol,
+    copy_proto_genomic_resources,
+    s3_test_protocol,
+)
+from gain.genomic_resources.testing.builders import a_grr
+from gain.genomic_resources.testing.liftover_chain_builder import (
+    LiftoverChainBuilder,
+    a_liftover_chain,
+)
+
+from .conftest import RunInThreads
+
+BLOCK_TABLE = "statistics/blocks.parquet"
+
+#: Three blocks with gaps between them, on the ``+`` strand.
+GAPPED_CHR1 = """
+chain 5000 chr1 200 + 10 150 chr1 300 + 20 135 1
+30 10 5
+40 20 0
+40
+"""
+
+#: A second chain of ``chr1``, onto the ``-`` strand of ``chr7``.
+REVERSED_CHR1_TAIL = """
+chain 3000 chr1 200 + 160 190 chr7 500 - 100 130 2
+30
+"""
+
+#: ``chr2`` onto the ``-`` strand of ``chr2``, with a gap on both sides.
+REVERSED_CHR2 = """
+chain 4000 chr2 100 + 0 60 chr2 100 - 10 75 3
+20 10 15
+30
+"""
+
+#: The queries of the comparison. The callers name contigs without the
+#: ``chr`` prefix, and the chain lacks ``chr3``.
+QUERIES = [
+    *(("1", pos) for pos in range(1, 202)),
+    *(("2", pos) for pos in range(1, 102)),
+    ("3", 1), ("3", 50),
+]
+
+
+def a_chain_with_gaps_strands_and_renames() -> LiftoverChainBuilder:
+    return a_liftover_chain() \
+        .with_chain(GAPPED_CHR1) \
+        .with_chain(REVERSED_CHR1_TAIL) \
+        .with_chain(REVERSED_CHR2) \
+        .with_chrom_prefix(
+            variant_coordinates={"add_prefix": "chr"},
+            target_coordinates={"del_prefix": "chr"})
+
+
+def repair(root: pathlib.Path) -> None:
+    cli_manage(["repo-repair", "-R", str(root), "-j", "1"])
+
+
+@contextlib.contextmanager
+def served_repo(
+    root: pathlib.Path, scheme: str,
+) -> Generator[GenomicResourceRepo, None, None]:
+    """Serve the repaired filesystem GRR at ``root`` over ``scheme``."""
+    if scheme == "file":
+        yield GenomicResourceProtocolRepo(
+            build_filesystem_test_protocol(root))
+        return
+    if scheme == "http":
+        with build_http_test_protocol(root) as http_proto:
+            yield GenomicResourceProtocolRepo(http_proto)
+        return
+    if scheme == "inmemory":
+        dest = build_inmemory_test_protocol({})
+    elif scheme == "s3":
+        dest = s3_test_protocol()
+    else:
+        raise ValueError(f"unexpected protocol scheme: <{scheme}>")
+    source: FsspecReadOnlyProtocol = build_filesystem_test_protocol(root)
+    copy_proto_genomic_resources(dest, source)
+    yield GenomicResourceProtocolRepo(dest)
+
+
+def lift_three_ways(chain: LiftoverChain) -> tuple[list, list, list]:
+    points = list(starmap(chain.lookup_coordinate, QUERIES))
+    batch = chain.lookup_coordinates(QUERIES)
+    assert chain.liftover is None
+    chain.open()
+    reference = list(starmap(chain.convert_coordinate, QUERIES))
+    return points, batch, reference
+
+
+def test_repair_builds_the_block_table_of_a_chain(
+    tmp_path: pathlib.Path,
+) -> None:
+    a_grr().with_resource("chain", a_liftover_chain()).build_repo(tmp_path)
+
+    repair(tmp_path)
+
+    assert (tmp_path / "chain" / BLOCK_TABLE).is_file()
+
+
+@pytest.mark.parametrize("cached", [False, True], ids=["direct", "cached"])
+def test_the_table_lookups_agree_with_pyliftover(
+    tmp_path: pathlib.Path, grr_scheme: str, cached: bool,
+) -> None:
+    root = tmp_path / "grr"
+    a_grr().with_resource("chain", a_chain_with_gaps_strands_and_renames()) \
+        .build_repo(root)
+    repair(root)
+
+    with served_repo(root, grr_scheme) as served:
+        repo = served
+        if cached:
+            repo = GenomicResourceCachedRepo(served, str(tmp_path / "cache"))
+        chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
+        points, batch, reference = lift_three_ways(chain)
+
+    assert any(lifted is None for lifted in reference)
+    assert {lifted[2] for lifted in reference if lifted} == {"+", "-"}
+    assert points == reference
+    assert batch == reference
+
+
+def test_a_chain_that_is_not_repaired_has_no_table(
+    tmp_path: pathlib.Path,
+) -> None:
+    repo = a_grr().with_resource("unrepaired", a_liftover_chain()) \
+        .build_repo(tmp_path)
+    chain = build_liftover_chain_from_resource(
+        repo.get_resource("unrepaired"))
+
+    assert not chain.has_block_table()
+    with pytest.raises(MissingBlockTableError, match="<unrepaired>"):
+        chain.lookup_coordinate("chr1", 5)
+    with pytest.raises(MissingBlockTableError, match="<unrepaired>"):
+        chain.lookup_coordinates([("chr1", 5)])
+
+
+def test_a_repaired_chain_has_a_table(tmp_path: pathlib.Path) -> None:
+    repo = a_grr().with_resource("chain", a_liftover_chain()) \
+        .build_repo(tmp_path)
+    repair(tmp_path)
+
+    chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
+
+    assert chain.has_block_table()
+
+
+def test_a_repair_after_a_moved_block_gives_the_new_target(
+    tmp_path: pathlib.Path,
+) -> None:
+    a_grr().with_resource("chain", a_liftover_chain().with_chain(
+        "chain 1000 chr1 100 + 0 100 chr1 110 + 10 110 1\n100",
+    )).build_repo(tmp_path)
+    repair(tmp_path)
+    before = build_liftover_chain_from_resource(
+        build_filesystem_test_repository(tmp_path).get_resource("chain"),
+    ).lookup_coordinate("chr1", 5)
+
+    a_liftover_chain().with_chain(
+        "chain 1000 chr1 100 + 0 100 chr1 150 + 50 150 1\n100",
+    ).realize_into(tmp_path / "chain")
+    repair(tmp_path)
+    after = build_liftover_chain_from_resource(
+        build_filesystem_test_repository(tmp_path).get_resource("chain"),
+    ).lookup_coordinate("chr1", 5)
+
+    assert before == ("chr1", 15, "+", 1000)
+    assert after == ("chr1", 55, "+", 1000)
+
+
+#: Two chains whose source blocks overlap on ``chr1:[40, 60)``.
+OVERLAPPING_CHAINS = (
+    "chain 2000 chr1 100 + 0 60 chr1 100 + 0 60 1\n60",
+    "chain 1000 chr1 100 + 40 100 chr5 100 + 40 100 2\n60",
+)
+
+
+def a_chain_with_overlapping_blocks() -> LiftoverChainBuilder:
+    builder = a_liftover_chain()
+    for chain in OVERLAPPING_CHAINS:
+        builder = builder.with_chain(chain)
+    return builder
+
+
+def test_a_chain_with_overlapping_blocks_gets_no_table(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    a_grr().with_resource("overlapping", a_chain_with_overlapping_blocks()) \
+        .build_repo(tmp_path)
+
+    with caplog.at_level(logging.WARNING):
+        repair(tmp_path)
+
+    assert not (tmp_path / "overlapping" / BLOCK_TABLE).exists()
+    assert any(
+        record.levelno == logging.WARNING
+        and "<overlapping>" in record.getMessage()
+        and "overlap" in record.getMessage()
+        for record in caplog.records)
+
+
+def test_a_repair_drops_the_table_when_blocks_start_to_overlap(
+    tmp_path: pathlib.Path,
+) -> None:
+    a_grr().with_resource("chain", a_liftover_chain()).build_repo(tmp_path)
+    repair(tmp_path)
+    assert (tmp_path / "chain" / BLOCK_TABLE).is_file()
+
+    a_chain_with_overlapping_blocks().realize_into(tmp_path / "chain")
+    repair(tmp_path)
+
+    assert not (tmp_path / "chain" / BLOCK_TABLE).exists()
+    chain = build_liftover_chain_from_resource(
+        build_filesystem_test_repository(tmp_path).get_resource("chain"))
+    assert not chain.has_block_table()
+
+
+def a_chain_of_unit_blocks(chrom: str, blocks: int, chain_id: int) -> str:
+    """One chain of ``blocks`` one-base blocks, with a one-base gap."""
+    size = 2 * blocks - 1
+    header = (
+        f"chain 1000 {chrom} {size} + 0 {size} {chrom} {size} + 0 {size} "
+        f"{chain_id}")
+    lines = [
+        header,
+        *(["1 1 1"] * (blocks - 1)),
+        "1",
+    ]
+    return "\n".join(lines)
+
+
+def test_the_block_table_layout(tmp_path: pathlib.Path) -> None:
+    a_grr().with_resource("chain", a_liftover_chain()
+        .with_chain(a_chain_of_unit_blocks("chr2", 150_000, 1))
+        .with_chain(a_chain_of_unit_blocks("chr1", 60_000, 2)),
+    ).build_repo(tmp_path)
+
+    repair(tmp_path)
+
+    parquet = pq.ParquetFile(tmp_path / "chain" / BLOCK_TABLE)
+    table = parquet.read()
+    assert table.column_names == [
+        "chrom", "start", "end", "tchrom", "tstart", "tend",
+        "strand", "score", "chain_id"]
+    keys = list(zip(
+        table.column("chrom").to_pylist(),
+        table.column("start").to_pylist(), strict=True))
+    assert table.num_rows == 210_000
+    assert keys == sorted(keys)
+    groups = [
+        parquet.metadata.row_group(i)
+        for i in range(parquet.metadata.num_row_groups)]
+    assert [group.num_rows for group in groups] == [100_000, 100_000, 10_000]
+    assert {
+        group.column(i).compression
+        for group in groups for i in range(group.num_columns)
+    } == {"ZSTD"}
+
+
+@pytest.mark.parametrize("scheme", ["file", "inmemory"])
+def test_the_lookups_are_safe_from_several_threads(
+    tmp_path: pathlib.Path, scheme: str, run_in_threads: RunInThreads,
+) -> None:
+    root = tmp_path / "grr"
+    a_grr().with_resource("chain", a_chain_with_gaps_strands_and_renames()) \
+        .build_repo(root)
+    repair(root)
+
+    with served_repo(root, scheme) as repo:
+        chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
+
+        def lift() -> tuple[list, list]:
+            return (
+                chain.lookup_coordinates(QUERIES),
+                list(starmap(chain.lookup_coordinate, QUERIES[::10])))
+
+        results, errors = run_in_threads(lift, 8)
+        expected = (
+            chain.lookup_coordinates(QUERIES),
+            list(starmap(chain.lookup_coordinate, QUERIES[::10])))
+
+    assert errors == []
+    assert results == [expected] * 8

@@ -1,0 +1,527 @@
+"""The block table of a liftover chain.
+
+The block table is a Parquet file with one row for each aligned block of
+a UCSC chain file (ADR 0051). The repair writes it to
+``statistics/blocks.parquet`` of the chain resource, and
+`gain.genomic_resources.liftover_chain.LiftoverChain` reads it with
+DuckDB.
+
+A row holds ``chrom, start, end, tchrom, tstart, tend, strand, score,
+chain_id``. ``[start, end)`` is the 0-based half-open source interval.
+``[tstart, tend)`` is the 0-based half-open target interval on the
+forward strand of the target. The rows are sorted by ``chrom, start``.
+"""
+
+from __future__ import annotations
+
+import threading
+from array import array
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from typing import IO, Any, Final
+from urllib.parse import urlparse
+
+import duckdb
+import fsspec
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+from fsspec.implementations.http import HTTPFileSystem
+
+from gain import logging
+from gain.genomic_resources.cached_repository import CachingProtocol
+from gain.genomic_resources.fsspec_protocol import FsspecReadOnlyProtocol
+from gain.genomic_resources.repository import (
+    GenomicResource,
+    ReadWriteRepositoryProtocol,
+)
+
+logger = logging.getLogger(__name__)
+
+#: The resource-relative path of the block table.
+BLOCK_TABLE_FILENAME = "statistics/blocks.parquet"
+
+#: The number of rows in each row group of the block table.
+BLOCK_TABLE_ROW_GROUP_SIZE = 100_000
+
+#: The compression of the block table.
+BLOCK_TABLE_COMPRESSION: Final = "zstd"
+
+#: The version of the table format. The statistics hash of a chain
+#: carries it, so a change of the format rebuilds each table.
+BLOCK_TABLE_FORMAT_VERSION = 1
+
+BLOCK_TABLE_SCHEMA = pa.schema([
+    ("chrom", pa.string()),
+    ("start", pa.int64()),
+    ("end", pa.int64()),
+    ("tchrom", pa.string()),
+    ("tstart", pa.int64()),
+    ("tend", pa.int64()),
+    ("strand", pa.string()),
+    ("score", pa.int64()),
+    ("chain_id", pa.string()),
+])
+
+
+class ChainFormatError(ValueError):
+    """A chain file that the block table builder cannot read."""
+
+
+@dataclass(frozen=True)
+class _ChainHeader:
+    score: int
+    chrom: str
+    start: int
+    end: int
+    tchrom: str
+    tsize: int
+    strand: str
+    tstart: int
+    tend: int
+    chain_id: str | None
+
+
+def _parse_header(line: str) -> _ChainHeader:
+    fields = line.split()
+    if fields[0] != "chain" or len(fields) not in {12, 13}:
+        raise ChainFormatError(f"invalid chain header: {line!r}")
+    if fields[4] != "+":
+        raise ChainFormatError(
+            f"the source strand of a chain must be +: {line!r}")
+    if fields[9] not in {"+", "-"}:
+        raise ChainFormatError(
+            f"the target strand of a chain must be + or -: {line!r}")
+    return _ChainHeader(
+        score=int(fields[1]),
+        chrom=fields[2],
+        start=int(fields[5]),
+        end=int(fields[6]),
+        tchrom=fields[7],
+        tsize=int(fields[8]),
+        strand=fields[9],
+        tstart=int(fields[10]),
+        tend=int(fields[11]),
+        chain_id=fields[12] if len(fields) == 13 else None,
+    )
+
+
+class _BlockColumns:
+    """The columns of the block table, filled one block at a time."""
+
+    def __init__(self) -> None:
+        self.chrom: list[str] = []
+        self.start = array("q")
+        self.end = array("q")
+        self.tchrom: list[str] = []
+        self.tstart = array("q")
+        self.tend = array("q")
+        self.strand: list[str] = []
+        self.score = array("q")
+        self.chain_id: list[str | None] = []
+
+    def add(
+        self, header: _ChainHeader, start: int, tstart: int, size: int,
+    ) -> None:
+        """Add one block; ``tstart`` is on the strand of the chain."""
+        if header.strand == "-":
+            forward_tstart = header.tsize - tstart - size
+        else:
+            forward_tstart = tstart
+        self.chrom.append(header.chrom)
+        self.start.append(start)
+        self.end.append(start + size)
+        self.tchrom.append(header.tchrom)
+        self.tstart.append(forward_tstart)
+        self.tend.append(forward_tstart + size)
+        self.strand.append(header.strand)
+        self.score.append(header.score)
+        self.chain_id.append(header.chain_id)
+
+    def to_table(self) -> pa.Table:
+        return pa.Table.from_arrays([
+            pa.array(self.chrom, pa.string()),
+            pa.array(np.frombuffer(self.start, dtype=np.int64)),
+            pa.array(np.frombuffer(self.end, dtype=np.int64)),
+            pa.array(self.tchrom, pa.string()),
+            pa.array(np.frombuffer(self.tstart, dtype=np.int64)),
+            pa.array(np.frombuffer(self.tend, dtype=np.int64)),
+            pa.array(self.strand, pa.string()),
+            pa.array(np.frombuffer(self.score, dtype=np.int64)),
+            pa.array(self.chain_id, pa.string()),
+        ], schema=BLOCK_TABLE_SCHEMA)
+
+
+def _data_lines(lines: Iterable[str]) -> Iterator[list[str]]:
+    for line in lines:
+        fields = line.split()
+        if not fields or fields[0].startswith("#"):
+            continue
+        yield fields
+
+
+def read_chain_blocks(lines: Iterable[str]) -> pa.Table:
+    """Read the blocks of a UCSC chain file into an unsorted block table.
+
+    Parameters
+    ----------
+    lines : iterable of str
+        The lines of the chain file.
+
+    Returns
+    -------
+    pyarrow.Table
+        One row for each aligned block, in file order, with the schema
+        `BLOCK_TABLE_SCHEMA`.
+
+    Raises
+    ------
+    ChainFormatError
+        If a line of the file does not fit the chain format, or the
+        blocks of a chain do not end where its header says.
+    """
+    columns = _BlockColumns()
+    header: _ChainHeader | None = None
+    start = tstart = 0
+    for fields in _data_lines(lines):
+        if fields[0] == "chain":
+            if header is not None:
+                raise ChainFormatError(
+                    f"chain {header.chain_id} has no last block line")
+            header = _parse_header(" ".join(fields))
+            start, tstart = header.start, header.tstart
+            continue
+        if header is None:
+            raise ChainFormatError(
+                f"a block line comes before any chain header: {fields}")
+        size = int(fields[0])
+        columns.add(header, start, tstart, size)
+        if len(fields) == 3:
+            start += size + int(fields[1])
+            tstart += size + int(fields[2])
+            continue
+        if len(fields) != 1:
+            raise ChainFormatError(f"invalid block line: {fields}")
+        if start + size != header.end or tstart + size != header.tend:
+            raise ChainFormatError(
+                f"the blocks of chain {header.chain_id} do not match "
+                f"its header")
+        header = None
+    if header is not None:
+        raise ChainFormatError(
+            f"chain {header.chain_id} has no last block line")
+    return columns.to_table()
+
+
+def sort_blocks(table: pa.Table) -> pa.Table:
+    """Sort a block table by ``chrom, start``."""
+    return table.sort_by([("chrom", "ascending"), ("start", "ascending")])
+
+
+def count_overlapping_blocks(table: pa.Table) -> int:
+    """Count the blocks whose source interval overlaps an earlier block.
+
+    Parameters
+    ----------
+    table : pyarrow.Table
+        A block table sorted by ``chrom, start``.
+
+    Returns
+    -------
+    int
+        The number of blocks that start before the end of a block that
+        sorts before them on the same contig. Zero means that no two
+        source blocks overlap.
+    """
+    if table.num_rows < 2:
+        return 0
+    chrom = table.column("chrom").combine_chunks()
+    start = table.column("start").to_numpy()
+    end = table.column("end").to_numpy()
+    same_chrom = pc.equal(chrom[1:], chrom[:-1]).to_numpy(
+        zero_copy_only=False)
+    # The end of the furthest reaching block so far on the same contig.
+    reach = end.copy()
+    boundaries = np.flatnonzero(~same_chrom) + 1
+    for segment in np.split(np.arange(len(end)), boundaries):
+        reach[segment] = np.maximum.accumulate(end[segment])
+    return int(np.count_nonzero(same_chrom & (start[1:] < reach[:-1])))
+
+
+def write_block_table(table: pa.Table, outfile: IO) -> None:
+    """Write a sorted block table to ``outfile`` as Parquet."""
+    pq.write_table(
+        table, outfile,
+        compression=BLOCK_TABLE_COMPRESSION,
+        row_group_size=BLOCK_TABLE_ROW_GROUP_SIZE)
+
+
+def build_block_table(resource: GenomicResource, chain_filename: str) -> bool:
+    """Build the block table of a liftover chain resource.
+
+    The function reads the chain file of the resource and writes the
+    table to `BLOCK_TABLE_FILENAME`. When the source blocks of the chain
+    overlap, the function writes no table, deletes a table that an older
+    build left, and logs a warning.
+
+    Parameters
+    ----------
+    resource : GenomicResource
+        A ``liftover_chain`` resource in a writable repository.
+    chain_filename : str
+        The name of the chain file of the resource.
+
+    Returns
+    -------
+    bool
+        True when the function wrote the table, False when the chain has
+        overlapping blocks.
+    """
+    with resource.open_raw_file(
+            chain_filename, "rt", compression=True) as chain_file:
+        table = sort_blocks(read_chain_blocks(chain_file))
+
+    overlaps = count_overlapping_blocks(table)
+    if overlaps:
+        logger.warning(
+            "liftover chain <%s> has %d source blocks that overlap other "
+            "blocks; no block table is built for it",
+            resource.resource_id, overlaps)
+        proto = resource.proto
+        if resource.file_exists(BLOCK_TABLE_FILENAME):
+            assert isinstance(proto, ReadWriteRepositoryProtocol)
+            proto.delete_resource_file(resource, BLOCK_TABLE_FILENAME)
+        return False
+
+    with resource.proto.open_raw_file(
+            resource, BLOCK_TABLE_FILENAME, "wb") as outfile:
+        write_block_table(table, outfile)
+    return True
+
+
+class MissingBlockTableError(Exception):
+    """A block table lookup on a liftover chain that has no block table."""
+
+    def __init__(self, resource_id: str):
+        super().__init__(
+            f"liftover chain <{resource_id}> has no block table "
+            f"({BLOCK_TABLE_FILENAME}); repair the resource to build it")
+        self.resource_id = resource_id
+
+
+class _DuckDBHTTPFileSystem(HTTPFileSystem):  # pylint: disable=abstract-method
+    """The fsspec HTTP filesystem, with the ``modified`` that DuckDB calls.
+
+    ``HTTPFileSystem`` inherits the abstract ``modified``, which raises
+    ``NotImplementedError``. The class serves only the DuckDB
+    registration: the GRR keeps its own filesystem.
+    """
+
+    def modified(self, path: str) -> datetime:
+        """Return the ``Last-Modified`` time of a file, or the epoch."""
+        stamp: str | None = self.info(path).get("Last-Modified")
+        if not stamp:
+            return datetime.fromtimestamp(0, tz=UTC)
+        return parsedate_to_datetime(stamp)
+
+
+#: The target position of a 0-based source position ``q.pos`` in a block
+#: ``b``, 0-based on the forward strand of the target. The point query
+#: spells the same expression.
+_TARGET_POSITION_SQL = """
+    CASE WHEN b.strand = '-'
+        THEN b.tend - 1 - (q.pos - b.start)
+        ELSE b.tstart + (q.pos - b.start)
+    END
+"""
+
+_POINT_QUERY = """
+    SELECT
+        b.tchrom,
+        CASE WHEN b.strand = '-'
+            THEN b.tend - 1 - (q.pos - b.start)
+            ELSE b.tstart + (q.pos - b.start)
+        END,
+        b.strand, b.score
+    FROM read_parquet($url) AS b, (SELECT $pos::BIGINT AS pos) AS q
+    WHERE b.chrom = $chrom AND b.start <= q.pos AND q.pos < b."end"
+    ORDER BY b.start
+    LIMIT 1
+"""
+
+_BATCH_QUERY = """
+    WITH b AS (
+        SELECT chrom, start, "end", tchrom, tstart, tend, strand, score
+        FROM read_parquet($url)
+        WHERE chrom IN ({chroms})
+            AND start <= $max_pos AND "end" > $min_pos
+    )
+    SELECT q.idx, b.tchrom, {target}, b.strand, b.score
+    FROM _liftover_queries AS q
+    ASOF JOIN b ON q.chrom = b.chrom AND q.pos >= b.start
+    WHERE q.pos < b."end"
+"""
+
+_QUERY_SCHEMA = pa.schema([
+    ("idx", pa.int64()),
+    ("chrom", pa.string()),
+    ("pos", pa.int64()),
+])
+
+_DUCKDB_CONFIG = {
+    # The table is read through fsspec; DuckDB fetches no extension.
+    "autoinstall_known_extensions": False,
+    "autoload_known_extensions": False,
+    # A repair rewrites the table in place; a cached copy would go stale.
+    "enable_external_file_cache": False,
+}
+
+
+def _connect() -> duckdb.DuckDBPyConnection:
+    known = set(duckdb.connect().execute(
+        "SELECT name FROM duckdb_settings()").fetchnumpy()["name"])
+    return duckdb.connect(config={
+        name: value for name, value in _DUCKDB_CONFIG.items()
+        if name in known})
+
+
+def _duckdb_filesystem(
+    filesystem: fsspec.AbstractFileSystem,
+) -> fsspec.AbstractFileSystem:
+    if isinstance(filesystem, HTTPFileSystem):
+        return _DuckDBHTTPFileSystem(**filesystem.storage_options)
+    return filesystem
+
+
+Hit = tuple[str, int, str, int]
+
+
+class BlockTableReader:
+    """Look positions up in the block table of a liftover chain.
+
+    The reader opens one DuckDB connection, at the first lookup, and each
+    lookup runs on a cursor of its own, so the lookups are safe to call
+    from several threads. DuckDB reads the table through the fsspec
+    filesystem of the GRR. A cached GRR reads the cached local copy.
+
+    The positions are 0-based, and so are the target positions of a hit.
+    """
+
+    def __init__(self, resource: GenomicResource):
+        self.resource = resource
+        self._lock = threading.Lock()
+        self._connection: duckdb.DuckDBPyConnection | None = None
+        self._registered = False
+
+    def _table_url(self) -> str:
+        resource = self.resource
+        if not resource.file_exists(BLOCK_TABLE_FILENAME):
+            raise MissingBlockTableError(resource.resource_id)
+        proto = resource.proto
+        url = proto.get_resource_file_url(resource, BLOCK_TABLE_FILENAME)
+        scheme = urlparse(url).scheme
+        if scheme in {"", "file"}:
+            return urlparse(url).path
+        if isinstance(proto, CachingProtocol) or \
+                not isinstance(proto, FsspecReadOnlyProtocol):
+            raise TypeError(
+                f"liftover chain <{resource.resource_id}>: the block table "
+                f"is not readable from a {type(proto).__name__}")
+        self._register(proto.filesystem)
+        return url
+
+    def _register(self, filesystem: fsspec.AbstractFileSystem) -> None:
+        with self._lock:
+            if self._registered:
+                return
+            self._connection_locked().register_filesystem(
+                _duckdb_filesystem(filesystem))
+            self._registered = True
+
+    def _connection_locked(self) -> duckdb.DuckDBPyConnection:
+        if self._connection is None:
+            self._connection = _connect()
+        return self._connection
+
+    def _cursor(self) -> duckdb.DuckDBPyConnection:
+        with self._lock:
+            return self._connection_locked().cursor()
+
+    def lookup_one(self, chrom: str, pos: int) -> Hit | None:
+        """Look up one 0-based position with a point query.
+
+        Returns
+        -------
+        tuple of (str, int, str, int) or None
+            The target contig, the 0-based target position, the strand of
+            the target and the chain score, or ``None`` for a miss.
+
+        Raises
+        ------
+        MissingBlockTableError
+            If the chain has no block table.
+        """
+        url = self._table_url()
+        cursor = self._cursor()
+        try:
+            row = cursor.execute(
+                _POINT_QUERY, {"url": url, "chrom": chrom, "pos": pos},
+            ).fetchone()
+        finally:
+            cursor.close()
+        if row is None:
+            return None
+        return (row[0], int(row[1]), row[2], int(row[3]))
+
+    def lookup(
+        self, coordinates: Sequence[tuple[str, int]],
+    ) -> list[Hit | None]:
+        """Look up a batch of 0-based positions with one ``ASOF JOIN``.
+
+        The query reads only the contigs and the position range of the
+        batch from the table.
+
+        Returns
+        -------
+        list
+            One result for each coordinate, in the input order: the hit
+            as `lookup_one` gives it, or ``None`` for a miss.
+
+        Raises
+        ------
+        MissingBlockTableError
+            If the chain has no block table.
+        """
+        url = self._table_url()
+        result: list[Hit | None] = [None] * len(coordinates)
+        if not coordinates:
+            return result
+        chroms = sorted({chrom for chrom, _ in coordinates})
+        positions = [pos for _, pos in coordinates]
+        params: dict[str, Any] = {
+            "url": url,
+            "min_pos": min(positions),
+            "max_pos": max(positions),
+        }
+        params.update({f"chrom_{i}": chrom for i, chrom in enumerate(chroms)})
+        query = _BATCH_QUERY.format(
+            chroms=", ".join(f"$chrom_{i}" for i in range(len(chroms))),
+            target=_TARGET_POSITION_SQL)
+        queries = pa.Table.from_arrays([
+            pa.array(range(len(coordinates)), pa.int64()),
+            pa.array([chrom for chrom, _ in coordinates], pa.string()),
+            pa.array(positions, pa.int64()),
+        ], schema=_QUERY_SCHEMA)
+
+        cursor = self._cursor()
+        try:
+            cursor.register("_liftover_queries", queries)
+            rows = cursor.execute(query, params).fetchall()
+        finally:
+            cursor.close()
+        for idx, tchrom, tpos, strand, score in rows:
+            result[idx] = (tchrom, int(tpos), strand, int(score))
+        return result

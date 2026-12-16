@@ -2,7 +2,7 @@
 Liftover chains
 ===============
 
-Liftover chains convert genomic coordinates from one reference genome assembly to another, for example from ``hg19`` to ``hg38``. A liftover chain resource contains a UCSC chain file describing how regions of the two assemblies align. GAIn provides the :class:`~gain.genomic_resources.liftover_chain.LiftoverChain` Python class for performing these conversions using ``pyliftover``.
+Liftover chains convert genomic coordinates from one reference genome assembly to another, for example from ``hg19`` to ``hg38``. A liftover chain resource contains a UCSC chain file describing how regions of the two assemblies align. GAIn provides the :class:`~gain.genomic_resources.liftover_chain.LiftoverChain` Python class for performing these conversions, using ``pyliftover`` or the block table of the chain.
 
 Accessing a liftover chain
 --------------------------
@@ -55,6 +55,26 @@ Converting genomic coordinates
 
 The results depend on the alignments in the chain file. If a position does not lie within any aligned block, ``convert_coordinate()`` returns ``None``. A successfully converted position may retain the same chromosome name or numerical coordinate, so ``None`` is the indicator of an unsuccessful conversion. If a position maps to more than one target location, the method returns the first mapping.
 
+Converting with the block table
+-------------------------------
+
+The repair of a repository (``grr_manage repo-repair`` or ``grr_manage resource-repair``) builds a block table for each liftover chain: the Parquet file ``statistics/blocks.parquet`` with one row for each aligned block of the chain file. :meth:`~gain.genomic_resources.liftover_chain.LiftoverChain.has_block_table` tells whether a chain has the table.
+
+Two lookups read the table with DuckDB. They do not load the chain file, so they need no ``open()``:
+
+* :meth:`~gain.genomic_resources.liftover_chain.LiftoverChain.lookup_coordinate` converts one position.
+* :meth:`~gain.genomic_resources.liftover_chain.LiftoverChain.lookup_coordinates` converts a list of ``(chromosome, position)`` pairs with one query, and returns one result for each pair, in the input order.
+
+Each lookup gives the same result as ``convert_coordinate()``: the same tuple, the same 1-based positions, the same chromosome renames and ``None`` for a position in no aligned block. The lookups are safe to call from several threads.
+
+.. code-block:: python
+
+    if chain.has_block_table():
+        print(chain.lookup_coordinate("chr1", 1_000_000))
+        print(chain.lookup_coordinates([("chr1", 1_000_000), ("chr1", 5_000_000)]))
+
+The repair builds no table for a chain whose source blocks overlap, and logs a warning. A lookup on a chain with no table raises ``MissingBlockTableError`` of the module ``gain.genomic_resources.liftover_block_table``. Such a chain converts only with ``convert_coordinate()``.
+
 Chromosome naming conventions
 -----------------------------
 
@@ -82,7 +102,10 @@ and ``grr.build_liftover_chain_from_resource``.
    LiftoverChain.close
    LiftoverChain.convert_coordinate
    LiftoverChain.files
+   LiftoverChain.has_block_table
    LiftoverChain.is_open
+   LiftoverChain.lookup_coordinate
+   LiftoverChain.lookup_coordinates
    LiftoverChain.map_chromosome
    LiftoverChain.open
 

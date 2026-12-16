@@ -648,7 +648,69 @@ pipeline {
                             }
                             post { always { script { publishReports('core') } } }
                         }
-        
+
+                        stage('core (duckdb 2)') {
+                            // gain-core supports DuckDB 1.5 and DuckDB 2
+                            // (#2653). uv.lock pins DuckDB 1.5, so the
+                            // core stage tests DuckDB 1.5. This stage
+                            // builds the core CI image under its own tag,
+                            // installs duckdb>=2,<3 over the lock in the
+                            // container and runs again the tests of the
+                            // liftover block table, the one part of
+                            // gain-core that uses DuckDB. It runs no
+                            // linter and builds no wheel. The console log
+                            // shows the DuckDB version of the run. The
+                            // PyPI wheels of DuckDB 2 need a CPU with
+                            // AVX2, and the agent of this pipeline is not
+                            // dory. gpf runs the same check (gpf#1660).
+                            environment {
+                                COMPOSE_PROJECT = "gain-ci-${env.CI_TAG}-duckdb2"
+                                COMPOSE_NETWORK = "gain-ci-${env.CI_TAG}-duckdb2_default"
+                            }
+                            steps {
+                                script {
+                                    def cells = load 'ci/cells.groovy'
+                                    String imageTag = "gain-core-duckdb2-ci:${env.CI_TAG}"
+                                    sh label: 'Build core image for DuckDB 2', script: """
+                                        docker build -f core/Dockerfile \\
+                                            --build-arg PYTHON_IMAGE=${env.PYTHON_IMAGE} \\
+                                            -t ${imageTag} .
+                                    """
+                                    cells.withFixtures(env.COMPOSE_PROJECT) {
+                                        sh label: 'Run the block table tests on DuckDB 2', script: """
+                                            mkdir -p reports/core_duckdb_2
+                                            docker run --rm \\
+                                                --name gain-core-duckdb2-ci-${env.CI_TAG} \\
+                                                --label ci-tag=${env.CI_TAG} \\
+                                                --network "\$COMPOSE_NETWORK" \\
+                                                ${cells.fixtureEndpointEnv()} \\
+                                                -v \$PWD/core/tests/.test_grr:/workspace/core/tests/.test_grr \\
+                                                -v \$PWD/reports/core_duckdb_2:/reports \\
+                                                ${imageTag} \\
+                                                sh -c '
+                                                    set +e
+                                                    uv pip install --python /workspace/.venv/bin/python \\
+                                                        "duckdb>=2,<3"
+                                                    install_exit=\$?
+                                                    echo "DuckDB version of this run:"
+                                                    python -c "import duckdb; print(duckdb.__version__)"
+                                                    pytest -n 2 --enable-http-testing --enable-s3-testing \\
+                                                        --junitxml=/reports/pytest.xml \\
+                                                        tests/small/genomic_resources/test_liftover_block_table.py
+                                                    pytest_exit=\$?
+                                                    chmod -R a+rw /reports
+                                                    if [ \$install_exit -ne 0 ]; then
+                                                        exit \$install_exit
+                                                    fi
+                                                    exit \$pytest_exit
+                                                '
+                                        """
+                                    }
+                                }
+                            }
+                            post { always { script { publishReports('core_duckdb_2') } } }
+                        }
+
                         stage('demo_annotator') {
                             steps {
                                 script {
@@ -2075,7 +2137,7 @@ pipeline {
                 # <name>:$BUILD_NUMBER here would untag a concurrent
                 # branch's image and reintroduce #478 wholesale: this
                 # loop was the original bug's delivery mechanism.
-                for img in gain-core-ci gain-demo-annotator-ci gain-vep-annotator-ci gain-spliceai-annotator-ci gain-web-api-ci gain-web-ui-ci gain-info-pages-e2e-ci gain-conda-builder-ci; do
+                for img in gain-core-ci gain-core-duckdb2-ci gain-demo-annotator-ci gain-vep-annotator-ci gain-spliceai-annotator-ci gain-web-api-ci gain-web-ui-ci gain-info-pages-e2e-ci gain-conda-builder-ci; do
                     docker rmi "$img:${CI_TAG}" 2>/dev/null || true
                 done
                 # Phase 9: registry-prefixed prod images. The build-local
