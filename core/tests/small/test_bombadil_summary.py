@@ -9,7 +9,6 @@ the first state.
 import importlib.util
 import json
 import pathlib
-import re
 import sys
 from types import ModuleType
 from typing import Any
@@ -266,6 +265,18 @@ def test_an_entry_must_match_the_whole_key(summary: ModuleType) -> None:
     assert result == [f"new\t{key}\t1\t{compact(CLICK)}"]
 
 
+def test_an_entry_that_matches_only_the_start_of_a_key_is_new(
+    summary: ModuleType,
+) -> None:
+    known = summary.parse_known_errors(["#2687\tERROR na"])
+    key = "ERROR name is undefined"
+    lines = [state(1, CLICK, console_errors(key))]
+
+    result = summary.mark(summary.summarize(lines), known)
+
+    assert result == [f"new\t{key}\t1\t{compact(CLICK)}"]
+
+
 def test_comment_lines_and_empty_lines_are_skipped(
     summary: ModuleType,
 ) -> None:
@@ -296,25 +307,14 @@ def test_a_line_with_no_tab_or_no_issue_is_an_error_naming_the_line(
 REPO_KNOWN_ERRORS = REPO_ROOT / "scripts" / "bombadil_known_errors.txt"
 
 
-def repo_entries() -> list[tuple[str, str]]:
-    """Return the issue and the pattern of each entry of the repo file."""
-    text = REPO_KNOWN_ERRORS.read_text(encoding="utf-8")
-    entries = []
-    for line in text.splitlines():
-        if not line.strip() or line.startswith("# "):
-            continue
-        issue, _, pattern = line.partition("\t")
-        entries.append((issue, pattern))
-    return entries
+def test_each_entry_of_the_repo_file_compiles_and_names_an_issue(
+    summary: ModuleType,
+) -> None:
+    lines = REPO_KNOWN_ERRORS.read_text(encoding="utf-8").splitlines()
 
-
-def test_each_entry_of_the_repo_file_compiles_and_names_an_issue() -> None:
-    entries = repo_entries()
+    entries = summary.parse_known_errors(lines)
 
     assert entries
-    for issue, pattern in entries:
-        assert re.fullmatch(r"(?:[\w.-]+/[\w.-]+)?#\d+", issue), issue
-        re.compile(pattern)
 
 
 UNDEFINED = "ERROR TypeError: Cannot read properties of undefined"
@@ -394,6 +394,8 @@ def test_main_with_only_known_lines_writes_no_message(
     known = tmp_path / "known.txt"
     known.write_text("#2687\tERROR na\n", encoding="utf-8")
     out = tmp_path / "exploration-summary.txt"
+    (tmp_path / "exploration-new.md").write_text(
+        "a message of an earlier run\n", encoding="utf-8")
 
     code = summary.main([
         str(trace), str(out),
@@ -405,3 +407,26 @@ def test_main_with_only_known_lines_writes_no_message(
         f"known\tERROR na\t1\t{compact(CLICK)}\n"
     )
     assert not (tmp_path / "exploration-new.md").exists()
+
+
+def test_main_with_a_malformed_known_errors_file_keeps_the_summary(
+    summary: ModuleType, tmp_path: pathlib.Path,
+) -> None:
+    trace = write_trace(
+        tmp_path / "trace.jsonl",
+        state(1, CLICK, console_errors("ERROR na")),
+    )
+    known = tmp_path / "known.txt"
+    known.write_text("#2687 ERROR na\n", encoding="utf-8")
+    out = tmp_path / "exploration-summary.txt"
+
+    code = summary.main([
+        str(trace), str(out),
+        "--known-errors", str(known), "--build-url", BUILD_URL,
+    ])
+
+    assert code == 1
+    assert out.read_text(encoding="utf-8") == (
+        f"new\tERROR na\t1\t{compact(CLICK)}\n"
+    )
+    assert (tmp_path / "exploration-new.md").exists()

@@ -33,7 +33,8 @@ An entry of the known-errors file (``scripts/bombadil_known_errors.txt``)
 is the issue that tracks the error, ``#<n>`` or ``<org>/<repo>#<n>``,
 one tab, and a regular expression: the rest of the line. An empty line
 and a line that starts with ``# `` are comments. With no known-errors
-file, each key is ``new``.
+file, each key is ``new``. With a malformed known-errors file, the
+script prints the error, marks each key ``new`` and exits with 1.
 
 When one or more lines are ``new``, the script also writes
 ``exploration-new.md`` next to the summary: the text of the Zulip
@@ -228,9 +229,15 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as error:
         return error.code if isinstance(error.code, int) else 2
     known: list[KnownError] = []
+    code = 0
     if args.known_errors is not None:
         with args.known_errors.open(encoding="utf-8") as lines:
-            known = parse_known_errors(lines)
+            try:
+                known = parse_known_errors(lines)
+            except ValueError as error:
+                # Keep the summary: each line is new, and the exit is 1.
+                print(error, file=sys.stderr)
+                code = 1
     with args.trace.open(encoding="utf-8") as trace:
         marked = mark(summarize(trace), known)
     args.summary.write_text(
@@ -241,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
         message_path.unlink(missing_ok=True)
     else:
         message_path.write_text(message, encoding="utf-8")
-    return 0
+    return code
 
 
 if __name__ == "__main__":
