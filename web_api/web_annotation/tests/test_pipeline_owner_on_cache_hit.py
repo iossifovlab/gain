@@ -224,17 +224,20 @@ def test_status_is_404_when_the_owner_caches_the_pipeline_mid_request(
 ) -> None:
     pipeline_id = _save_pipeline(user_client, "own")
     cache.unload_pipeline(pipeline_id)
+    real_check = User.check_pipeline_owner
 
-    def owner_puts_the_pipeline(cached_id: str) -> bool:
-        cache.put_pipeline(cached_id, CONFIG)
-        return False
+    def owner_puts_the_pipeline(user: User, pipeline: Any) -> bool:
+        cache.put_pipeline(pipeline_id, CONFIG)
+        return real_check(user, pipeline)
 
     mocker.patch.object(
-        cache, "unload_if_cancelled", side_effect=owner_puts_the_pipeline)
+        User, "check_pipeline_owner", autospec=True,
+        side_effect=owner_puts_the_pipeline)
 
     response = other_client.get(f"{STATUS_URL}?pipeline_id={pipeline_id}")
 
     assert response.status_code == 404, response.content
+    assert cache.has_pipeline(pipeline_id), "the race did not happen"
 
 
 @pytest.mark.django_db
