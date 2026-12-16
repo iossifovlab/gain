@@ -876,6 +876,20 @@ class LRUPipelineCache:
         self._close_detached(*detached)
         return True
 
+    def unload_if_cancelled(self, pipeline_id: str) -> bool:
+        """Unload the cached build of the id if it was cancelled.
+
+        A cancelled build never produces a pipeline, so a reader that does
+        not wait for the build calls this and starts a new build when it
+        returns ``True``. Returns ``False`` when the id is not cached or its
+        build was not cancelled.
+        """
+        with self._cache_lock:
+            entry = self._cache.get(pipeline_id)
+            if entry is None or not entry.future.cancelled():
+                return False
+        return self._unload_cancelled_build(entry)
+
     def get_pipeline(self, pipeline_id: str) -> ThreadSafePipeline:
         """Get a pipeline by its ID."""
         started = time.time()

@@ -1,9 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 
-import { PipelineEditorService } from './pipeline-editor.service';
-import { HttpClient, HttpErrorResponse, HttpParams, provideHttpClient } from '@angular/common/http';
+import { PipelineEditorService, PipelineLoadingError } from './pipeline-editor.service';
+import { HttpClient, HttpErrorResponse, HttpParams, HttpResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { of, lastValueFrom, take, throwError } from 'rxjs';
+import { lastValueFrom, Observable, of, take, throwError } from 'rxjs';
 import {
   AnnotatorConfig,
   AnnotatorAttribute,
@@ -69,6 +69,11 @@ const mockResources = [
   }
   /* eslint-enable */
 ];
+
+/** An answer of 200 with `body`, as a request with `observe: 'response'` gets it. */
+function ok<T>(body: T): Observable<HttpResponse<T>> {
+  return of(new HttpResponse({status: 200, body: body}));
+}
 
 describe('PipelineEditorService', () => {
   let service: PipelineEditorService;
@@ -228,7 +233,7 @@ describe('PipelineEditorService', () => {
 
   it('should get attributes of annotator type', async() => {
     const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
-    httpPostSpy.mockReturnValue(of({
+    httpPostSpy.mockReturnValue(ok({
       attributes: [{
         name: 'fitcons_i6_merged',
         source: 'fc_i6_score',
@@ -244,7 +249,7 @@ describe('PipelineEditorService', () => {
       total_attributes: 1,
     }));
 
-    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
+    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true, observe: 'response' };
     const getResponse = service.getAttributes(
       'pipelineId',
       'position_score',
@@ -287,9 +292,9 @@ describe('PipelineEditorService', () => {
 
   it('should get attributes of pipeline', async() => {
     const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
-    httpGetSpy.mockReturnValue(of(['normalized_allele', 'hg19_annotatable']));
+    httpGetSpy.mockReturnValue(ok(['normalized_allele', 'hg19_annotatable']));
 
-    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
+    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true, observe: 'response' };
     const getResponse = service.getPipelineAttributes(
       'pipelineId',
       'input_annotatable',
@@ -364,9 +369,9 @@ describe('PipelineEditorService', () => {
     'target_genome: hg19/genomes/GATK_ResourceBundle_5777_b37_phiX174\n';
 
     const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
-    httpPostSpy.mockReturnValue(of(yml));
+    httpPostSpy.mockReturnValue(ok(yml));
 
-    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
+    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true, observe: 'response' };
     const getResponse = service.getAnnotatorYml(
       'pipelineId', 'liftover_annotator', liftoverResources, [liftoverAttribute]
     );
@@ -389,9 +394,9 @@ describe('PipelineEditorService', () => {
 
   it('should include aggregator in yml request when attribute has selectedAggregator', () => {
     const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
-    httpPostSpy.mockReturnValue(of('yml'));
+    httpPostSpy.mockReturnValue(ok('yml'));
 
-    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
+    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true, observe: 'response' };
     service.getAnnotatorYml('pipelineId', 'gene_score_annotator', {}, [{
       ...liftoverAttribute,
       source: 'pLI',
@@ -423,9 +428,9 @@ describe('PipelineEditorService', () => {
 
   it('should include aggregator and parameter in yml request for parametrized aggregator', () => {
     const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
-    httpPostSpy.mockReturnValue(of('yml'));
+    httpPostSpy.mockReturnValue(ok('yml'));
 
-    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
+    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true, observe: 'response' };
     service.getAnnotatorYml('pipelineId', 'gene_score_annotator', {}, [{
       ...liftoverAttribute,
       source: 'pLI',
@@ -458,9 +463,9 @@ describe('PipelineEditorService', () => {
 
   it('should omit aggregator in yml request for non-aggregatable attribute', () => {
     const httpPostSpy = vi.spyOn(HttpClient.prototype, 'post');
-    httpPostSpy.mockReturnValue(of('yml'));
+    httpPostSpy.mockReturnValue(ok('yml'));
 
-    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
+    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true, observe: 'response' };
     service.getAnnotatorYml('pipelineId', 'gene_score_annotator', {}, [{
       ...liftoverAttribute,
       source: 'pLI_rank_null',
@@ -535,7 +540,7 @@ describe('PipelineEditorService', () => {
       pLI_rank_null: null
     };
     /* eslint-enable */
-    vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(of(mock));
+    vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(ok(mock));
     const res = await lastValueFrom(
       service.getAttributesAggregators('gene_score_annotator', 'pipelineId', {}, ['pLI', 'pLI_rank', 'pLI_rank_null'])
         .pipe(take(1))
@@ -565,9 +570,9 @@ describe('PipelineEditorService', () => {
       pLI_rank_null: null
     };
 
-    const postSpy = vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(of(mock));
+    const postSpy = vi.spyOn(HttpClient.prototype, 'post').mockReturnValue(ok(mock));
 
-    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true };
+    const options = { headers: {'X-CSRFToken': ''}, withCredentials: true, observe: 'response' };
 
     service.getAttributesAggregators(
       'gene_score_annotator',
@@ -741,7 +746,7 @@ describe('PipelineEditorService', () => {
   it('should get all attribute names of a pipeline', async() => {
     const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     // eslint-disable-next-line camelcase
-    httpGetSpy.mockReturnValue(of(
+    httpGetSpy.mockReturnValue(ok(
       [
         'normalized_allele',
         'CLNSIG',
@@ -755,7 +760,7 @@ describe('PipelineEditorService', () => {
 
     expect(httpGetSpy).toHaveBeenCalledWith(
       '//localhost:8000/api/editor/pipeline_attributes?pipeline_id=pipelineId',
-      { headers: { 'X-CSRFToken': '' }, withCredentials: true }
+      { headers: { 'X-CSRFToken': '' }, withCredentials: true, observe: 'response' }
     );
     const res = await lastValueFrom(getResponse.pipe(take(1)));
     expect(res).toStrictEqual([
@@ -770,13 +775,13 @@ describe('PipelineEditorService', () => {
   it('should get attribute names of a pipeline with specific attribute type', async() => {
     const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     // eslint-disable-next-line camelcase
-    httpGetSpy.mockReturnValue(of(['cadd_phred', 'cadd_raw']));
+    httpGetSpy.mockReturnValue(ok(['cadd_phred', 'cadd_raw']));
 
     const getResponse = service.getPipelineAttributesNames('pipelineId', 'str');
 
     expect(httpGetSpy).toHaveBeenCalledWith(
       '//localhost:8000/api/editor/pipeline_attributes?pipeline_id=pipelineId&attribute_type=str',
-      { headers: { 'X-CSRFToken': '' }, withCredentials: true }
+      { headers: { 'X-CSRFToken': '' }, withCredentials: true, observe: 'response' }
     );
     const res = await lastValueFrom(getResponse.pipe(take(1)));
     expect(res).toStrictEqual(['cadd_phred', 'cadd_raw']);
@@ -877,5 +882,34 @@ describe('PipelineEditorService', () => {
 
     await expect(() => lastValueFrom(result.pipe(take(1))))
       .rejects.toThrow('Error occurred!');
+  });
+
+  // While the build of the pipeline runs, the editor endpoints answer 202
+  // with `{"status": "loading"}` (gain#2654). HttpClient reads a 202 as a
+  // success, so no method may map that body as data.
+  describe('while the pipeline is loading', () => {
+    function answerLoading(method: 'get' | 'post'): void {
+      vi.spyOn(HttpClient.prototype, method).mockReturnValue(
+        of(new HttpResponse({status: 202, body: {status: 'loading'}}))
+      );
+    }
+
+    it.each([
+      ['getPipelineAttributes', 'get', (): Observable<unknown> =>
+        service.getPipelineAttributes('pipelineId', 'annotatable')],
+      ['getPipelineAttributesNames', 'get', (): Observable<unknown> =>
+        service.getPipelineAttributesNames('pipelineId')],
+      ['getAttributes', 'post', (): Observable<unknown> =>
+        // eslint-disable-next-line camelcase
+        service.getAttributes('pipelineId', 'position_score', {resource_id: 'res1'})],
+      ['getAnnotatorYml', 'post', (): Observable<unknown> =>
+        service.getAnnotatorYml('pipelineId', 'liftover_annotator', {}, [])],
+      ['getAttributesAggregators', 'post', (): Observable<unknown> =>
+        service.getAttributesAggregators('position_score', 'pipelineId', {}, ['pos1'])],
+    ] as const)('%s signals loading on a 202', async(_name, method, request) => {
+      answerLoading(method);
+
+      await expect(lastValueFrom(request())).rejects.toBeInstanceOf(PipelineLoadingError);
+    });
   });
 });

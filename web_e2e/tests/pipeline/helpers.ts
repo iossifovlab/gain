@@ -1,6 +1,25 @@
-import { expect, Page } from '@playwright/test';
+import { expect, Page, Response } from '@playwright/test';
 import { PipelineEditor } from '../../pages/pipeline-editor.page';
 import * as utils from '../../utils';
+
+/**
+ * Match a `pipeline_status` response that reports a loaded pipeline.
+ *
+ * The endpoint answers at once while the build runs, with the body
+ * `{"status": "loading"}` (gain#2654). Only a body with `"status": "loaded"`
+ * means that the status bar has its counts.
+ */
+export async function isLoadedPipelineStatus(resp: Response): Promise<boolean> {
+  if (!resp.url().includes('api/editor/pipeline_status') || resp.status() !== 200) {
+    return false;
+  }
+  try {
+    const body = await resp.json() as { status?: unknown };
+    return body.status === 'loaded';
+  } catch {
+    return false;
+  }
+}
 
 export async function customDefaultPipeline(page: Page): Promise<void> {
   const editor = new PipelineEditor(page);

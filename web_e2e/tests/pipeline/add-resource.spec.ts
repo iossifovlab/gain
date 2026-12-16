@@ -196,7 +196,10 @@ test.describe('Add resource to pipeline tests', () => {
 
     await Promise.all([
       resourceModal.finish(),
-      page.waitForResponse(resp => resp.url().includes('api/editor/annotator_yaml')),
+      // A 202 means that the pipeline still builds: the dialog asks again later.
+      page.waitForResponse(
+        resp => resp.url().includes('api/editor/annotator_yaml') && resp.status() === 200
+      ),
     ]);
 
     /* eslint-disable */

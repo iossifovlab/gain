@@ -17,7 +17,11 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatStepper, MatStepperModule } from '@angular/material/stepper';
 import { CdkStepperModule, STEPPER_GLOBAL_OPTIONS } from '@angular/cdk/stepper';
-import { PipelineEditorService } from '../pipeline-editor.service';
+import { PipelineEditorService, PipelineLoadingError } from '../pipeline-editor.service';
+import { AnnotationPipelineService } from '../annotation-pipeline.service';
+import {
+  PIPELINE_INFO_POLL_FIRST_DELAY_MS, PIPELINE_INFO_POLL_MAX_DELAY_MS, PipelineInfo
+} from '../annotation-pipeline';
 import {
   map,
   Observable,
@@ -33,7 +37,12 @@ import {
   catchError,
   defer,
   EMPTY,
-  finalize
+  finalize,
+  repeat,
+  retry,
+  takeUntil,
+  throwError,
+  timer
 } from 'rxjs';
 import {
   AnnotatorConfig,
@@ -105,6 +114,10 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
   public searchError = '';
   public displayWarningMessage = false;
   public isAttributeLoading = false;
+  // Counts the requests that wait for the build of the pipeline to end.
+  private pipelineLoadingWaits = 0;
+  // Stops the waits for the build of the pipeline when the dialog closes.
+  private readonly destroyed$ = new Subject<void>();
   private attributePanel: HTMLElement = null;
   private attributePanelScrollHandler: (() => void) = null;
   public tooltipContent =
@@ -145,6 +158,7 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
   public readonly data = inject(MAT_DIALOG_DATA) as {pipelineId: string, isResourceWorkflow: boolean};
   private readonly dialogRef = inject(MatDialogRef) as MatDialogRef<NewAnnotatorComponent>;
   private readonly editorService = inject(PipelineEditorService);
+  private readonly annotationPipelineService = inject(AnnotationPipelineService);
   private readonly formBuilder = inject(FormBuilder);
 
   public ngOnInit(): void {
@@ -232,7 +246,14 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
+  /** True while a request waits for the build of the pipeline to end. */
+  public get pipelineLoading(): boolean {
+    return this.pipelineLoadingWaits > 0;
+  }
+
   public ngOnDestroy(): void {
+    this.destroyed$.next();
+    this.destroyed$.complete();
     this.observer?.disconnect();
     this.attributesSubscription?.unsubscribe();
     this.resourceSearchSubscription?.unsubscribe();
@@ -295,12 +316,56 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
     return defer(() => {
       this.pendingActionRequests++;
       return request.pipe(
+        this.askAgainWhenPipelineLoaded(),
         take(1),
         finalize(() => {
           this.pendingActionRequests--;
         })
       );
     });
+  }
+
+  /**
+   * Ask again after the pipeline is loaded, for a request that found it loading.
+   *
+   * The editor endpoints do not wait for the build of the pipeline
+   * (iossifovlab/gain#2654). While the build runs, the dialog shows its
+   * loading state and polls `pipeline_status`. A failed build ends the request
+   * with an error.
+   */
+  private askAgainWhenPipelineLoaded<T>(): (request: Observable<T>) => Observable<T> {
+    return request => request.pipe(
+      retry({
+        delay: (err: unknown) => {
+          if (!(err instanceof PipelineLoadingError)) {
+            return throwError(() => err);
+          }
+          this.pipelineLoadingWaits++;
+          // A kept `loaded` answer is stale: the backend builds the pipeline.
+          this.annotationPipelineService.invalidateCache(this.data.pipelineId);
+          return this.pipelineLoaded().pipe(
+            finalize(() => {
+              this.pipelineLoadingWaits--;
+            })
+          );
+        }
+      }),
+      takeUntil(this.destroyed$)
+    );
+  }
+
+  private pipelineLoaded(): Observable<PipelineInfo> {
+    return defer(() => this.annotationPipelineService.getPipelineInfo(this.data.pipelineId)).pipe(
+      take(1),
+      repeat({
+        delay: (count: number) => timer(
+          Math.min(PIPELINE_INFO_POLL_FIRST_DELAY_MS * 2 ** (count - 1), PIPELINE_INFO_POLL_MAX_DELAY_MS)
+        )
+      }),
+      filter(info => info?.status !== 'loading'),
+      take(1),
+      catchError(() => throwError(() => new Error('The pipeline could not be loaded.')))
+    );
   }
 
   public selectResource(id: string, navigate = false): void {
@@ -548,7 +613,7 @@ export class NewAnnotatorComponent implements OnInit, AfterViewInit, OnDestroy {
       this.getPopulatedResourceValues(),
       value || undefined,
       page ?? 0
-    ).pipe(take(1));
+    ).pipe(this.askAgainWhenPipelineLoaded(), take(1));
   }
 
   private getPipelineAttributesNames(): void {

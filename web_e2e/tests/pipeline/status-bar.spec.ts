@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import * as utils from '../../utils';
-import { customDefaultPipeline } from './helpers';
+import { customDefaultPipeline, isLoadedPipelineStatus } from './helpers';
 import { AnnotatorDialog } from '../../pages/annotator.dialog';
 import { PipelineEditor } from '../../pages/pipeline-editor.page';
 
@@ -84,7 +84,7 @@ test.describe('Pipeline status bar tests', () => {
 
     await Promise.all([
       annotatorModal.finish(),
-      page.waitForResponse(resp => resp.url().includes('api/editor/pipeline_status')),
+      page.waitForResponse(isLoadedPipelineStatus),
     ]);
 
     await expect(editor.statusItem(0)).toHaveText('menu2 annotators');
@@ -106,7 +106,7 @@ test.describe('Pipeline status bar tests', () => {
     // Add new annotator
     await page.keyboard.type('\n- normalize_allele_annotator:\n    genome: hg38/genomes/GRCh38.p13\n');
 
-    await page.waitForResponse(resp => resp.url().includes('api/editor/pipeline_status'));
+    await page.waitForResponse(isLoadedPipelineStatus);
 
     // Verify counts updated: 2 annotators, 3 attributes
     await expect(editor.statusItem(0)).toHaveText('menu2 annotators');
@@ -175,7 +175,7 @@ test.describe('Pipeline status bar tests', () => {
     });
     /* eslint-enable */
 
-    await page.waitForResponse(resp => resp.url().includes('api/editor/pipeline_status'));
+    await page.waitForResponse(isLoadedPipelineStatus);
 
     await expect(editor.statusItem(0)).toHaveText('menu1 annotators');
     await expect(editor.statusItem(1)).toHaveText('menu_open3 attributes');

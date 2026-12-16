@@ -6,6 +6,8 @@ import pytest
 import yaml
 from django.test import Client
 
+pytestmark = pytest.mark.usefixtures("loaded_editor_pipelines")
+
 
 @pytest.mark.parametrize("current_client", ["admin", "user", "anonymous"])
 def test_annotator_types(
@@ -283,6 +285,7 @@ def test_pipeline_status(
     assert response.status_code == 200
 
     assert response.json() == {
+        "status": "loaded",
         "attributes_count": 1,
         "annotators_count": 1,
         "annotatables": [],
@@ -322,6 +325,7 @@ def test_pipeline_status_t4c8(
     assert response.status_code == 200
 
     assert response.json() == {
+        "status": "loaded",
         "attributes_count": 5,
         "annotators_count": 2,
         "annotatables": [],

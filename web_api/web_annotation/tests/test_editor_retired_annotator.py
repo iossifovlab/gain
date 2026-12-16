@@ -19,6 +19,8 @@ import pytest
 from django.test import Client
 from gain.genomic_resources.resource_types import retired_annotator_message
 
+pytestmark = pytest.mark.usefixtures("loaded_editor_pipelines")
+
 #: The bare refusal each endpoint gives before this is fixed.
 _UNHELPFUL_REFUSAL = "Unknown annotator_type"
 

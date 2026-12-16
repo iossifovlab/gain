@@ -528,6 +528,36 @@ class AnnotationMixin:
                 raise self._build_error_to_drf(build_error) from build_error
         raise self._missing_pipeline_to_drf(pipeline_id) from last_error
 
+    async def aget_pipeline_if_loaded(
+        self, pipeline_id: str, user: BaseUser,
+    ) -> ThreadSafePipeline | None:
+        """Start the build of the pipeline if needed, and never wait for it.
+
+        Returns the pipeline when its build has ended, and ``None`` while
+        the build runs. A failed build raises the 400 of ``aget_pipeline``,
+        and a pipeline that does not exist raises its 404. A cancelled build
+        in the cache is unloaded and a new build starts, so the pipeline
+        does not stay in the loading state for ever.
+
+        The state comes from ``has_pipeline``, ``is_pipeline_loaded`` and
+        ``get_pipeline_error`` of the cache, the same source as the
+        ``pipeline_status`` frames of the websocket consumer.
+
+        ``unload_if_cancelled`` runs via ``sync_to_async``: the unload fires
+        the delete callback, whose ``async_to_sync`` raises on the loop
+        thread.
+        """
+        cache = self.lru_cache
+        unloaded = await sync_to_async(cache.unload_if_cancelled)(pipeline_id)
+        if unloaded or not cache.has_pipeline(pipeline_id):
+            await self._aput_pipeline_or_404(pipeline_id, user)
+        if cache.is_pipeline_loaded(pipeline_id):
+            return await self.aget_pipeline(pipeline_id, user)
+        build_error = cache.get_pipeline_error(pipeline_id)
+        if build_error is not None:
+            raise self._build_error_to_drf(build_error) from build_error
+        return None
+
     def _put_pipeline_or_404(
         self, pipeline_id: str, user: BaseUser,
     ) -> None:

@@ -1,7 +1,7 @@
 import { inject, Injectable } from '@angular/core';
 import { environment } from '../../environments/environment';
 import { HttpClient } from '@angular/common/http';
-import { map, Observable, shareReplay } from 'rxjs';
+import { map, Observable, shareReplay, tap } from 'rxjs';
 import { PipelineInfo } from './annotation-pipeline';
 import { AnnotationPipelineStateService } from './annotation-pipeline/annotation-pipeline-state.service';
 
@@ -68,17 +68,30 @@ export class AnnotationPipelineService {
     );
   }
 
+  /**
+   * Read the `pipeline_status` of a pipeline.
+   *
+   * One request for each id is shared. A `loading` answer is not kept, so
+   * the next call for the id, for example the next poll, sends a new request.
+   */
   public getPipelineInfo(id: string): Observable<PipelineInfo> {
     let request$ = this.stateService.getPendingPipelineInfoRequest(id);
     if (!request$) {
       const options = { headers: {'X-CSRFToken': this.getCSRFToken()}, withCredentials: true };
-      request$ = this.http.get<PipelineInfo>(
+      const shared$ = this.http.get<PipelineInfo>(
         `${this.getPipelineStatus}?pipeline_id=${id}`,
         options
       ).pipe(
         map(response => PipelineInfo.fromJson(response)),
+        tap(info => {
+          if (info?.status !== 'loaded'
+            && this.stateService.getPendingPipelineInfoRequest(id) === shared$) {
+            this.stateService.clearPipelineInfoCache(id);
+          }
+        }),
         shareReplay(1)
       );
+      request$ = shared$;
       this.stateService.setPendingPipelineInfoRequest(id, request$);
     }
     return request$;

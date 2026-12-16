@@ -34,6 +34,13 @@ ATTRIBUTES_POST_URL = "/api/editor/annotator_attributes"
 YAML_POST_URL = "/api/editor/annotator_yaml"
 AGGREGATORS_POST_URL = "/api/editor/annotator_aggregators"
 
+pytestmark = pytest.mark.usefixtures("loaded_editor_pipelines")
+
+#: The pause between two polls of a request that answered 202.
+POLL_INTERVAL_SECONDS = 0.1
+#: The most polls of one request: far longer than one slow build.
+POLL_LIMIT = 300
+
 
 async def _post_json(
     client: AsyncClient, url: str, payload: dict,
@@ -684,12 +691,18 @@ async def test_async_aggregators_unbuildable_pipeline_maps_to_400() -> None:
     }
     try:
         client = AsyncClient()
-        response = await _post_json(client, AGGREGATORS_POST_URL, {
-            "annotator_type": "position_score_annotator",
-            "resource_id": "scores/pos1",
-            "pipeline_id": bad_id,
-            "attribute_sources": ["pos1"],
-        })
+        # The first request starts the build and answers 202 (gain#2654),
+        # so the test asks again until the build failed.
+        for _ in range(POLL_LIMIT):
+            response = await _post_json(client, AGGREGATORS_POST_URL, {
+                "annotator_type": "position_score_annotator",
+                "resource_id": "scores/pos1",
+                "pipeline_id": bad_id,
+                "attribute_sources": ["pos1"],
+            })
+            if response.status_code != 202:
+                break
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
         assert response.status_code == 400, response.content
     finally:
         annotation_base_view.GRR_PIPELINES.clear()
@@ -767,8 +780,8 @@ async def test_concurrent_slow_aggregator_posts_do_not_park_event_loop(
     """Concurrent slow GRR builds behind POSTs leave the loop responsive.
 
     Uses the REAL ThreadedTaskExecutor (production path). With the build wait
-    awaited off the loop via ``aget_pipeline``, a cheap heartbeat coroutine
-    keeps ticking while N annotator_aggregators POSTs block on slow builds. If
+    left to the loader thread, a cheap heartbeat coroutine keeps ticking
+    while N annotator_aggregators POSTs ask again until the build ends. If
     the build were resolved ON the loop thread (the bug this issue fixes), the
     heartbeat would stall for the whole slow-build window.
 
@@ -791,14 +804,20 @@ async def test_concurrent_slow_aggregator_posts_do_not_park_event_loop(
             await asyncio.sleep(HEARTBEAT_INTERVAL_SECONDS)
 
     async def fire_request() -> int:
+        # The endpoint answers 202 at once while the build runs
+        # (gain#2654), so each request asks again, as the editor does.
         client = AsyncClient()
-        response = await _post_json(client, AGGREGATORS_POST_URL, {
-            "annotator_type": "position_score_annotator",
-            "resource_id": "scores/pos1",
-            "pipeline_id": "pipeline/test_pipeline",
-            "attribute_sources": ["pos1"],
-        })
-        return response.status_code
+        for _ in range(POLL_LIMIT):
+            response = await _post_json(client, AGGREGATORS_POST_URL, {
+                "annotator_type": "position_score_annotator",
+                "resource_id": "scores/pos1",
+                "pipeline_id": "pipeline/test_pipeline",
+                "attribute_sources": ["pos1"],
+            })
+            if response.status_code != 202:
+                return response.status_code
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
+        return -1
 
     hb_task = asyncio.ensure_future(heartbeat())
     requests = [asyncio.ensure_future(fire_request()) for _ in range(4)]

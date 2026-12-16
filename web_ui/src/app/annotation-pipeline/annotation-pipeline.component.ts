@@ -14,8 +14,9 @@ import {
   ChangeDetectionStrategy
 } from '@angular/core';
 import {
-  debounceTime, filter, map, Observable, of, startWith, Subject, Subscription, switchMap, take, tap
+  debounceTime, filter, map, Observable, of, startWith, Subject, Subscription, switchMap, take, tap, timer
 } from 'rxjs';
+import { HttpErrorResponse } from '@angular/common/http';
 import { JobsService } from '../job-creation/jobs.service';
 import { Pipeline } from '../job-creation/pipelines';
 import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
@@ -32,7 +33,9 @@ import {
 } from '../socket-notifications/socket-notifications.service';
 import { PipelineNotification, PipelineStatus } from '../socket-notifications/socket-notifications';
 import { NewAnnotatorComponent } from '../new-annotator/new-annotator.component';
-import { PipelineInfo } from '../annotation-pipeline';
+import {
+  PIPELINE_INFO_POLL_FIRST_DELAY_MS, PIPELINE_INFO_POLL_MAX_DELAY_MS, PipelineInfo
+} from '../annotation-pipeline';
 import type * as Monaco from 'monaco-editor';
 import { MatTooltip } from '@angular/material/tooltip';
 import { OverlayModule } from '@angular/cdk/overlay';
@@ -52,6 +55,19 @@ import { ViewportService } from '../viewport.service';
  * under the endpoint's budget.
  */
 export const VALIDATE_DEBOUNCE_MS = 400;
+
+/**
+ * The reason of a failed build from the 400 of `pipeline_status`.
+ *
+ * The backend sends the reason as a list of one string.
+ */
+function buildErrorOf(err: HttpErrorResponse): string | undefined {
+  const body: unknown = err.error;
+  if (Array.isArray(body) && typeof body[0] === 'string') {
+    return body[0];
+  }
+  return undefined;
+}
 
 /**
  * The change a successful write made to the pipeline list.
@@ -157,6 +173,12 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
   // be in flight for the same id (an auto-save refetches), so the id alone
   // cannot tell the latest response from an older one.
   private pipelineInfoRequestSeq = 0;
+  // The timer of the next pipeline_status poll, while the build of the
+  // current pipeline runs.
+  private pipelineInfoPoll: Subscription = new Subscription();
+  // Sends the pending poll at once. Set only while a poll is pending: a
+  // websocket frame that says the build ended calls it, to end the wait early.
+  private pipelineInfoPollNow: (() => void) | null = null;
   public disableActions: boolean;
   public invalidPipelineName = false;
   public pipelinesLoaded = false;
@@ -268,6 +290,13 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
   private setupPipelineWebSocketConnection(): void {
     this.socketNotificationSubscription = this.socketNotificationsService.getPipelineNotifications().subscribe({
       next: (notification: PipelineNotification) => {
+        // A frame that says the build of the current pipeline ended sends the
+        // pending pipeline_status poll at once. The poll alone also reaches
+        // the end, because the frame can be lost (#160).
+        if ((notification.status === 'loaded' || notification.status === 'failed')
+          && notification.pipelineId === this.currentPipelineInfoId()) {
+          this.pipelineInfoPollNow?.();
+        }
         if (this.currentTemporaryPipelineId === notification.pipelineId) {
           this.currentTemporaryPipelineStatus = notification.status;
           this.currentTemporaryPipelineError = notification.error;
@@ -690,6 +719,7 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
   }
 
   private getPipelineInfo(): void {
+    this.cancelPipelineInfoPoll();
     const seq = ++this.pipelineInfoRequestSeq;
     this.pipelineInfoLoading = false;
     this.pipelineInfo = null;
@@ -701,48 +731,88 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
       return;
     }
     this.pipelineInfoLoading = true;
+    this.requestPipelineInfo(id, tempId, seq, PIPELINE_INFO_POLL_FIRST_DELAY_MS);
+  }
+
+  // A response is stale when its pipeline is no longer current, or when a
+  // newer request for the same pipeline was sent.
+  private isPipelineInfoStale(id: string, seq: number): boolean {
+    return this.currentPipelineInfoId() !== id
+      || seq !== this.pipelineInfoRequestSeq;
+  }
+
+  private requestPipelineInfo(id: string, tempId: string, seq: number, pollDelayMs: number): void {
     this.annotationPipelineService.getPipelineInfo(id).pipe(
       take(1)
     ).subscribe({
       next: res => {
-        // Ignore a stale response for a pipeline that is no longer current. The
-        // pipeline_status endpoint blocks until the GRR build finishes, so a
+        // Ignore a stale response for a pipeline that is no longer current. A
         // request can still be in flight when the user clears (New pipeline) or
         // switches pipelines. Without this guard the late response overwrites
         // the freshly-cleared status bar, leaving stale counts (e.g. 13->0->13).
-        if (this.currentPipelineInfoId() !== id
-          || seq !== this.pipelineInfoRequestSeq) {
+        if (this.isPipelineInfoStale(id, seq)) {
+          return;
+        }
+        // The endpoint does not wait for the build (gain#2654): while the
+        // build runs, the status bar keeps its loading state and the editor
+        // asks again.
+        if (res?.status === 'loading') {
+          this.schedulePipelineInfoPoll(id, tempId, seq, pollDelayMs);
           return;
         }
         this.pipelineInfoLoading = false;
         this.pipelineInfo = res;
         this.pipelineStateService.pipelineInfo.set(res);
-        // A 200 from the blocking pipeline_status endpoint means the GRR build
-        // finished, i.e. the temporary pipeline is loaded. Treat the successful
-        // fetch as the authoritative 'loaded' signal so the editor converges
-        // even when the one-shot WS 'pipeline_status: loaded' frame was missed
-        // (#160): the shared multicast socket can hand that frame to the
-        // job_status stream -- which discards it -- before the editor's
-        // pipeline_status stream attaches to an already-open socket that never
-        // re-connects.
+        // A `loaded` answer means that the GRR build finished, i.e. the
+        // temporary pipeline is loaded. Treat it as the authoritative 'loaded'
+        // signal so the editor converges even when the one-shot WS
+        // 'pipeline_status: loaded' frame was missed (#160): the shared
+        // multicast socket can hand that frame to the job_status stream --
+        // which discards it -- before the editor's pipeline_status stream
+        // attaches to an already-open socket that never re-connects.
         if (tempId && id === tempId) {
           this.currentTemporaryPipelineStatus = 'loaded';
           this.currentTemporaryPipelineError = undefined;
           this.pipelineStateService.currentTemporaryPipelineStatus.set('loaded');
         }
       },
-      error: () => {
+      error: (err: unknown) => {
         // Same staleness guard: a late failure for a superseded pipeline must
         // not wipe the current pipeline's info.
-        if (this.currentPipelineInfoId() !== id
-          || seq !== this.pipelineInfoRequestSeq) {
+        if (this.isPipelineInfoStale(id, seq)) {
           return;
         }
         this.pipelineInfoLoading = false;
         this.pipelineInfo = null;
         this.pipelineStateService.pipelineInfo.set(null);
+        // A 400 means that the build of the pipeline failed.
+        if (tempId && id === tempId && err instanceof HttpErrorResponse && err.status === 400) {
+          this.currentTemporaryPipelineStatus = 'failed';
+          this.currentTemporaryPipelineError = buildErrorOf(err);
+          this.pipelineStateService.currentTemporaryPipelineStatus.set('failed');
+        }
       }
     });
+  }
+
+  private schedulePipelineInfoPoll(id: string, tempId: string, seq: number, delayMs: number): void {
+    this.cancelPipelineInfoPoll();
+    const pollNow = (): void => {
+      this.cancelPipelineInfoPoll();
+      if (this.isPipelineInfoStale(id, seq)) {
+        return;
+      }
+      this.requestPipelineInfo(
+        id, tempId, seq, Math.min(delayMs * 2, PIPELINE_INFO_POLL_MAX_DELAY_MS)
+      );
+    };
+    this.pipelineInfoPollNow = pollNow;
+    this.pipelineInfoPoll = timer(delayMs).subscribe(pollNow);
+  }
+
+  private cancelPipelineInfoPoll(): void {
+    this.pipelineInfoPoll.unsubscribe();
+    this.pipelineInfoPollNow = null;
   }
 
   public selectPipelineByName(pipelineName: string): void {
@@ -1046,6 +1116,10 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
     this.pipelineValidationSubscription.unsubscribe();
     this.configChangedSubscription.unsubscribe();
     this.reconnectionSubscription.unsubscribe();
+    this.cancelPipelineInfoPoll();
+    // Makes each pipeline_status response still in flight stale, so a late
+    // `loading` answer schedules no poll on the destroyed editor.
+    this.pipelineInfoRequestSeq++;
     this.saveAsFrames = null;
   }
 

@@ -29,6 +29,13 @@ from web_annotation.tests.loop_stall import (
 STATUS_URL = "/api/editor/pipeline_status"
 ATTRIBUTES_URL = "/api/editor/pipeline_attributes"
 
+pytestmark = pytest.mark.usefixtures("loaded_editor_pipelines")
+
+#: The pause between two polls of a request that answered ``loading``.
+POLL_INTERVAL_SECONDS = 0.1
+#: The most polls of one request: far longer than one slow build.
+POLL_LIMIT = 300
+
 
 # ---------------------------------------------------------------------------
 # Mixin split + async-view structure
@@ -89,6 +96,7 @@ async def test_async_pipeline_status_anonymous_returns_200() -> None:
     assert response.status_code == 200, response.content
     body = response.json()
     assert body == {
+        "status": "loaded",
         "attributes_count": 5,
         "annotators_count": 2,
         "annotatables": [],
@@ -158,7 +166,13 @@ async def test_async_status_unbuildable_pipeline_maps_to_400() -> None:
     }
     try:
         client = AsyncClient()
-        response = await client.get(f"{STATUS_URL}?pipeline_id={bad_id}")
+        # The first request starts the build and answers ``loading``
+        # (gain#2654), so the test asks again until the build failed.
+        for _ in range(POLL_LIMIT):
+            response = await client.get(f"{STATUS_URL}?pipeline_id={bad_id}")
+            if response.status_code != 200:
+                break
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
         assert response.status_code == 400, response.content
     finally:
         annotation_base_view.GRR_PIPELINES.clear()
@@ -217,8 +231,8 @@ async def test_concurrent_slow_status_builds_do_not_park_event_loop(
     """Concurrent slow GRR builds must leave the event loop responsive.
 
     Uses the REAL ThreadedTaskExecutor (production path). With the build wait
-    awaited off the loop via ``aget_pipeline``, a cheap heartbeat coroutine
-    keeps ticking while N status requests block on slow builds. If the build
+    left to the loader thread, a cheap heartbeat coroutine keeps ticking
+    while N status requests poll until the slow build ends. If the build
     were resolved ON the loop thread (the bug this issue fixes), the heartbeat
     would stall for the whole slow-build window.
     """
@@ -234,11 +248,17 @@ async def test_concurrent_slow_status_builds_do_not_park_event_loop(
             await asyncio.sleep(HEARTBEAT_INTERVAL_SECONDS)
 
     async def fire_request() -> int:
+        # The endpoint answers ``loading`` at once while the build runs
+        # (gain#2654), so each request polls, as the editor does.
         client = AsyncClient()
-        response = await client.get(
-            f"{STATUS_URL}?pipeline_id=t4c8/t4c8_pipeline",
-        )
-        return response.status_code
+        for _ in range(POLL_LIMIT):
+            response = await client.get(
+                f"{STATUS_URL}?pipeline_id=t4c8/t4c8_pipeline",
+            )
+            if response.json().get("status") != "loading":
+                return response.status_code
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
+        return -1
 
     hb_task = asyncio.ensure_future(heartbeat())
     requests = [asyncio.ensure_future(fire_request()) for _ in range(4)]

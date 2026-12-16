@@ -119,6 +119,7 @@ describe('AnnotationPipelineService', () => {
   it('should get pipeline status', async() => {
     const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
     httpGetSpy.mockReturnValue(of({
+      status: 'loaded',
       /* eslint-disable camelcase */
       annotators_count: 20,
       annotatables: ['hg19_annotatable'],
@@ -134,6 +135,51 @@ describe('AnnotationPipelineService', () => {
       options
     );
     const res = await lastValueFrom(getResponse.pipe(take(1)));
-    expect(res).toStrictEqual(new PipelineInfo(15, 20, ['hg19_annotatable'], ['gene_list']));
+    expect(res).toStrictEqual(new PipelineInfo(15, 20, ['hg19_annotatable'], ['gene_list'], 'loaded'));
+  });
+
+  it('carries the status of a loading pipeline', async() => {
+    vi.spyOn(HttpClient.prototype, 'get').mockReturnValue(of({status: 'loading'}));
+
+    const res = await lastValueFrom(service.getPipelineInfo('pipelineId').pipe(take(1)));
+
+    expect(res.status).toBe('loading');
+  });
+
+  // A backend from before gain#2654 sends the counts and no status key.
+  it('reads a body with counts and no status as loaded', async() => {
+    /* eslint-disable camelcase */
+    vi.spyOn(HttpClient.prototype, 'get').mockReturnValue(of({
+      annotators_count: 1, annotatables: [], attributes_count: 2, gene_lists: []
+    }));
+    /* eslint-enable */
+
+    const res = await lastValueFrom(service.getPipelineInfo('pipelineId').pipe(take(1)));
+
+    expect(res.status).toBe('loaded');
+  });
+
+  it('sends a new request after a loading answer', async() => {
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
+    httpGetSpy.mockReturnValue(of({status: 'loading'}));
+    await lastValueFrom(service.getPipelineInfo('pipelineId').pipe(take(1)));
+
+    service.getPipelineInfo('pipelineId');
+
+    expect(httpGetSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares one request for a loaded pipeline', async() => {
+    const httpGetSpy = vi.spyOn(HttpClient.prototype, 'get');
+    /* eslint-disable camelcase */
+    httpGetSpy.mockReturnValue(of({
+      status: 'loaded', annotators_count: 1, annotatables: [], attributes_count: 2, gene_lists: []
+    }));
+    /* eslint-enable */
+    await lastValueFrom(service.getPipelineInfo('pipelineId').pipe(take(1)));
+
+    service.getPipelineInfo('pipelineId');
+
+    expect(httpGetSpy).toHaveBeenCalledTimes(1);
   });
 });
