@@ -34,7 +34,8 @@ is the issue that tracks the error, ``#<n>`` or ``<org>/<repo>#<n>``,
 one tab, and a regular expression: the rest of the line. An empty line
 and a line that starts with ``# `` are comments. With no known-errors
 file, each key is ``new``. With a malformed known-errors file, the
-script prints the error, marks each key ``new`` and exits with 1.
+script prints the error, marks each key ``new``, names the error in
+the message and exits with 1.
 
 When one or more lines are ``new``, the script also writes
 ``exploration-new.md`` next to the summary: the text of the Zulip
@@ -187,8 +188,14 @@ def mark(summary: Iterable[str], known: list[KnownError]) -> list[str]:
     return result
 
 
-def new_message(marked: Iterable[str], build_url: str) -> str | None:
-    """Return the text of the message of the ``new`` lines, or ``None``."""
+def new_message(
+    marked: Iterable[str], build_url: str, known_error: str | None = None,
+) -> str | None:
+    """Return the text of the message of the ``new`` lines, or ``None``.
+
+    ``known_error`` is the parse error of the known-errors file. With
+    one, the message says that each line is ``new`` because of it.
+    """
     new = [
         line.split("\t", 1)[1] for line in marked
         if line.startswith("new\t")
@@ -197,9 +204,13 @@ def new_message(marked: Iterable[str], build_url: str) -> str | None:
         return None
     errors = "error" if len(new) == 1 else "errors"
     body = "".join(f"{line}\n" for line in new)
+    cause = "" if known_error is None else (
+        "The known-errors file did not parse, so each line is new: "
+        f"{known_error}\n")
     return (
         f"The Bombadil exploration found {len(new)} new {errors}.\n"
         f"Build: {build_url}\n"
+        f"{cause}"
         "\n"
         "Each line has the key, the count of states and the action "
         "before the first state.\n"
@@ -229,26 +240,27 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as error:
         return error.code if isinstance(error.code, int) else 2
     known: list[KnownError] = []
-    code = 0
+    known_error: str | None = None
     if args.known_errors is not None:
         with args.known_errors.open(encoding="utf-8") as lines:
             try:
                 known = parse_known_errors(lines)
             except ValueError as error:
-                # Keep the summary: each line is new, and the exit is 1.
+                # Keep the summary: each line is new, the message says
+                # why, and the exit is 1.
                 print(error, file=sys.stderr)
-                code = 1
+                known_error = str(error)
     with args.trace.open(encoding="utf-8") as trace:
         marked = mark(summarize(trace), known)
     args.summary.write_text(
         "".join(f"{line}\n" for line in marked), encoding="utf-8")
     message_path = args.summary.parent / NEW_MESSAGE
-    message = new_message(marked, args.build_url)
+    message = new_message(marked, args.build_url, known_error)
     if message is None:
         message_path.unlink(missing_ok=True)
     else:
         message_path.write_text(message, encoding="utf-8")
-    return code
+    return 0 if known_error is None else 1
 
 
 if __name__ == "__main__":

@@ -294,6 +294,7 @@ def test_comment_lines_and_empty_lines_are_skipped(
     "\tERROR na",
     "2687\tERROR na",
     "see #2687\tERROR na",
+    "#2687\tERROR (",
 ])
 def test_a_line_with_no_tab_or_no_issue_is_an_error_naming_the_line(
     summary: ModuleType, bad: str,
@@ -429,4 +430,8 @@ def test_main_with_a_malformed_known_errors_file_keeps_the_summary(
     assert out.read_text(encoding="utf-8") == (
         f"new\tERROR na\t1\t{compact(CLICK)}\n"
     )
-    assert (tmp_path / "exploration-new.md").exists()
+    message = (tmp_path / "exploration-new.md").read_text(encoding="utf-8")
+    assert (
+        "The known-errors file did not parse, so each line is new: "
+        "known errors, line 1: no tab\n"
+    ) in message
