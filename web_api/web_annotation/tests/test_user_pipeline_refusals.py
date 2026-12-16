@@ -32,7 +32,12 @@ from web_annotation.pipeline_cache import LRUPipelineCache
 
 NOT_RECOGNIZED = {"reason": "Pipeline name not recognized!"}
 INVALID_NAME = {"reason": "Invalid pipeline name!"}
-NAME_TOO_LONG = {"reason": "Pipeline name is too long!"}
+NAME_TOO_LONG = {
+    "reason": (
+        "Pipeline config path is too long! The limit counts the name "
+        "and the storage directory of the account."
+    ),
+}
 
 
 def _config_files() -> dict[pathlib.Path, bytes | None]:

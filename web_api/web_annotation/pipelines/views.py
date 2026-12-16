@@ -62,7 +62,10 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 INVALID_PIPELINE_NAME = "Invalid pipeline name!"
-PIPELINE_NAME_TOO_LONG = "Pipeline name is too long!"
+PIPELINE_NAME_TOO_LONG = (
+    "Pipeline config path is too long! The limit counts the name "
+    "and the storage directory of the account."
+)
 _MAX_FILE_NAME_BYTES = 255
 
 
