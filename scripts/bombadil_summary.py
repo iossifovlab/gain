@@ -37,10 +37,11 @@ file, each key is ``new``. With a malformed known-errors file, the
 script prints the error, marks each key ``new``, names the error in
 the message and exits with 1.
 
-When one or more lines are ``new``, the script also writes
-``exploration-new.md`` next to the summary: the text of the Zulip
-message, with each ``new`` line and the build URL. With no ``new``
-line, the script writes no such file and removes an old one.
+When one or more lines are ``new``, or the known-errors file does not
+parse, the script also writes ``exploration-new.md`` next to the
+summary: the text of the Zulip message, with each ``new`` line and the
+build URL. Otherwise the script writes no such file and removes an old
+one.
 """
 import argparse
 import json
@@ -194,28 +195,39 @@ def new_message(
     """Return the text of the message of the ``new`` lines, or ``None``.
 
     ``known_error`` is the parse error of the known-errors file. With
-    one, the message says that each line is ``new`` because of it.
+    one, the message says that each line is ``new`` because of it, and
+    the message exists also with no ``new`` line.
     """
     new = [
         line.split("\t", 1)[1] for line in marked
         if line.startswith("new\t")
     ]
-    if not new:
+    if not new and known_error is None:
         return None
     errors = "error" if len(new) == 1 else "errors"
     body = "".join(f"{line}\n" for line in new)
     cause = "" if known_error is None else (
         "The known-errors file did not parse, so each line is new: "
         f"{known_error}\n")
-    return (
+    text = (
         f"The Bombadil exploration found {len(new)} new {errors}.\n"
         f"Build: {build_url}\n"
         f"{cause}"
+    )
+    if not new:
+        return text
+    # A fence longer than each run of backticks in the keys, so that no
+    # key closes the fence.
+    longest = max(
+        (len(run) for run in re.findall(r"`+", body)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return (
+        f"{text}"
         "\n"
         "Each line has the key, the count of states and the action "
         "before the first state.\n"
         "\n"
-        f"```text\n{body}```\n"
+        f"{fence}text\n{body}{fence}\n"
     )
 
 

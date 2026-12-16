@@ -435,3 +435,38 @@ def test_main_with_a_malformed_known_errors_file_keeps_the_summary(
         "The known-errors file did not parse, so each line is new: "
         "known errors, line 1: no tab\n"
     ) in message
+
+
+def test_main_with_a_malformed_known_errors_file_and_no_error_writes_a_message(
+    summary: ModuleType, tmp_path: pathlib.Path,
+) -> None:
+    trace = write_trace(tmp_path / "trace.jsonl", state(1, CLICK))
+    known = tmp_path / "known.txt"
+    known.write_text("#2687 ERROR na\n", encoding="utf-8")
+    out = tmp_path / "exploration-summary.txt"
+
+    code = summary.main([
+        str(trace), str(out),
+        "--known-errors", str(known), "--build-url", BUILD_URL,
+    ])
+
+    assert code == 1
+    assert out.read_text(encoding="utf-8") == ""
+    message = (tmp_path / "exploration-new.md").read_text(encoding="utf-8")
+    assert message == (
+        "The Bombadil exploration found 0 new errors.\n"
+        f"Build: {BUILD_URL}\n"
+        "The known-errors file did not parse, so each line is new: "
+        "known errors, line 1: no tab\n"
+    )
+
+
+def test_a_key_with_backticks_does_not_close_the_fence(
+    summary: ModuleType,
+) -> None:
+    marked = ["new\t```\t1\tnull", "new\tx ```` y\t1\tnull"]
+
+    message = summary.new_message(marked, BUILD_URL)
+
+    assert message.endswith(
+        "`````text\n```\t1\tnull\nx ```` y\t1\tnull\n`````\n")
