@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type APIRequestContext } from '@playwright/test';
 
 // Cache headers of the production Apache config (web_ui/httpd.conf),
 // iossifovlab/gain#2426. The files under /assets/ keep their names across
@@ -23,6 +23,16 @@ const STABLE_STATIC_FILES = [
   'rest_framework/css/bootstrap.min.css',
   'admin/css/base.css',
 ];
+
+// The name of the hashed main bundle, read from the script tag of index.html.
+async function hashedMainBundle(request: APIRequestContext): Promise<string> {
+  const indexHtml = await (await request.get('/index.html')).text();
+  const mainBundle = indexHtml.match(/src="(main-[A-Za-z0-9]+\.js)"/);
+  if (mainBundle === null) {
+    throw new Error('index.html names no main-*.js bundle');
+  }
+  return mainBundle[1];
+}
 
 test.describe('Cache headers of the frontend', () => {
   // Only the production frontend image (CI=1, baseURL http://frontend)
@@ -93,11 +103,9 @@ test.describe('Cache headers of the frontend', () => {
   });
 
   test('the hashed main bundle stays immutable', async({ request }) => {
-    const indexHtml = await (await request.get('/index.html')).text();
-    const mainBundle = indexHtml.match(/src="(main-[A-Za-z0-9]+\.js)"/);
-    expect(mainBundle).not.toBeNull();
+    const mainBundle = await hashedMainBundle(request);
 
-    const response = await request.head(`/${mainBundle![1]}`);
+    const response = await request.head(`/${mainBundle}`);
 
     expect(response.status()).toBe(200);
     expect(response.headers()['cache-control']).toBe('public, immutable');
@@ -109,6 +117,48 @@ test.describe('Cache headers of the frontend', () => {
     expect(response.status()).toBe(200);
     expect(response.headers()['content-type']).toContain('text/html');
     expect(await response.text()).toContain('<app-root');
+  });
+
+  // Apache compresses each .js file. mime.types maps .js to text/javascript,
+  // so the DEFLATE list of httpd.conf must name that type
+  // (iossifovlab/gain#2652).
+  test('the hashed main bundle is sent gzipped', async({ request }) => {
+    const mainBundle = await hashedMainBundle(request);
+
+    const response = await request.get(`/${mainBundle}`, {
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+
+    expect(response.status()).toBe(200);
+    expect(response.headers()['content-encoding']).toBe('gzip');
+    expect(response.headers()['vary']).toContain('Accept-Encoding');
+    expect(response.headers()['cache-control']).toBe('public, immutable');
+  });
+
+  test('a Monaco file is sent gzipped', async({ request }) => {
+    const response = await request.get(`${MONACO_VS}/loader.js`, {
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+
+    expect(response.status()).toBe(200);
+    expect(response.headers()['content-encoding']).toBe('gzip');
+    expect(response.headers()['content-type']).toContain('javascript');
+    expect(response.headers()['cache-control']).toContain('no-cache');
+    expect(response.headers()['etag']).toBeTruthy();
+  });
+
+  test('the hashed main bundle is sent plain without gzip', async({
+    request,
+  }) => {
+    const mainBundle = await hashedMainBundle(request);
+
+    const response = await request.get(`/${mainBundle}`, {
+      headers: { 'Accept-Encoding': 'identity' },
+    });
+
+    expect(response.status()).toBe(200);
+    expect(response.headers()['content-encoding']).toBeUndefined();
+    expect(response.headers()['cache-control']).toBe('public, immutable');
   });
 
   test('index.html is never cached', async({ request }) => {
