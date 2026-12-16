@@ -542,12 +542,14 @@ class AnnotationMixin:
         The state comes from ``has_pipeline``, ``is_pipeline_loaded`` and
         ``get_pipeline_error`` of the cache, the same source as the
         ``pipeline_status`` frames of the websocket consumer.
+
+        ``unload_if_cancelled`` runs via ``sync_to_async``: the unload fires
+        the delete callback, whose ``async_to_sync`` raises on the loop
+        thread.
         """
         cache = self.lru_cache
-        if (
-            cache.unload_if_cancelled(pipeline_id)
-            or not cache.has_pipeline(pipeline_id)
-        ):
+        unloaded = await sync_to_async(cache.unload_if_cancelled)(pipeline_id)
+        if unloaded or not cache.has_pipeline(pipeline_id):
             await self._aput_pipeline_or_404(pipeline_id, user)
         if cache.is_pipeline_loaded(pipeline_id):
             return await self.aget_pipeline(pipeline_id, user)
