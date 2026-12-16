@@ -7,21 +7,37 @@ a JSON 400 on GET and a no-op 204 on DELETE, never a 500 (#1674).
 A POST update of an id that resolves to no pipeline of the caller answers
 the same JSON 400 as GET and changes nothing (#2251).
 """
+import os
 import pathlib
+import tempfile
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from django.conf import settings
 from django.core.files.base import ContentFile
+from django.db.models import FilePathField
 from django.test import Client
+from pytest_django.fixtures import SettingsWrapper
 from pytest_mock import MockerFixture
 
 from web_annotation.annotation_base_view import AnnotationBaseView
-from web_annotation.models import Pipeline, TemporaryPipeline, User
+from web_annotation.models import (
+    BasePipeline,
+    Pipeline,
+    TemporaryPipeline,
+    User,
+)
 from web_annotation.pipeline_cache import LRUPipelineCache
 
 NOT_RECOGNIZED = {"reason": "Pipeline name not recognized!"}
 INVALID_NAME = {"reason": "Invalid pipeline name!"}
+NAME_TOO_LONG = {
+    "reason": (
+        "Pipeline config path is too long! The limit counts the name "
+        "and the storage directory of the account."
+    ),
+}
 
 
 def _config_files() -> dict[pathlib.Path, bytes | None]:
@@ -353,3 +369,113 @@ def test_update_of_own_temporary_pipeline_succeeds(
 
     assert response.status_code == 200
     assert config_path.read_text() == "- position_score: scores/pos2"
+
+
+def _config_path_limit() -> int:
+    field = BasePipeline._meta.get_field("config_path")
+    assert isinstance(field, FilePathField)
+    assert field.max_length is not None
+    return field.max_length
+
+
+def _owner_dir() -> str:
+    owner = User.objects.get(email="user@example.com")
+    return os.path.realpath(os.path.join(
+        settings.ANNOTATION_CONFIG_STORAGE_DIR, owner.identifier))
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("patched_lru_cache")
+def test_create_with_a_config_path_over_the_field_limit_is_refused(
+    clients: dict[str, Client],
+) -> None:
+    owner_dir = _owner_dir()
+    limit = _config_path_limit()
+    prefix_length = len(os.path.join(owner_dir, ".yaml"))
+    name = "p" * max(1, limit + 10 - prefix_length)
+    assert len(os.path.join(owner_dir, f"{name}.yaml")) >= limit + 10
+    assert len(f"{name}.yaml".encode()) < 255
+    files_before = _config_files()
+    pipelines_before = Pipeline.objects.count()
+
+    response = _post_named_pipeline(clients["user"], name)
+
+    assert response.status_code == 400
+    assert response.json() == NAME_TOO_LONG
+    assert _config_files() == files_before
+    assert Pipeline.objects.count() == pipelines_before
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("patched_lru_cache")
+def test_create_with_a_config_path_of_exactly_the_field_limit_is_saved(
+    clients: dict[str, Client],
+) -> None:
+    owner_dir = _owner_dir()
+    limit = _config_path_limit()
+    prefix_length = len(os.path.join(owner_dir, ".yaml"))
+    name = "p" * (limit - prefix_length)
+    config_path = os.path.join(owner_dir, f"{name}.yaml")
+    assert len(config_path) == limit
+
+    response = _post_named_pipeline(clients["user"], name)
+
+    assert response.status_code == 200
+    assert pathlib.Path(config_path).is_file()
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("patched_lru_cache")
+def test_create_with_a_file_name_over_255_bytes_is_refused(
+    clients: dict[str, Client],
+) -> None:
+    name = "é" * 126
+    assert len(f"{name}.yaml".encode()) > 255
+    files_before = _config_files()
+    pipelines_before = Pipeline.objects.count()
+
+    response = _post_named_pipeline(clients["user"], name)
+
+    assert response.status_code == 400
+    assert response.json() == NAME_TOO_LONG
+    assert _config_files() == files_before
+    assert Pipeline.objects.count() == pipelines_before
+
+
+@pytest.fixture
+def short_email_client(
+    settings: SettingsWrapper,
+) -> Iterator[Client]:
+    """Log in a user with a short email, under a short config root.
+
+    The config path of a name of 4-byte characters then fits the field,
+    while the file name is over 255 bytes.
+    """
+    User.objects.create_user("short-user", "a@b.co", "secret")
+    client = Client()
+    client.login(email="a@b.co", password="secret")
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="") as root:
+        settings.ANNOTATION_CONFIG_STORAGE_DIR = root
+        yield client
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("patched_lru_cache")
+def test_create_with_a_file_name_of_4_byte_characters_over_255_bytes_is_refused(
+    short_email_client: Client,
+) -> None:
+    name = "\U0001F600" * 63
+    owner_dir = os.path.realpath(
+        os.path.join(settings.ANNOTATION_CONFIG_STORAGE_DIR, "a@b.co"))
+    assert len(os.path.join(owner_dir, f"{name}.yaml")) <= (
+        _config_path_limit())
+    assert len(f"{name}.yaml".encode()) > 255
+    files_before = _config_files()
+    pipelines_before = Pipeline.objects.count()
+
+    response = _post_named_pipeline(short_email_client, name)
+
+    assert response.status_code == 400
+    assert response.json() == NAME_TOO_LONG
+    assert _config_files() == files_before
+    assert Pipeline.objects.count() == pipelines_before

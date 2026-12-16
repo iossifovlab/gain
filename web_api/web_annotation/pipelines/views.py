@@ -10,6 +10,7 @@ import yaml
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
+from django.db.models import FilePathField
 from django.http import HttpResponse, QueryDict
 from gain import logging
 from gain.annotation.annotation_config import (
@@ -33,6 +34,7 @@ from web_annotation.annotation_base_view import (
 )
 from web_annotation.authentication import WebAnnotationAuthentication
 from web_annotation.models import (
+    BasePipeline,
     BaseUser,
     Pipeline,
     TemporaryPipeline,
@@ -60,6 +62,25 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 INVALID_PIPELINE_NAME = "Invalid pipeline name!"
+PIPELINE_NAME_TOO_LONG = (
+    "Pipeline config path is too long! The limit counts the name "
+    "and the storage directory of the account."
+)
+_MAX_FILE_NAME_BYTES = 255
+
+
+def _config_path_max_length() -> int:
+    """Return the longest config path, in characters, that a row can store.
+
+    The limit counts characters, not bytes. A name of multi-byte
+    characters can fit it and still make a file name over
+    ``_MAX_FILE_NAME_BYTES``, so the view checks the file name too.
+    """
+    meta = BasePipeline._meta  # ruff: ignore[private-member-access] -- Django documents Model._meta as its public Options API; get_field() is the only way to read the max_length of the field
+    field = meta.get_field("config_path")
+    assert isinstance(field, FilePathField)
+    assert field.max_length is not None
+    return field.max_length
 
 
 def pipeline_name_error(name: str) -> str | None:
@@ -155,6 +176,51 @@ class UserPipeline(AnnotationBaseView):
         except PIPELINE_LOOKUP_ERRORS:
             return None
 
+    @staticmethod
+    def _saved_config_path(
+        request: Request, pipeline_name: str,
+    ) -> Path | Response:
+        """Resolve the config path of a new saved pipeline, or a refusal.
+
+        The path is ``<name>.yaml`` in the directory of the owner. The
+        view refuses a path that leaves that directory, a path that is
+        longer than ``BasePipeline.config_path`` can store, and a file
+        name that is longer than the file system allows.
+        """
+        try:
+            user_dir = user_storage_dir(
+                settings.ANNOTATION_CONFIG_STORAGE_DIR,
+                request.user.identifier,
+            )
+        except UnsafeStoragePathError:
+            return Response(
+                {"reason": INVALID_STORAGE_PATH},
+                status=views.status.HTTP_400_BAD_REQUEST,
+            )
+        base = str(user_dir)
+        config_filename = f"{pipeline_name}.yaml"
+        try:
+            candidate = os.path.realpath(
+                os.path.join(base, config_filename))
+        except ValueError:
+            candidate = ""
+            base = os.sep
+        if not candidate.startswith(base + os.sep):
+            return Response(
+                {"reason": INVALID_PIPELINE_NAME},
+                status=views.status.HTTP_400_BAD_REQUEST,
+            )
+        if (
+            len(candidate) > _config_path_max_length()
+            or len(os.path.basename(candidate).encode())
+            > _MAX_FILE_NAME_BYTES
+        ):
+            return Response(
+                {"reason": PIPELINE_NAME_TOO_LONG},
+                status=views.status.HTTP_400_BAD_REQUEST,
+            )
+        return Path(candidate)
+
     def post(  # pylint: disable=too-many-branches
         self, request: Request,
     ) -> Response:
@@ -222,30 +288,11 @@ class UserPipeline(AnnotationBaseView):
         else:  # Create
             assert pipeline_name is not None
             if not temporary:
-                try:
-                    user_dir = user_storage_dir(
-                        settings.ANNOTATION_CONFIG_STORAGE_DIR,
-                        request.user.identifier,
-                    )
-                except UnsafeStoragePathError:
-                    return Response(
-                        {"reason": INVALID_STORAGE_PATH},
-                        status=views.status.HTTP_400_BAD_REQUEST,
-                    )
-                base = str(user_dir)
-                config_filename = f"{pipeline_name}.yaml"
-                try:
-                    candidate = os.path.realpath(
-                        os.path.join(base, config_filename))
-                except ValueError:
-                    candidate = ""
-                    base = os.sep
-                if not candidate.startswith(base + os.sep):
-                    return Response(
-                        {"reason": INVALID_PIPELINE_NAME},
-                        status=views.status.HTTP_400_BAD_REQUEST,
-                    )
-                config_path = Path(candidate)
+                path_or_refusal = self._saved_config_path(
+                    request, pipeline_name)
+                if isinstance(path_or_refusal, Response):
+                    return path_or_refusal
+                config_path = path_or_refusal
                 if pipeline_name is not None and Pipeline.objects.filter(
                     owner=request.user.user,
                     name=pipeline_name,
