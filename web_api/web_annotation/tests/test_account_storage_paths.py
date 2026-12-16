@@ -9,8 +9,11 @@ keeps the path inside its configured storage root.
 The storage roots sit several levels below ``tmp_path``, so a path that
 leaves a root still lands inside ``tmp_path``, where the tests look for it.
 """
+import os
 import pathlib
+import tempfile
 import textwrap
+from collections.abc import Iterator
 
 import pytest
 from django.core.files.base import ContentFile
@@ -42,6 +45,22 @@ def storage_roots(
         root.mkdir(parents=True)
         setattr(settings, name, str(root))
     return roots
+
+
+@pytest.fixture
+def short_config_root(
+    settings: SettingsWrapper,
+    storage_roots: dict[str, pathlib.Path],
+) -> Iterator[pathlib.Path]:
+    """Point the config storage at a short path.
+
+    A saved pipeline refuses a config path that is longer than
+    ``BasePipeline.config_path`` can store, and the roots below
+    ``tmp_path`` are too deep for an email of normal length.
+    """
+    with tempfile.TemporaryDirectory() as root:
+        settings.ANNOTATION_CONFIG_STORAGE_DIR = root
+        yield pathlib.Path(os.path.realpath(root))
 
 
 def _files_outside(
@@ -264,6 +283,7 @@ def test_cleanup_keeps_the_files_outside_the_storage_roots(
 @pytest.mark.usefixtures("patched_lru_cache")
 def test_a_registered_user_saves_a_pipeline_and_runs_a_job(
     storage_roots: dict[str, pathlib.Path],
+    short_config_root: pathlib.Path,
     mocker: MockerFixture,
 ) -> None:
     mocker.patch(
@@ -288,8 +308,7 @@ def test_a_registered_user_saves_a_pipeline_and_runs_a_job(
     submitted = client.post(endpoint, _job_request(endpoint))
 
     assert saved.status_code == 200
-    assert (storage_roots["ANNOTATION_CONFIG_STORAGE_DIR"] / email
-            / "p.yaml").is_file()
+    assert (short_config_root / email / "p.yaml").is_file()
     assert submitted.status_code == 200
     job = Job.objects.get(owner__email=email)
     assert pathlib.Path(job.input_path).parent == \

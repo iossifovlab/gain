@@ -7,17 +7,24 @@ a JSON 400 on GET and a no-op 204 on DELETE, never a 500 (#1674).
 A POST update of an id that resolves to no pipeline of the caller answers
 the same JSON 400 as GET and changes nothing (#2251).
 """
+import os
 import pathlib
 from typing import Any
 
 import pytest
 from django.conf import settings
 from django.core.files.base import ContentFile
+from django.db.models import FilePathField
 from django.test import Client
 from pytest_mock import MockerFixture
 
 from web_annotation.annotation_base_view import AnnotationBaseView
-from web_annotation.models import Pipeline, TemporaryPipeline, User
+from web_annotation.models import (
+    BasePipeline,
+    Pipeline,
+    TemporaryPipeline,
+    User,
+)
 from web_annotation.pipeline_cache import LRUPipelineCache
 
 NOT_RECOGNIZED = {"reason": "Pipeline name not recognized!"}
@@ -353,3 +360,55 @@ def test_update_of_own_temporary_pipeline_succeeds(
 
     assert response.status_code == 200
     assert config_path.read_text() == "- position_score: scores/pos2"
+
+
+def _config_path_limit() -> int:
+    field = BasePipeline._meta.get_field("config_path")
+    assert isinstance(field, FilePathField)
+    assert field.max_length is not None
+    return field.max_length
+
+
+def _owner_dir() -> str:
+    owner = User.objects.get(email="user@example.com")
+    return os.path.realpath(os.path.join(
+        settings.ANNOTATION_CONFIG_STORAGE_DIR, owner.identifier))
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("patched_lru_cache")
+def test_create_with_a_config_path_over_the_field_limit_is_refused(
+    clients: dict[str, Client],
+) -> None:
+    prefix_length = len(os.path.join(_owner_dir(), ".yaml"))
+    name = "p" * max(1, _config_path_limit() + 10 - prefix_length)
+    assert len(os.path.join(_owner_dir(), f"{name}.yaml")) >= (
+        _config_path_limit() + 10)
+    assert len(f"{name}.yaml".encode()) < 255
+    files_before = _config_files()
+    pipelines_before = Pipeline.objects.count()
+
+    response = _post_named_pipeline(clients["user"], name)
+
+    assert response.status_code == 400
+    assert "reason" in response.json()
+    assert _config_files() == files_before
+    assert Pipeline.objects.count() == pipelines_before
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("patched_lru_cache")
+def test_create_with_a_file_name_over_255_bytes_is_refused(
+    clients: dict[str, Client],
+) -> None:
+    name = "é" * 126
+    assert len(f"{name}.yaml".encode()) > 255
+    files_before = _config_files()
+    pipelines_before = Pipeline.objects.count()
+
+    response = _post_named_pipeline(clients["user"], name)
+
+    assert response.status_code == 400
+    assert "reason" in response.json()
+    assert _config_files() == files_before
+    assert Pipeline.objects.count() == pipelines_before
