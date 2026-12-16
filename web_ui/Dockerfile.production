@@ -72,7 +72,7 @@ COPY --from=django-static /static/gpf/static \
      /usr/local/apache2/htdocs/static/
 
 # Custom vhost: SPA fallback, /api + /ws reverse-proxy to
-# `backend:9001`, /static `Alias`, gzip + cache headers.
+# `backend:9001`, /static `Alias`, brotli/gzip + cache headers.
 COPY web_ui/httpd.conf /usr/local/apache2/conf/httpd.conf
 
 # Entrypoint shim renders index.html from index.html.tmpl
