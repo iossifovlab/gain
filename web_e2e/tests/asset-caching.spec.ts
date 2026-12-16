@@ -163,6 +163,37 @@ test.describe('Cache headers of the frontend', () => {
     expect(response.status()).toBe(304);
   });
 
+  // Apache sends brotli when the request accepts br (iossifovlab/gain#2708).
+  test('the hashed main bundle is sent with brotli', async({ request }) => {
+    const mainBundle = await hashedMainBundle(request);
+
+    const response = await request.get(`/${mainBundle}`, {
+      headers: { 'Accept-Encoding': 'br, gzip' },
+    });
+
+    expect(response.status()).toBe(200);
+    expect(response.headers()['content-encoding']).toBe('br');
+    expect(response.headers()['vary']).toContain('Accept-Encoding');
+    expect(response.headers()['cache-control']).toBe('public, immutable');
+  });
+
+  // mod_brotli must keep the ETag of a brotli file, or the no-cache files
+  // under /assets/ never revalidate to a 304 (iossifovlab/gain#2708).
+  test('a brotli Monaco file revalidates to 304', async({ request }) => {
+    const first = await request.get(`${MONACO_VS}/loader.js`, {
+      headers: { 'Accept-Encoding': 'br, gzip' },
+    });
+    expect(first.headers()['content-encoding']).toBe('br');
+    const etag = first.headers()['etag'];
+    expect(etag).toBeTruthy();
+
+    const response = await request.get(`${MONACO_VS}/loader.js`, {
+      headers: { 'Accept-Encoding': 'br, gzip', 'If-None-Match': etag },
+    });
+
+    expect(response.status()).toBe(304);
+  });
+
   test('the hashed main bundle is sent plain without gzip', async({
     request,
   }) => {
