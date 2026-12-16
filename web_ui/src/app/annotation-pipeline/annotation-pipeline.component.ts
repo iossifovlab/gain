@@ -1117,6 +1117,9 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
     this.configChangedSubscription.unsubscribe();
     this.reconnectionSubscription.unsubscribe();
     this.cancelPipelineInfoPoll();
+    // Makes each pipeline_status response still in flight stale, so a late
+    // `loading` answer schedules no poll on the destroyed editor.
+    this.pipelineInfoRequestSeq++;
     this.saveAsFrames = null;
   }
 

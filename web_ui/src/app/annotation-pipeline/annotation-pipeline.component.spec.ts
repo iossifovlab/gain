@@ -2232,6 +2232,25 @@ describe('AnnotationPipelineComponent', () => {
       expect(getPipelineInfo.mock.calls).toStrictEqual([['tmpA']]);
     });
 
+    it('sends no poll after a destroy while a pipeline_status request is in flight', () => {
+      vi.useFakeTimers();
+      const pending$ = new Subject<PipelineInfo>();
+      const getPipelineInfo = vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
+        .mockReturnValueOnce(pending$)
+        .mockReturnValue(of(loadingInfo()));
+      pipelineStateService.selectedPipelineId.set('');
+      pipelineStateService.currentTemporaryPipelineId.set('tmpA');
+      component.currentTemporaryPipelineStatus = 'loading';
+      fixture.detectChanges();
+      expect(getPipelineInfo.mock.calls).toStrictEqual([['tmpA']]);
+
+      fixture.destroy();
+      pending$.next(loadingInfo());
+      vi.advanceTimersByTime(PIPELINE_INFO_POLL_MAX_DELAY_MS * 4);
+
+      expect(getPipelineInfo.mock.calls).toStrictEqual([['tmpA']]);
+    });
+
     it('cancels the pending poll when the user switches pipelines', () => {
       vi.useFakeTimers();
       vi.spyOn(annotationPipelineServiceMock, 'getPipelineInfo')
