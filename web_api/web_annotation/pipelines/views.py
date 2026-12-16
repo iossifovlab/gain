@@ -10,6 +10,7 @@ import yaml
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
+from django.db.models import FilePathField
 from django.http import HttpResponse, QueryDict
 from gain import logging
 from gain.annotation.annotation_config import (
@@ -72,7 +73,9 @@ def _config_path_max_length() -> int:
     """
     meta = BasePipeline._meta  # ruff: ignore[private-member-access]
     field = meta.get_field("config_path")
-    return cast(int, field.max_length)
+    assert isinstance(field, FilePathField)
+    assert field.max_length is not None
+    return field.max_length
 
 
 def pipeline_name_error(name: str) -> str | None:
