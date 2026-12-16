@@ -152,6 +152,15 @@ resource, and a GRR whose every resource failed to index has no `contents`
 table at all.
 _Avoid_: builtin column, system column
 
+### Liftover
+
+**Liftover chain**:
+A resource that maps the positions of one genome assembly to another. It holds a UCSC chain file: aligned blocks, grouped into chains, each chain with a score.
+
+**Block table**:
+The table of a **liftover chain** with one row for each aligned block: its source interval, its target interval on the forward strand of the target, its strand, its chain score and its chain. A **full repair** builds it from the chain file. A chain whose blocks overlap on the source side gets none.
+_Avoid_: block index, chain index
+
 ### Annotation
 
 **Annotator factory**:

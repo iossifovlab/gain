@@ -111,6 +111,7 @@ of one decision will drift.
 | [0048](0048-a-repair-trusts-git-for-what-changed.md) | A repair trusts git for what changed | accepted |
 | [0049](0049-conda-lock-is-the-default-build-and-uv-is-a-nightly-matrix.md) | `conda-lock` is the default build, and uv is a nightly matrix | accepted |
 | [0050](0050-gain-has-no-type-ignore-comments.md) | Gain has no type-checker ignore comments | accepted |
+| [0051](0051-a-liftover-chain-is-read-from-a-parquet-block-table-with-duckdb.md) | A liftover chain is read from a Parquet block table with DuckDB | accepted |
 
 > **Note:** `0003` was allocated twice, by two changes that landed the same day.
 > "Numbers are never reused" is a rule about not re-issuing a *retired* number;
