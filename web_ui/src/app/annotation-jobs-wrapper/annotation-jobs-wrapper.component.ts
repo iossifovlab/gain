@@ -34,7 +34,7 @@ import { AnnotationPipelineStateService } from '../annotation-pipeline/annotatio
   ],
   templateUrl: './annotation-jobs-wrapper.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrl: './annotation-jobs-wrapper.component.css'
+  styleUrls: ['../annotation-wrapper-layout.css', './annotation-jobs-wrapper.component.css']
 })
 
 export class AnnotationJobsWrapperComponent implements OnInit, OnDestroy {

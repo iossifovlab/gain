@@ -18,7 +18,7 @@ import { AnnotationPipelineStateService } from '../annotation-pipeline/annotatio
   ],
   templateUrl: './single-annotation-wrapper.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrl: './single-annotation-wrapper.component.css'
+  styleUrls: ['../annotation-wrapper-layout.css', './single-annotation-wrapper.component.css']
 })
 
 export class SingleAnnotationWrapperComponent implements OnInit {
