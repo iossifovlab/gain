@@ -76,7 +76,7 @@ def _config_path_max_length() -> int:
     characters can fit it and still make a file name over
     ``_MAX_FILE_NAME_BYTES``, so the view checks the file name too.
     """
-    meta = BasePipeline._meta  # ruff: ignore[private-member-access]
+    meta = BasePipeline._meta  # ruff: ignore[private-member-access] -- Django documents Model._meta as its public Options API; get_field() is the only way to read the max_length of the field
     field = meta.get_field("config_path")
     assert isinstance(field, FilePathField)
     assert field.max_length is not None
