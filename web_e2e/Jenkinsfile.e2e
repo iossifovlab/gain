@@ -1215,10 +1215,18 @@ EOF
                                     > reports/explore/compose.log \
                                     2>&1 || true
                                 compose down -v --remove-orphans || true
+                                # The summary marks each key known or
+                                # new by scripts/bombadil_known_errors.txt
+                                # and writes exploration-new.md only
+                                # when one or more keys are new
+                                # (gain#2690).
+                                rm -f reports/explore/exploration-new.md
                                 if [ -f reports/explore/trace.jsonl ]; then
                                     python3 scripts/bombadil_summary.py \
                                         reports/explore/trace.jsonl \
                                         reports/explore/exploration-summary.txt \
+                                        --known-errors scripts/bombadil_known_errors.txt \
+                                        --build-url "${BUILD_URL:-}" \
                                         || true
                                     cat reports/explore/exploration-summary.txt \
                                         2>/dev/null || true
@@ -1229,6 +1237,21 @@ EOF
                                 allowEmptyArchive: true,
                                 fingerprint: false,
                             )
+                            // Post the new errors to the topic of the
+                            // failure alerts of this job. With no new
+                            // error there is no file and no post. A
+                            // failed post marks this stage only.
+                            def newErrors = 'reports/explore/exploration-new.md'
+                            if (fileExists(newErrors)) {
+                                catchError(buildResult: null,
+                                           stageResult: 'UNSTABLE',
+                                           catchInterruptions: false) {
+                                    zulipSend(
+                                        topic: "${env.JOB_NAME}",
+                                        message: readFile(newErrors),
+                                    )
+                                }
+                            }
                         }
                         }
                     }
