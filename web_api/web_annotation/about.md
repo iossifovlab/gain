@@ -28,7 +28,7 @@ web editor by combining annotators and resources.
 
 ## Connected repositories
 
-GAIn's web interface connects to two public Genomic Resource Repositories
+GAIn's web interface connects to three public Genomic Resource Repositories
 (GRRs) that provide genomic resources for annotation.
 
 - GRR: (<a href="https://grr.iossifovlab.com/" target="_blank">https://grr.iossifovlab.com/</a>)
@@ -38,6 +38,16 @@ GAIn's web interface connects to two public Genomic Resource Repositories
     CNV collections, gene properties, gene sets, and annotation pipelines.
     These resources are organized in a consistent and documented format so they
     can be browsed, understood, and used reproducibly in GAIn.
+
+- GRR-Species: (<a href="https://grr-species.iossifovlab.com/" target="_blank">https://grr-species.iossifovlab.com/</a>)
+
+    GRR-Species is a separate public repository supporting genomic annotation
+    of non-human species, complementing the human-focused main GRR. It
+    currently contains reference genomes, gene models, and liftOver chains for
+    12 non-human species: Arabidopsis, chicken, E. coli, frog, fruit fly,
+    macaque, marmoset, mouse, rat, worm, yeast, and zebrafish. Resources are
+    organized by species to facilitate browsing and integration into
+    species-specific GAIn workflows.
 
 - GRR-ENCODE: (<a href="https://grr-encode.iossifovlab.com/" target="_blank">https://grr-encode.iossifovlab.com/</a>)
     
