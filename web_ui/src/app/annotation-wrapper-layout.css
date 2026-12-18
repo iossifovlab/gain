@@ -36,10 +36,25 @@
   width: fit-content;
 }
 
+/* The History panel is as tall as the row of the page, and never taller than
+ * the window. The table of the panel has a flex basis of 0, so the rows of
+ * the table do not make the row of the page taller. The table scrolls inside
+ * the panel. */
 #history-table {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  height: auto;
+  max-height: calc(100vh - 20px);
   width: fit-content;
   border-left: 1px solid #e1e9ef;
   padding-left: 25px;
+}
+
+#history-table app-jobs-table,
+#history-table app-annotatables-table {
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 #show-components,
@@ -60,6 +75,7 @@
  * normal flow, so the content under the row never starts under the icon. */
 #history-title-row {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 8px;
   margin-bottom: 5px;
@@ -109,6 +125,7 @@
 
   #history-table {
     display: block !important;
+    max-height: none;
     width: 100%;
     border-left: none;
     border-top: 1px solid #e1e9ef;

@@ -18,7 +18,7 @@
 
   @if(isUserLoggedIn) {
   <div
-    [style.display]="pipelineStateService.hideComponents() ? 'none' : 'block'"
+    [style.display]="pipelineStateService.hideComponents() ? 'none' : null"
     id="history-table"
     class="sticky-elements"
     [class.history-open]="!hideHistory">

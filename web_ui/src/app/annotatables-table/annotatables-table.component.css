@@ -1,3 +1,13 @@
+/* A wrapper with a height limit gives the table a definite height. Then the
+ * rows scroll inside `#grid-container`, under a sticky header row, and the
+ * note stays under the table. */
+:host,
+#table-with-note {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 #empty-state {
   color: #85a2b9;
   font-size: 14px;
@@ -11,6 +21,11 @@
   border: 1px solid #cfd8df;
   border-radius: 15px;
   margin: 5px auto;
+  min-height: 0;
+  overflow-y: auto;
+
+  /* Each row keeps the height of its content in a short scroll box. */
+  grid-auto-rows: max-content;
 }
 
 .grid-header {
@@ -20,6 +35,9 @@
   text-align: center;
   font-weight: bold;
   color: white;
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 
 .grid-header:first-child {
@@ -138,6 +156,7 @@
 
 /* Footer note */
 #note {
+  flex-shrink: 0;
   font-style: italic;
   font-size: 0.78rem;
   color: oklch(56% 0.03 220deg);
