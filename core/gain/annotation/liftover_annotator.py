@@ -138,6 +138,11 @@ class AbstractLiftoverAnnotator(AnnotatorBase):
         source_genome: ReferenceGenome,
         target_genome: ReferenceGenome,
     ):
+        if not self._overrides_internal_lift() and \
+                not self._overrides_lift_allele():
+            raise TypeError(
+                f"{type(self).__name__} overrides neither "
+                "_lift_allele nor _internal_liftover_allele")
 
         info.documentation += textwrap.dedent(f"""
 
@@ -314,12 +319,24 @@ Annotator to lift over a variant from one reference genome to another.
     ) -> tuple[str, int, str, str] | None:
         """Liftover an allele with the chain or with a block table lookup.
 
-        A lift with the chain goes through `_internal_liftover_allele`, so
-        a subclass that overrides only that method keeps its lift.
+        A lift with the chain goes through `_internal_liftover_allele`. A
+        subclass that overrides only that method lifts with it on every
+        chain, with a block table or without one.
         """
-        if converter is self.chain:
+        if converter is self.chain or self._overrides_internal_lift():
             return self._internal_liftover_allele(allele)
         return self._lift_allele(allele, converter)
+
+    @classmethod
+    def _overrides_internal_lift(cls) -> bool:
+        """Return True when the class overrides `_internal_liftover_allele`."""
+        return cls._internal_liftover_allele is not \
+            AbstractLiftoverAnnotator._internal_liftover_allele
+
+    @classmethod
+    def _overrides_lift_allele(cls) -> bool:
+        """Return True when the class overrides `_lift_allele`."""
+        return cls._lift_allele is not AbstractLiftoverAnnotator._lift_allele
 
     def _internal_liftover_allele(
         self, allele: VCFAllele,
