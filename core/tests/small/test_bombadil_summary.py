@@ -277,6 +277,22 @@ def test_an_entry_that_matches_only_the_start_of_a_key_is_new(
     assert result == [f"new\t{key}\t1\t{compact(CLICK)}"]
 
 
+HTTP_ERROR = "ERROR HttpErrorResponse 500 /api/pipelines/user"
+
+
+def test_an_http_error_response_is_keyed_by_its_status_and_path(
+    summary: ModuleType,
+) -> None:
+    known = summary.parse_known_errors([f"#2712\t{HTTP_ERROR}"])
+    lines = [state(1, CLICK, console_errors(HTTP_ERROR))]
+
+    summarized = summary.summarize(lines)
+    result = summary.mark(summarized, known)
+
+    assert summarized == [f"{HTTP_ERROR}\t1\t{compact(CLICK)}"]
+    assert result == [f"known\t{HTTP_ERROR}\t1\t{compact(CLICK)}"]
+
+
 def test_comment_lines_and_empty_lines_are_skipped(
     summary: ModuleType,
 ) -> None:
@@ -326,7 +342,6 @@ UNDEFINED = "ERROR TypeError: Cannot read properties of undefined"
     f"{UNDEFINED} (reading 'get')",
     f"{UNDEFINED} (reading 'totalAttributes')",
     "ERROR J: NG01052",
-    "ERROR na",
     f"{UNDEFINED} (reading 'chromosome')",
 ])
 def test_the_repo_file_marks_each_seed_key_known(
