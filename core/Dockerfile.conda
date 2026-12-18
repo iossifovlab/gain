@@ -1,0 +1,97 @@
+# syntax=docker/dockerfile:1.7
+# CI image of the core stage of the root Jenkinsfile (gain#2391).
+#
+# micromamba creates the environment from the committed conda-lock.yml,
+# as ADR 0049 decides. The other users of core/Dockerfile stay on uv:
+# the nightly Jenkinsfile.python-matrix, Jenkinsfile.mutator, the
+# "core (duckdb 1.5)", Build docs and "Core wheel (docs-only)" stages of
+# the root Jenkinsfile and core/Jenkinsfile.integration.
+#
+# Build from the repo root:
+#     docker build -f core/Dockerfile.conda -t gain-core-conda-ci .
+FROM mambaorg/micromamba:2.3.2
+
+# The core stage mounts reports/core and dist/core of the Jenkins
+# workspace and writes to them, so the image runs as root, as
+# core/Dockerfile does. git is for hatch-vcs and for the git installs
+# of the CI tools below.
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        git \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:0.11.3 /uv /uvx /usr/local/bin/
+
+ENV PATH="/opt/conda/bin:$PATH" \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_HTTP_TIMEOUT=120 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONHASHSEED=0
+
+# The linux-64 packages of the lock. The package cache is a BuildKit
+# cache mount, so a new lock downloads only the packages that changed.
+# micromamba installs the conda entries first. Then it installs the pip
+# entries with `pip --no-deps`, from the wheel URL and the sha256 of
+# each entry. The pip entries are the packages that no conda channel
+# has (PIP_ONLY in scripts/conda_env.py) and their dependencies that are
+# not conda packages. With --no-deps, pip replaces no conda package.
+COPY conda-lock.yml /opt/conda-lock.yml
+RUN --mount=type=cache,target=/opt/conda/pkgs \
+    micromamba install -y -n base -f /opt/conda-lock.yml
+
+# crapper writes the CRAP table of the core stage (#2061). The pins and
+# the refresh steps are the ones of core/Dockerfile: keep the two
+# copies at the same revisions. core/tests/test_ci_tool_pins.py fails
+# when the two files disagree. mutator is not needed here, but
+# crapper installs through the mutator tool environment, as there.
+ARG CRAPPER_REV=6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d
+ARG MUTATOR_REV=a5a0cb803b66e0cdb8bf471b3b08af701d424a41
+ENV UV_TOOL_DIR=/opt/uv-tools \
+    UV_TOOL_BIN_DIR=/usr/local/bin
+COPY core/ci-tool-constraints.txt /opt/ci-tool-constraints.txt
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv tool install "mutator @ git+https://github.com/unclebob/mutator@${MUTATOR_REV}" \
+        --with-executables-from "crapper @ git+https://github.com/unclebob/crapper@${CRAPPER_REV}" \
+        --constraints /opt/ci-tool-constraints.txt \
+    && command -v mutator && command -v crapper \
+    && /opt/uv-tools/mutator/bin/python -c \
+        "from tree_sitter_language_pack import download; download(['python'])"
+
+WORKDIR /workspace
+
+# The workspace manifests and the tool configs. `uv build` of the core
+# stage reads the workspace pyprojects, and the sdist copies LICENSE.
+COPY pyproject.toml uv.lock ruff.toml mypy.ini pylintrc LICENSE ./
+COPY demo_annotator/pyproject.toml ./demo_annotator/
+COPY vep_annotator/pyproject.toml ./vep_annotator/
+COPY spliceai_annotator/pyproject.toml ./spliceai_annotator/
+
+# The test inputs outside core/. core/Dockerfile says which test reads
+# each path.
+COPY test_fixtures/ ./test_fixtures/
+COPY core/ ./core/
+COPY docs/source/development/resources/ ./docs/source/development/resources/
+COPY docs/source/running_in_parallel.rst ./docs/source/
+COPY docs/source/development/task_graph/ ./docs/source/development/task_graph/
+COPY docs/source/development/binning/ ./docs/source/development/binning/
+COPY docs/source/development/annotators/ ./docs/source/development/annotators/
+COPY docs/build_docs.sh ./docs/
+COPY scripts/ ./scripts/
+COPY environment.yml dev-environment.yml ./
+COPY spliceai_annotator/spliceai-environment.yml ./spliceai_annotator/
+COPY web_api/pyproject.toml ./web_api/
+COPY demo_annotator/conda-recipe/recipe.yaml ./demo_annotator/conda-recipe/
+COPY vep_annotator/conda-recipe/recipe.yaml ./vep_annotator/conda-recipe/
+COPY spliceai_annotator/conda-recipe/recipe.yaml ./spliceai_annotator/conda-recipe/
+
+# gain-core itself, editable: the http GRR fixture finds
+# core/tests/.test_grr relative to the gain package, and the coverage
+# and CRAP steps read the source tree. --no-deps: the lock holds every
+# dependency.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-deps -e core
+
+WORKDIR /workspace/core
+CMD ["pytest", "-v", "-n", "auto", "tests/"]

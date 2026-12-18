@@ -497,7 +497,7 @@ class ArrayBinFold:
                     absent, acc,
                     step(acc, operand[chosen], ~seen[bins] & ~absent))
                 seen[bins] |= ~absent
-                low = high
+                low = int(high)
             return
         along = _ALONG[self.aggregator]
         for start, count, bin_index in zip(

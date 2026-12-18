@@ -30,9 +30,13 @@ USER mambauser
 # copied from an upstream build into a local channel for the
 # annotator integration jobs (conda-builder/annotator_package.sh).
 # Same image, no PATH change (/opt/conda/bin is already on PATH
-# below).
+# below). conda-lock writes the committed conda-lock.yml, and the
+# root Jenkinsfile checks with it that the lock matches its env files
+# (gain#2391). Its version is pinned, so the check and a developer
+# refresh write the same lock format.
 RUN micromamba install -n base -y -c conda-forge \
         rattler-build rattler-index anaconda-client uv \
+        conda-lock==4.1.0 \
     && micromamba clean --all --yes
 
 # Make the rattler-build binary callable directly without `micromamba run`.

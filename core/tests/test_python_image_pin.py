@@ -8,7 +8,10 @@ or when the default of its ``ARG PYTHON_IMAGE`` differs from the
 ``Jenkinsfile`` value. The guard also fails when the ``PYTHON_IMAGE`` of
 ``web_e2e/Jenkinsfile.e2e`` differs from the ``Jenkinsfile`` value, and
 when ``Jenkinsfile.release`` names another ``python:`` image for its
-pip2pi container (gain#2389).
+pip2pi container (gain#2389). It fails too when the Python minor
+version of ``core/conda-lock-python.yml``, the Python pin of
+``conda-lock.yml``, differs from the one of ``PYTHON_IMAGE``
+(gain#2391).
 
 The CI images hold no ``Jenkinsfile``: only a checkout runs the guard
 on the tree.
@@ -18,12 +21,14 @@ import pathlib
 import re
 
 import pytest
+import yaml
 
 CORE = pathlib.Path(__file__).resolve().parents[1]
 REPO_ROOT = CORE.parent
 JENKINSFILE = REPO_ROOT / "Jenkinsfile"
 E2E_JENKINSFILE = REPO_ROOT / "web_e2e" / "Jenkinsfile.e2e"
 RELEASE_JENKINSFILE = REPO_ROOT / "Jenkinsfile.release"
+CONDA_LOCK_PYTHON = CORE / "conda-lock-python.yml"
 
 # The Dockerfiles that the guard does not check, relative to the repo
 # root. ``Dockerfile.freethreaded`` builds a free-threaded interpreter of
@@ -329,3 +334,59 @@ def test_jenkinsfile_names_only_its_python_image(
 
     assert literal_python_images_outside_comments(jenkinsfile) == [
         ci_python_image]
+
+
+PYTHON_IMAGE_MINOR = re.compile(r"python:(\d+\.\d+)(?:[.-]|$)")
+CONDA_PYTHON_MINOR = re.compile(r"^python\s*[= ]=?\s*(\d+\.\d+)\.\*$")
+
+
+def python_image_minor(image: str) -> str:
+    """Return the ``<major>.<minor>`` version of a ``python:`` image."""
+    match = PYTHON_IMAGE_MINOR.search(image)
+    assert match, f"no Python version in {image}"
+    return match.group(1)
+
+
+def conda_lock_python_minor(env_text: str) -> str:
+    """Return the ``<major>.<minor>`` version that a conda env file pins.
+
+    The file must name ``python`` once, as ``python <major>.<minor>.*``.
+    """
+    pins = [
+        dep.strip()
+        for dep in yaml.safe_load(env_text)["dependencies"]
+        if isinstance(dep, str) and re.match(r"python\b(?!-)", dep.strip())]
+    match = CONDA_PYTHON_MINOR.match(pins[0]) if len(pins) == 1 else None
+    assert match, f"expected one python <major>.<minor>.* pin, found {pins}"
+    return match.group(1)
+
+
+def test_python_image_minor_reads_the_tag() -> None:
+    """The minor version comes from the tag of the image."""
+    assert python_image_minor("python:3.13-slim") == "3.13"
+
+
+def test_conda_lock_python_minor_reads_the_pin() -> None:
+    """The minor version comes from the python pin of the env file."""
+    env_text = (
+        "channels:\n  - conda-forge\n"
+        "dependencies:\n  - python 3.12.*\n  - pip\n")
+
+    assert conda_lock_python_minor(env_text) == "3.12"
+
+
+def test_conda_lock_python_minor_rejects_an_open_pin() -> None:
+    """A python pin without a minor version is an error."""
+    env_text = "dependencies:\n  - python>=3.12\n"
+
+    with pytest.raises(AssertionError, match="expected one python"):
+        conda_lock_python_minor(env_text)
+
+
+def test_conda_lock_python_matches_the_python_image(
+    ci_python_image: str,
+) -> None:
+    """conda-lock.yml locks the Python minor version of PYTHON_IMAGE."""
+    lock_python = conda_lock_python_minor(read_or_skip(CONDA_LOCK_PYTHON))
+
+    assert lock_python == python_image_minor(ci_python_image)

@@ -1,0 +1,16 @@
+# The Python of conda-lock.yml (gain#2391). conda-lock reads this file
+# with environment.yml and dev-environment.yml. Its minor version must
+# match PYTHON_IMAGE of the root Jenkinsfile:
+# core/tests/test_python_image_pin.py checks that. Hand-written:
+# scripts/conda_env.py does not generate it.
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python 3.13.*
+  - pip
+  # The pin of uv.lock. A newer types-channels needs django-stubs 6, and
+  # pip would then put django-stubs 6 over the conda django-stubs 5 of
+  # dev-environment.yml: the mix of conda and pip that ADR 0049 rejects.
+  - pip:
+    - types-channels==4.3.0.20260408

@@ -240,3 +240,19 @@ def test_the_image_run_leaves_out_the_ignore_comments_guard() -> None:
     assert guard not in runs, (
         f"{RUN_SH} runs {guard.relative_to(CORE)}; add an --ignore= for "
         "it to the small-tier pytest call")
+
+
+def test_the_image_run_leaves_out_the_ci_tool_pins_guard() -> None:
+    """The image does not run the guard on the CI tool pins.
+
+    The guard reads ``core/Dockerfile`` and ``core/Dockerfile.conda``,
+    and the test bed of the image holds neither file (gain#2391).
+    """
+    guard = CORE / "tests" / "test_ci_tool_pins.py"
+
+    runs = files_the_image_runs(RUN_SH.read_text(), CORE)
+
+    assert guard.is_file()
+    assert guard not in runs, (
+        f"{RUN_SH} runs {guard.relative_to(CORE)}; add an --ignore= for "
+        "it to the small-tier pytest call")

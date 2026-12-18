@@ -25,7 +25,18 @@ def runProject(Map args) {
     String lintExtra      = args.lintExtra ?: ''               // paths outside the project dir that ruff/mypy/pylint also cover, e.g. "/workspace/scripts"
     String distName       = name.replace('_', '-')
     String distPkg        = args.distPkg ?: "gain-${distName}" // PyPI-style name, e.g. "gain-demo-annotator"
-    String imageTag       = "gain-${distName}-ci:${env.CI_TAG}"
+    // The core stage builds core/Dockerfile.conda, the image of
+    // conda-lock.yml (#2391). Every other caller builds the uv image of
+    // ${name}/Dockerfile, which takes the PYTHON_IMAGE build arg.
+    String dockerfile     = args.dockerfile ?: "${name}/Dockerfile"
+    String imageName      = args.imageName ?: "gain-${distName}-ci"
+    String imageTag       = "${imageName}:${env.CI_TAG}"
+    String buildArgs      = args.dockerfile ? '' :
+        "--build-arg PYTHON_IMAGE=${env.PYTHON_IMAGE}"
+    // Shell lines that run in the container before the linters. A
+    // non-zero exit there fails the stage before any test runs. Keep
+    // them free of apostrophes, as the comment on crapStep says.
+    String preRun         = args.preRun ?: ''
     // gain-web-api is BSD-3-Clause and ships no repository LICENSE (#1961).
     boolean shipsLicense  = distPkg != 'gain-web-api'
     // CRAP table of ${pkg} from crapper (#2061) and the CRAP gate on
@@ -76,8 +87,7 @@ def runProject(Map args) {
 """
 
     sh label: "Build ${name} image", script: """
-        docker build -f ${name}/Dockerfile \\
-            --build-arg PYTHON_IMAGE=${env.PYTHON_IMAGE} \\
+        docker build -f ${dockerfile} ${buildArgs} \\
             -t ${imageTag} .
     """
 
@@ -109,7 +119,7 @@ def runProject(Map args) {
             ${imageTag} \\
             sh -c '
                 set +e
-                # The scripts/ dir of a project is a sibling of its
+${preRun}                # The scripts/ dir of a project is a sibling of its
                 # package, so the package-name targets mypy and pylint
                 # get below would skip it while the `.` ruff gets does
                 # cover it (#1327). Add it explicitly whenever it
@@ -618,6 +628,32 @@ pipeline {
                                 COMPOSE_NETWORK = "gain-ci-${env.CI_TAG}_default"
                             }
                             steps {
+                                // conda-lock.yml must match its three
+                                // inputs (#2391, ADR 0049). With
+                                // --check-input-hash, conda-lock skips the
+                                // solve when the hash of the inputs is the
+                                // hash in the lock. Otherwise it solves
+                                // again and rewrites the lock, and the git
+                                // diff fails the stage. The pinned
+                                // conda-lock of the conda-builder image
+                                // writes the same lock format as a
+                                // developer refresh.
+                                sh label: 'Check conda-lock.yml', script: '''
+                                    lock_cmd="conda-lock lock --micromamba --check-input-hash -f environment.yml -f dev-environment.yml -f core/conda-lock-python.yml -p linux-64 -p osx-arm64 --lockfile conda-lock.yml"
+                                    if ! docker run --rm \
+                                            --name gain-conda-lock-check-${CI_TAG} \
+                                            --label ci-tag=${CI_TAG} \
+                                            -u "$(id -u):$(id -g)" -e HOME=/tmp \
+                                            -v $PWD:/workspace -w /workspace \
+                                            gain-conda-builder-ci:${CI_TAG} \
+                                            $lock_cmd \
+                                        || ! git diff --exit-code conda-lock.yml; then
+                                        echo "conda-lock.yml does not match environment.yml, dev-environment.yml and core/conda-lock-python.yml."
+                                        echo "Run this command in the conda-builder image (conda-lock 4.1.0) and commit conda-lock.yml:"
+                                        echo "    $lock_cmd"
+                                        exit 1
+                                    fi
+                                '''
                                 script {
                                     // The cell and the apache + s3 fixture
                                     // stack come from ci/cells.groovy, shared
@@ -627,6 +663,23 @@ pipeline {
                                     cells.withFixtures(env.COMPOSE_PROJECT) {
                                         runProject(
                                             name: 'core',
+                                            // The environment of
+                                            // conda-lock.yml (#2391).
+                                            dockerfile: 'core/Dockerfile.conda',
+                                            imageName: 'gain-core-conda-ci',
+                                            // The bioconda pyBigWig opens
+                                            // a bigWig over HTTPS, pip
+                                            // check finds a dependency
+                                            // that the lock lacks, and the
+                                            // imports cover the pip
+                                            // entries of the lock.
+                                            preRun: '''
+                                                remote=$(python -c "import pyBigWig; print(pyBigWig.remote)") || exit 1
+                                                echo "pyBigWig.remote $remote"
+                                                [ "$remote" = 1 ] || { echo "pyBigWig has no remote support"; exit 1; }
+                                                pip check || exit 1
+                                                python -c "import adrf, pylint_junit, pytestarch" || exit 1
+''',
                                             pkg: cell.pkg,
                                             tests: cell.tests,
                                             mypyTarget: 'gain tests',
@@ -645,52 +698,54 @@ pipeline {
                                         )
                                     }
                                 }
+                                // gpf CI installs the per-commit gain-core
+                                // wheel into an env of this file
+                                // (iossifovlab/gpf#1176).
+                                sh 'cp environment.yml dist/core/environment.yml'
                             }
                             post { always { script { publishReports('core') } } }
                         }
 
-                        stage('core (duckdb 2)') {
+                        stage('core (duckdb 1.5)') {
                             // gain-core supports DuckDB 1.5 and DuckDB 2
-                            // (#2653). uv.lock pins DuckDB 1.5, so the
-                            // core stage tests DuckDB 1.5. This stage
-                            // builds the core CI image under its own tag,
-                            // installs duckdb>=2,<3 over the lock in the
-                            // container and runs again the tests of the
-                            // liftover block table, the one part of
+                            // (#2653). conda-lock.yml pins DuckDB 2, so
+                            // the core stage tests DuckDB 2 (#2391). This
+                            // stage tests the lower bound, DuckDB 1.5. It
+                            // builds the uv core CI image under its own
+                            // tag, installs duckdb>=1.5,<2 over uv.lock in
+                            // the container and runs again the tests of
+                            // the liftover block table, the one part of
                             // gain-core that uses DuckDB. It runs no
                             // linter and builds no wheel. The console log
-                            // shows the DuckDB version of the run. The
-                            // PyPI wheels of DuckDB 2 need a CPU with
-                            // AVX2, and the agent of this pipeline is not
-                            // dory. gpf runs the same check (gpf#1660).
+                            // shows the DuckDB version of the run.
                             environment {
-                                COMPOSE_PROJECT = "gain-ci-${env.CI_TAG}-duckdb2"
-                                COMPOSE_NETWORK = "gain-ci-${env.CI_TAG}-duckdb2_default"
+                                COMPOSE_PROJECT = "gain-ci-${env.CI_TAG}-duckdb15"
+                                COMPOSE_NETWORK = "gain-ci-${env.CI_TAG}-duckdb15_default"
                             }
                             steps {
                                 script {
                                     def cells = load 'ci/cells.groovy'
-                                    String imageTag = "gain-core-duckdb2-ci:${env.CI_TAG}"
-                                    sh label: 'Build core image for DuckDB 2', script: """
+                                    String imageTag = "gain-core-duckdb15-ci:${env.CI_TAG}"
+                                    sh label: 'Build core image for DuckDB 1.5', script: """
                                         docker build -f core/Dockerfile \\
                                             --build-arg PYTHON_IMAGE=${env.PYTHON_IMAGE} \\
                                             -t ${imageTag} .
                                     """
                                     cells.withFixtures(env.COMPOSE_PROJECT) {
-                                        sh label: 'Run the block table tests on DuckDB 2', script: """
-                                            mkdir -p reports/core_duckdb_2
+                                        sh label: 'Run the block table tests on DuckDB 1.5', script: """
+                                            mkdir -p reports/core_duckdb_1_5
                                             docker run --rm \\
-                                                --name gain-core-duckdb2-ci-${env.CI_TAG} \\
+                                                --name gain-core-duckdb15-ci-${env.CI_TAG} \\
                                                 --label ci-tag=${env.CI_TAG} \\
                                                 --network "\$COMPOSE_NETWORK" \\
                                                 ${cells.fixtureEndpointEnv()} \\
                                                 -v \$PWD/core/tests/.test_grr:/workspace/core/tests/.test_grr \\
-                                                -v \$PWD/reports/core_duckdb_2:/reports \\
+                                                -v \$PWD/reports/core_duckdb_1_5:/reports \\
                                                 ${imageTag} \\
                                                 sh -c '
                                                     set +e
                                                     uv pip install --python /workspace/.venv/bin/python \\
-                                                        "duckdb>=2,<3"
+                                                        "duckdb>=1.5,<2"
                                                     install_exit=\$?
                                                     echo "DuckDB version of this run:"
                                                     python -c "import duckdb; print(duckdb.__version__)"
@@ -708,7 +763,7 @@ pipeline {
                                     }
                                 }
                             }
-                            post { always { script { publishReports('core_duckdb_2') } } }
+                            post { always { script { publishReports('core_duckdb_1_5') } } }
                         }
 
                         stage('demo_annotator') {
@@ -1058,6 +1113,9 @@ pipeline {
                                 -v $PWD/.git:/workspace/.git:ro \
                                 gain-core-ci:${CI_TAG} \
                                 sh -c 'uv build --package gain-core --out-dir /dist && chmod -R a+rw /dist'
+                            # The env file next to the wheel, as the
+                            # core stage archives it (#2391).
+                            cp environment.yml dist/core/environment.yml
                         '''
                     }
                 }
@@ -2062,7 +2120,8 @@ pipeline {
                     fingerprint: false,
                 )
                 archiveArtifacts(
-                    artifacts: 'dist/**/*.whl, dist/**/*.tar.gz',
+                    artifacts: 'dist/**/*.whl, dist/**/*.tar.gz, ' +
+                               'dist/core/environment.yml',
                     allowEmptyArchive: true,
                     fingerprint: true,
                 )
@@ -2137,7 +2196,7 @@ pipeline {
                 # <name>:$BUILD_NUMBER here would untag a concurrent
                 # branch's image and reintroduce #478 wholesale: this
                 # loop was the original bug's delivery mechanism.
-                for img in gain-core-ci gain-core-duckdb2-ci gain-demo-annotator-ci gain-vep-annotator-ci gain-spliceai-annotator-ci gain-web-api-ci gain-web-ui-ci gain-info-pages-e2e-ci gain-conda-builder-ci; do
+                for img in gain-core-ci gain-core-conda-ci gain-core-duckdb15-ci gain-demo-annotator-ci gain-vep-annotator-ci gain-spliceai-annotator-ci gain-web-api-ci gain-web-ui-ci gain-info-pages-e2e-ci gain-conda-builder-ci; do
                     docker rmi "$img:${CI_TAG}" 2>/dev/null || true
                 done
                 # Phase 9: registry-prefixed prod images. The build-local
