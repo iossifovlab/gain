@@ -333,7 +333,7 @@ test.describe('Footer', () => {
         await loginNewUser(page);
 
         await openAnnotationPage(page, ANNOTATION_JOBS_PAGE);
-        await expect(page.locator('#history-table #empty-state')).toBeVisible();
+        await expect(page.locator(HISTORY_EMPTY_STATE)).toBeVisible();
 
         const sizes = await pageHeights(page);
         expect(sizes.scrollHeight).toBe(sizes.innerHeight);
