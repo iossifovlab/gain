@@ -348,6 +348,21 @@ def _attributes_count(pipeline: ThreadSafePipeline) -> int:
     )
 
 
+def _assert_answered_by(body: dict, pipeline: ThreadSafePipeline) -> None:
+    """Assert the response attributes are the public ones of ``pipeline``."""
+    names = {
+        attribute["name"]
+        for annotator in body["annotators"]
+        for attribute in annotator["attributes"]
+    }
+    assert names == {
+        attr.name
+        for annotator in pipeline.annotators
+        for attr in annotator.attributes
+        if not attr.internal
+    }
+
+
 def _serve_pipelines(
     mocker: MockerFixture, pipelines: list[ThreadSafePipeline],
 ) -> list[ThreadSafePipeline]:
@@ -404,17 +419,7 @@ async def test_retired_pipeline_is_retried_on_the_new_pipeline(
 
     assert status == 200, body
     assert served == [old, new]
-    names = {
-        attribute["name"]
-        for annotator in body["annotators"]
-        for attribute in annotator["attributes"]
-    }
-    assert names == {
-        attr.name
-        for annotator in new.annotators
-        for attr in annotator.attributes
-        if not attr.internal
-    }
+    _assert_answered_by(body, new)
     quota_use.assert_called_once_with(mocker.ANY, _attributes_count(new))
 
 
@@ -510,15 +515,5 @@ async def test_save_during_annotate_retries_on_the_new_cached_pipeline(
     assert new is current
     assert old is not new
     assert all(not annotator.is_open() for annotator in old.annotators)
-    names = {
-        attribute["name"]
-        for annotator in body["annotators"]
-        for attribute in annotator["attributes"]
-    }
-    assert names == {
-        attr.name
-        for annotator in new.annotators
-        for attr in annotator.attributes
-        if not attr.internal
-    }
+    _assert_answered_by(body, new)
     quota_use.assert_called_once_with(mocker.ANY, _attributes_count(new))

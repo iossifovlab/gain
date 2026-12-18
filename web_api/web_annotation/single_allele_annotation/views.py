@@ -190,10 +190,6 @@ class SingleAnnotation(AsyncAnnotationBaseView):
     no ``async_to_sync`` channel callback ever runs on the event loop.
     """
 
-    #: The number of times a request gets its pipeline, when the cache
-    #: closes the pipeline before the annotate runs.
-    RETIRED_PIPELINE_MAX_ATTEMPTS = 2
-
     throttle_classes: ClassVar = [AnnotateUserRateThrottle]
     authentication_classes: ClassVar = [WebAnnotationAuthentication]
 
@@ -255,20 +251,20 @@ class SingleAnnotation(AsyncAnnotationBaseView):
         # A save of the same pipeline id can close the pipeline after the
         # get and before the annotate. Get the pipeline again one time; a
         # second close in the same request answers 503.
-        last_attempt = self.RETIRED_PIPELINE_MAX_ATTEMPTS - 1
-        for attempt in range(self.RETIRED_PIPELINE_MAX_ATTEMPTS):
-            try:
-                return await self._annotate_with_pipeline(
-                    request, pipeline_id, annotatable)
-            except PipelineClosed:
-                if attempt < last_attempt:
-                    logger.warning(
-                        "pipeline %s was closed during a single-allele "
-                        "annotation; getting it again", pipeline_id)
-        logger.warning(
-            "pipeline %s was closed during a single-allele annotation "
-            "on each of %d attempts; answering 503",
-            pipeline_id, self.RETIRED_PIPELINE_MAX_ATTEMPTS)
+        try:
+            return await self._annotate_with_pipeline(
+                request, pipeline_id, annotatable)
+        except PipelineClosed:
+            logger.warning(
+                "pipeline %s was closed during a single-allele "
+                "annotation; getting it again", pipeline_id)
+        try:
+            return await self._annotate_with_pipeline(
+                request, pipeline_id, annotatable)
+        except PipelineClosed:
+            logger.warning(
+                "pipeline %s was closed during a single-allele annotation "
+                "on both attempts; answering 503", pipeline_id)
         return Response(
             {"reason": PIPELINE_CHANGED_DURING_ANNOTATION},
             status=views.status.HTTP_503_SERVICE_UNAVAILABLE,
