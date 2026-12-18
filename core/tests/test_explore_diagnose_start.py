@@ -149,22 +149,66 @@ def test_explore_passes_only_the_upstream_build(stage: str) -> None:
     assert parameter_names(step) == ["UPSTREAM_BUILD"]
 
 
-def enclosing_catch_error(stage: str, position: int) -> tuple[str, str]:
-    """Return the arguments and the body of the innermost catchError."""
+def enclosing_catch_errors(
+    stage: str, position: int,
+) -> list[tuple[str, int, int]]:
+    """Return the arguments and the body span of each enclosing catchError.
+
+    The list goes from the outermost block to the innermost block.
+    """
     enclosing = []
     for match in CATCH_ERROR.finditer(stage):
         body_end = closing_index(stage, match.end() - 1)
         if match.end() <= position < body_end:
-            enclosing.append((match.group(1), stage[match.end():body_end]))
-    assert enclosing, "no catchError block holds the build step"
-    return enclosing[-1]
+            enclosing.append((match.group(1), match.end(), body_end))
+    return enclosing
+
+
+def catch_error_problems(stage: str) -> list[str]:
+    """Name each rule that the catchError of the ``build`` step breaks.
+
+    A failure of ``zulipSend`` skips the rest of the innermost catchError
+    that holds it. So that catchError must not hold the build step.
+    """
+    position, _ = build_step(stage)
+    enclosing = enclosing_catch_errors(stage, position)
+    if not enclosing:
+        return ["no catchError block holds the build step"]
+    problems = []
+    arguments, body_start, body_end = enclosing[-1]
+    if not UNSTABLE_STAGE_ARGS.match(arguments):
+        problems.append(
+            f"the catchError of the build step has the arguments {arguments}")
+    if "zulipSend" in stage[body_start:body_end]:
+        problems.append("the catchError of the build step holds zulipSend")
+    for send in re.finditer(r"zulipSend\(", stage):
+        around_send = enclosing_catch_errors(stage, send.start())
+        if around_send and around_send[-1] in enclosing:
+            problems.append(
+                "the catchError that catches zulipSend holds the build step")
+    return problems
+
+
+BUILD_NESTED_IN_THE_ZULIP_CATCH_ERROR = """{
+    if (fileExists(newErrors)) {
+        catchError(buildResult: null, stageResult: 'UNSTABLE',
+                   catchInterruptions: false) {
+            zulipSend(topic: "${env.JOB_NAME}")
+            catchError(buildResult: null, stageResult: 'UNSTABLE',
+                       catchInterruptions: false) {
+                build(job: 'gain-explore-diagnose')
+            }
+        }
+    }
+}"""
+
+
+def test_a_build_step_nested_in_the_zulip_catch_error_is_reported() -> None:
+    """A failed Zulip post skips the rest of its catchError body."""
+    assert catch_error_problems(BUILD_NESTED_IN_THE_ZULIP_CATCH_ERROR) == [
+        "the catchError that catches zulipSend holds the build step"]
 
 
 def test_explore_starts_the_job_in_its_own_catch_error(stage: str) -> None:
     """A failed start marks the stage UNSTABLE and skips no Zulip post."""
-    position, _ = build_step(stage)
-
-    arguments, body = enclosing_catch_error(stage, position)
-
-    assert UNSTABLE_STAGE_ARGS.match(arguments), arguments
-    assert "zulipSend" not in body
+    assert catch_error_problems(stage) == []
