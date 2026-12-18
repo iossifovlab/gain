@@ -1316,6 +1316,29 @@ EOF
                                         message: readFile(newErrors),
                                     )
                                 }
+                                // Start the diagnosis of the new errors
+                                // (gain#2697). The job reads the
+                                // archived exploration-summary.txt of
+                                // this build, so the start comes after
+                                // archiveArtifacts. The job owns the
+                                // default of DRY_RUN. The nightly does
+                                // not wait for the job, and the result
+                                // of the job does not change this
+                                // build. A failed start marks this
+                                // stage only.
+                                catchError(buildResult: null,
+                                           stageResult: 'UNSTABLE',
+                                           catchInterruptions: false) {
+                                    build(
+                                        job: 'gain-explore-diagnose',
+                                        wait: false,
+                                        propagate: false,
+                                        parameters: [
+                                            string(name: 'UPSTREAM_BUILD',
+                                                   value: env.BUILD_NUMBER),
+                                        ],
+                                    )
+                                }
                             }
                         }
                         }
