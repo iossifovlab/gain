@@ -706,48 +706,46 @@ pipeline {
                             post { always { script { publishReports('core') } } }
                         }
 
-                        stage('core (duckdb 2)') {
+                        stage('core (duckdb 1.5)') {
                             // gain-core supports DuckDB 1.5 and DuckDB 2
-                            // (#2653). uv.lock pins DuckDB 1.5, so the
-                            // core stage tests DuckDB 1.5. This stage
-                            // builds the core CI image under its own tag,
-                            // installs duckdb>=2,<3 over the lock in the
-                            // container and runs again the tests of the
-                            // liftover block table, the one part of
+                            // (#2653). conda-lock.yml pins DuckDB 2, so
+                            // the core stage tests DuckDB 2 (#2391). This
+                            // stage tests the lower bound, DuckDB 1.5. It
+                            // builds the uv core CI image under its own
+                            // tag, installs duckdb>=1.5,<2 over uv.lock in
+                            // the container and runs again the tests of
+                            // the liftover block table, the one part of
                             // gain-core that uses DuckDB. It runs no
                             // linter and builds no wheel. The console log
-                            // shows the DuckDB version of the run. The
-                            // PyPI wheels of DuckDB 2 need a CPU with
-                            // AVX2, and the agent of this pipeline is not
-                            // dory. gpf runs the same check (gpf#1660).
+                            // shows the DuckDB version of the run.
                             environment {
-                                COMPOSE_PROJECT = "gain-ci-${env.CI_TAG}-duckdb2"
-                                COMPOSE_NETWORK = "gain-ci-${env.CI_TAG}-duckdb2_default"
+                                COMPOSE_PROJECT = "gain-ci-${env.CI_TAG}-duckdb15"
+                                COMPOSE_NETWORK = "gain-ci-${env.CI_TAG}-duckdb15_default"
                             }
                             steps {
                                 script {
                                     def cells = load 'ci/cells.groovy'
-                                    String imageTag = "gain-core-duckdb2-ci:${env.CI_TAG}"
-                                    sh label: 'Build core image for DuckDB 2', script: """
+                                    String imageTag = "gain-core-duckdb15-ci:${env.CI_TAG}"
+                                    sh label: 'Build core image for DuckDB 1.5', script: """
                                         docker build -f core/Dockerfile \\
                                             --build-arg PYTHON_IMAGE=${env.PYTHON_IMAGE} \\
                                             -t ${imageTag} .
                                     """
                                     cells.withFixtures(env.COMPOSE_PROJECT) {
-                                        sh label: 'Run the block table tests on DuckDB 2', script: """
-                                            mkdir -p reports/core_duckdb_2
+                                        sh label: 'Run the block table tests on DuckDB 1.5', script: """
+                                            mkdir -p reports/core_duckdb_1_5
                                             docker run --rm \\
-                                                --name gain-core-duckdb2-ci-${env.CI_TAG} \\
+                                                --name gain-core-duckdb15-ci-${env.CI_TAG} \\
                                                 --label ci-tag=${env.CI_TAG} \\
                                                 --network "\$COMPOSE_NETWORK" \\
                                                 ${cells.fixtureEndpointEnv()} \\
                                                 -v \$PWD/core/tests/.test_grr:/workspace/core/tests/.test_grr \\
-                                                -v \$PWD/reports/core_duckdb_2:/reports \\
+                                                -v \$PWD/reports/core_duckdb_1_5:/reports \\
                                                 ${imageTag} \\
                                                 sh -c '
                                                     set +e
                                                     uv pip install --python /workspace/.venv/bin/python \\
-                                                        "duckdb>=2,<3"
+                                                        "duckdb>=1.5,<2"
                                                     install_exit=\$?
                                                     echo "DuckDB version of this run:"
                                                     python -c "import duckdb; print(duckdb.__version__)"
@@ -765,7 +763,7 @@ pipeline {
                                     }
                                 }
                             }
-                            post { always { script { publishReports('core_duckdb_2') } } }
+                            post { always { script { publishReports('core_duckdb_1_5') } } }
                         }
 
                         stage('demo_annotator') {
@@ -2198,7 +2196,7 @@ pipeline {
                 # <name>:$BUILD_NUMBER here would untag a concurrent
                 # branch's image and reintroduce #478 wholesale: this
                 # loop was the original bug's delivery mechanism.
-                for img in gain-core-ci gain-core-conda-ci gain-core-duckdb2-ci gain-demo-annotator-ci gain-vep-annotator-ci gain-spliceai-annotator-ci gain-web-api-ci gain-web-ui-ci gain-info-pages-e2e-ci gain-conda-builder-ci; do
+                for img in gain-core-ci gain-core-conda-ci gain-core-duckdb15-ci gain-demo-annotator-ci gain-vep-annotator-ci gain-spliceai-annotator-ci gain-web-api-ci gain-web-ui-ci gain-info-pages-e2e-ci gain-conda-builder-ci; do
                     docker rmi "$img:${CI_TAG}" 2>/dev/null || true
                 done
                 # Phase 9: registry-prefixed prod images. The build-local

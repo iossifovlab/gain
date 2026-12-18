@@ -74,8 +74,10 @@ ENV UV_LINK_MODE=copy \
 # crapper downloads its tree-sitter grammar on first use, so the build
 # fetches the Python grammar here and the CI run needs no download. The
 # grammar lives in the tool environment, so its Python fetches it.
-# CRAPPER_REV is the one place that pins crapper, and MUTATOR_REV is the
-# one place that pins mutator.
+# CRAPPER_REV pins crapper, and MUTATOR_REV pins mutator. Two files
+# hold these pins: this file and core/Dockerfile.conda, the image of the
+# core stage. Change both files together.
+# core/tests/test_ci_tool_pins.py fails when the two files disagree.
 # The `command -v` checks fail this RUN when the install puts no
 # `mutator` or no `crapper` on PATH.
 # A failed install or grammar fetch fails this RUN on purpose. Docker
@@ -86,9 +88,12 @@ ENV UV_LINK_MODE=copy \
 # above 10.0 in a changed file (scripts/crap_gate.sh, #2123). A crapper
 # tool fault there passes. An uncached failed install, in contrast,
 # fails the image build. That build failure
-# reaches every build of this Dockerfile: the core stage, the
-# "Core wheel (docs-only)" stage and the "Build docs" stage of the root
-# Jenkinsfile, Jenkinsfile.python-matrix and core/Jenkinsfile.integration.
+# reaches every build of this Dockerfile: the "core (duckdb 1.5)" stage,
+# the "Core wheel (docs-only)" stage and the "Build docs" stage of the
+# root Jenkinsfile, Jenkinsfile.python-matrix and
+# core/Jenkinsfile.integration. The core stage builds
+# core/Dockerfile.conda, which has its own copy of this install, so a
+# failed install there fails the core stage.
 # A docs-only build then has no core wheel for gpf to fetch. The image
 # build fails on purpose: the same build already needs the network for
 # apt and PyPI, so a failed install is not a new kind of fault.

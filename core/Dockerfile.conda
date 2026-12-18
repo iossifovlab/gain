@@ -42,7 +42,8 @@ RUN --mount=type=cache,target=/opt/conda/pkgs \
 
 # crapper writes the CRAP table of the core stage (#2061). The pins and
 # the refresh steps are the ones of core/Dockerfile: keep the two
-# copies at the same revisions. mutator is not needed here, but
+# copies at the same revisions. core/tests/test_ci_tool_pins.py fails
+# when the two files disagree. mutator is not needed here, but
 # crapper installs through the mutator tool environment, as there.
 ARG CRAPPER_REV=6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d
 ARG MUTATOR_REV=a5a0cb803b66e0cdb8bf471b3b08af701d424a41
