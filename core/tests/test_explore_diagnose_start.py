@@ -136,10 +136,29 @@ def test_explore_starts_the_job_after_the_archive_and_only_on_new_errors(
 
 
 def parameter_names(step: str) -> list[str]:
-    """Return the name of each parameter in the list of a build step."""
+    """Return the name of each parameter in the list of a build step.
+
+    The list can hold calls, such as ``string(name: ...)``, and maps, such
+    as ``[$class: 'BooleanParameterValue', name: ...]``.
+    """
     start = step.index("[", step.index("parameters:"))
     parameters = step[start:closing_index(step, start) + 1]
-    return re.findall(r"\w+\(\s*name:\s*'([^']*)'", parameters)
+    return re.findall(r"\bname:\s*['\"]([^'\"]*)['\"]", parameters)
+
+
+MAP_PARAMETER_STEP = """build(
+    job: 'gain-explore-diagnose',
+    parameters: [
+        string(name: 'UPSTREAM_BUILD', value: env.BUILD_NUMBER),
+        [$class: 'BooleanParameterValue', name: 'DRY_RUN', value: false],
+    ],
+)"""
+
+
+def test_a_map_parameter_is_counted() -> None:
+    """A map entry in the list is a parameter too."""
+    assert parameter_names(MAP_PARAMETER_STEP) == [
+        "UPSTREAM_BUILD", "DRY_RUN"]
 
 
 def test_explore_passes_only_the_upstream_build(stage: str) -> None:
