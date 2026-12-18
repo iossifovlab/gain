@@ -330,10 +330,7 @@ test.describe('Footer', () => {
       });
 
       test('should fit the page of a new user with an empty history above the footer', async({ page }) => {
-        const email = getRandomString() + '@email.com';
-        const password = 'aaabbb';
-        await registerUser(page, email, password);
-        await loginUser(page, email, password);
+        await loginNewUser(page);
 
         await openAnnotationPage(page, ANNOTATION_JOBS_PAGE);
         await expect(page.locator('#history-table #empty-state')).toBeVisible();
