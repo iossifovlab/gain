@@ -1,14 +1,18 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { AppErrorHandler } from './app-error-handler';
 
-function loggedText(error: unknown): string[] {
+function consoleErrorCalls(error: unknown): unknown[][] {
   const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   try {
     new AppErrorHandler().handleError(error);
-    return consoleError.mock.calls.map(args => args.map(String).join(' '));
+    return [...consoleError.mock.calls];
   } finally {
     consoleError.mockRestore();
   }
+}
+
+function loggedText(error: unknown): string[] {
+  return consoleErrorCalls(error).map(args => args.map(String).join(' '));
 }
 
 describe('AppErrorHandler', () => {
@@ -44,14 +48,7 @@ describe('AppErrorHandler', () => {
 
   it('hands each other error to the default ErrorHandler', () => {
     const error = new TypeError('a is undefined');
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    try {
-      new AppErrorHandler().handleError(error);
-
-      expect(consoleError.mock.calls).toStrictEqual([['ERROR', error]]);
-    } finally {
-      consoleError.mockRestore();
-    }
+    expect(consoleErrorCalls(error)).toStrictEqual([['ERROR', error]]);
   });
 });
