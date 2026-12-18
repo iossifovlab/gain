@@ -1,6 +1,7 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613,R0917
 import pathlib
 import textwrap
+from typing import Any
 
 import pytest
 import pytest_mock
@@ -555,3 +556,44 @@ def test_spliceai_batch_annotate_predicts_in_bounded_chunks(
     ]
     assert alleles_per_call == [2, 1, 1]
     assert result == expected
+
+
+def test_spliceai_batch_annotate_builds_each_chunk_after_the_last_predict(
+    spliceai_annotator: SpliceAIAnnotator,
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    """The windows of a chunk are built only after the previous predict."""
+    annotatables = [
+        VCFAllele("10", 94076, "C", "T"),
+        VCFAllele("10", 94077, "A", "C"),
+        VCFAllele("10", 94555, "C", "T"),
+        VCFAllele("10", 94076, "C", "G"),
+        VCFAllele("10", 94077, "A", "G"),
+    ]
+    mocker.patch.object(
+        spliceai_annotator, "MAX_ALLELES_PER_PREDICTION", new=2)
+    events: list[str] = []
+    build = spliceai_annotator._annotation_requests
+    predict = spliceai_annotator._predict_batch
+
+    def spy_build(*args: Any, **kwargs: Any) -> Any:
+        events.append("build")
+        return build(*args, **kwargs)
+
+    def spy_predict(*args: Any, **kwargs: Any) -> Any:
+        events.append("predict")
+        return predict(*args, **kwargs)
+
+    mocker.patch.object(
+        spliceai_annotator, "_annotation_requests", side_effect=spy_build)
+    mocker.patch.object(
+        spliceai_annotator, "_predict_batch", side_effect=spy_predict)
+
+    spliceai_annotator.batch_annotate(
+        annotatables, [{} for _ in annotatables])
+
+    assert events == [
+        "build", "build", "predict",
+        "build", "build", "predict",
+        "build", "predict",
+    ]

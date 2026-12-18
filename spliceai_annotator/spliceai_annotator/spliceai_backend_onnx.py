@@ -23,9 +23,10 @@ import onnxruntime as ort
 #: `session.run` evaluates the whole batch axis in one graph invocation, so
 #: its peak memory is *linear* in the batch -- a steady ~5.4 KB per position.
 #: Keras hides this by chunking `predict` at 32 internally; ONNX Runtime does
-#: not. That difference is not academic: `annotate_vcf` defaults to
-#: `batch_size=500` and `_do_batch_annotate` concatenates a whole width
-#: bucket into one call, so an unchunked ONNX pass would ask for ~27 GB at
+#: not. That difference is not academic: `_do_batch_annotate` hands up to
+#: `SpliceAIAnnotator.MAX_ALLELES_PER_PREDICTION` (500) alleles to one
+#: `_predict_batch`, which concatenates a whole width bucket of that chunk
+#: into one call, so an unchunked ONNX pass would ask for ~27 GB at
 #: the default `distance=50` and ~55 GB at the widest window, where the
 #: TensorFlow backend it replaces stays flat at ~0.6 GB.
 #:

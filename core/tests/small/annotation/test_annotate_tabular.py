@@ -911,8 +911,9 @@ def test_batch_size_help_names_the_default_and_zero(
         cli(["--help"])
 
     out = " ".join(capsys.readouterr().out.split())
-    assert "Annotate in batches of this many alleles (default: 10,000)" in out
+    assert "Annotate in batches of this many alleles (default: 10000)" in out
     assert "Use 0 to annotate one allele at a time." in out
+    assert out.count("(default: 10000)") == 1
 
 
 def test_annotate_tabular_produce_tabix_correctly_position(
@@ -2267,6 +2268,47 @@ def test_cli_annotatables_that_need_ref_genome_but_do_not_have_it(
         ])
     out_file_content = out_file.read_text()
     assert out_file_content == out_expected_content
+
+
+def test_cli_bad_row_in_default_batch_loses_the_whole_batch(
+    annotate_directory_fixture: pathlib.Path,
+    tmp_path: pathlib.Path,
+) -> None:
+    """A bad row fails its whole batch, so no row of that batch is written.
+
+    The iterative path (``--batch-size 0``) writes the rows ahead of the
+    bad row. The default batch path writes only the header, because the
+    good rows share one batch with the bad row.
+    """
+    in_content = textwrap.dedent("""
+        location  variant
+        chr1:23   sub(C->T)
+        chr1:24   sub(C->A)
+        chr2:33   ins(AAA)
+        chr2:34   del(3)
+    """)
+    root_path = annotate_directory_fixture
+    in_file = tmp_path / "in.txt"
+    out_file = tmp_path / "out.txt"
+    setup_denovo(in_file, in_content)
+
+    with pytest.raises(
+        ValueError,
+        match=r"errors occured during reading of CSV file .*"
+        r"genome is required for ins/del variants",
+    ):
+        cli([
+            str(a) for a in [
+                in_file, root_path / "annotation.yaml",
+                "--grr", root_path / "grr.yaml", "-o", out_file,
+                "--col-location", "location",
+                "--col-variant", "variant",
+                "-w", tmp_path / "work",
+                "-j", 1,
+            ]
+        ])
+
+    assert out_file.read_text() == "location\tvariant\tscore\n"
 
 
 def test_cli_annotatables_dae_that_need_ref_genome_but_do_not_have_it(

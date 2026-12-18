@@ -348,7 +348,7 @@ def add_common_annotation_arguments(parser: argparse.ArgumentParser) -> None:
         type=int,
         default=DEFAULT_BATCH_SIZE,
         help="Annotate in batches of this many alleles "
-             f"(default: {DEFAULT_BATCH_SIZE:,}). "
+             "(default: %(default)s). "
              "Use 0 to annotate one allele at a time.",
     )
     parser.add_argument(
