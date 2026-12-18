@@ -533,3 +533,40 @@ def test_importing_the_grr_facade_loads_no_duckdb() -> None:
         capture_output=True, text=True, check=True)
 
     assert result.stdout.strip() == "False"
+
+
+@pytest.mark.parametrize(("chain_text", "message"), [
+    (("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 1 1\n"
+      "chain 10 chr1 20 + 10 20 chr1 20 + 10 20 2\n10\n"),
+     "chain 1 has no last block line"),
+    ("10\n", "a block line comes before any chain header"),
+    ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 1\n",
+     "invalid block line"),
+    ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n9\n",
+     "the blocks of chain 1 do not match its header"),
+    ("chain 10 chr1 20 + 0 10 chr1 20 + 0 12 1\n10\n",
+     "the blocks of chain 1 do not match its header"),
+    ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 1 1\n",
+     "chain 1 has no last block line"),
+], ids=[
+    "header-before-last-block", "block-before-header", "two-field-block",
+    "short-source", "short-target", "file-ends-in-a-chain",
+])
+def test_read_chain_blocks_refuses_a_malformed_chain(
+    chain_text: str, message: str,
+) -> None:
+    with pytest.raises(
+            liftover_block_table.ChainFormatError, match=message):
+        liftover_block_table.read_chain_blocks(chain_text.splitlines())
+
+
+def test_read_chain_blocks_skips_comments_and_blank_lines() -> None:
+    lines = [
+        "#comment", "",
+        "chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1", "4 1 1", "5", "",
+    ]
+
+    table = liftover_block_table.read_chain_blocks(lines)
+
+    assert table.column("start").to_pylist() == [0, 5]
+    assert table.column("tstart").to_pylist() == [0, 5]

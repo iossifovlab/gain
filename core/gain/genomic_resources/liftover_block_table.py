@@ -176,6 +176,14 @@ def _data_lines(lines: Iterable[str]) -> Iterator[list[str]]:
         yield fields
 
 
+def _check_chain_end(header: _ChainHeader, end: int, tend: int) -> None:
+    """Refuse a chain whose last block does not end where its header says."""
+    if end != header.end or tend != header.tend:
+        raise ChainFormatError(
+            f"the blocks of chain {header.chain_id} do not match "
+            f"its header")
+
+
 def read_chain_blocks(lines: Iterable[str]) -> pa.Table:
     """Read the blocks of a UCSC chain file into an unsorted block table.
 
@@ -218,10 +226,7 @@ def read_chain_blocks(lines: Iterable[str]) -> pa.Table:
             continue
         if len(fields) != 1:
             raise ChainFormatError(f"invalid block line: {fields}")
-        if start + size != header.end or tstart + size != header.tend:
-            raise ChainFormatError(
-                f"the blocks of chain {header.chain_id} do not match "
-                f"its header")
+        _check_chain_end(header, start + size, tstart + size)
         header = None
     if header is not None:
         raise ChainFormatError(
