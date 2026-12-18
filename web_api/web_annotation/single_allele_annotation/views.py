@@ -7,6 +7,7 @@ from django.db.models import QuerySet
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.http import last_modified
+from gain import logging
 from gain.annotation.annotatable import Annotatable
 from gain.annotation.annotation_config import Attribute
 from gain.annotation.annotation_pipeline import Annotator
@@ -39,15 +40,22 @@ from web_annotation.authentication import WebAnnotationAuthentication
 from web_annotation.messages import (
     DAE_INDEL_NOT_SUPPORTED,
     INVALID_ANNOTATABLE,
+    PIPELINE_CHANGED_DURING_ANNOTATION,
     SINGLE_ALLELE_QUOTA_EXCEEDED,
 )
 from web_annotation.models import AlleleQuery, BaseUser, User
-from web_annotation.pipeline_cache import ThreadSafePipeline, await_build
+from web_annotation.pipeline_cache import (
+    PipelineClosed,
+    ThreadSafePipeline,
+    await_build,
+)
 from web_annotation.serializers import AlleleSerializer
 from web_annotation.single_allele_annotation.throttling import (
     AnnotateUserRateThrottle,
 )
 from web_annotation.utils import non_object_body_response
+
+logger = logging.getLogger(__name__)
 
 
 class _ReferenceGenomeNeededError(Exception):
@@ -240,6 +248,36 @@ class SingleAnnotation(AsyncAnnotationBaseView):
                 status=views.status.HTTP_400_BAD_REQUEST,
             )
 
+        # A save of the same pipeline id can close the pipeline after the
+        # get and before the annotate. Get the pipeline again one time; a
+        # second close in the same request answers 503.
+        try:
+            return await self._annotate_with_pipeline(
+                request, pipeline_id, annotatable)
+        except PipelineClosed:
+            logger.warning(
+                "pipeline %s was closed during a single-allele "
+                "annotation; getting it again", pipeline_id)
+        try:
+            return await self._annotate_with_pipeline(
+                request, pipeline_id, annotatable)
+        except PipelineClosed:
+            logger.warning(
+                "pipeline %s was closed during a single-allele annotation "
+                "on both attempts; answering 503", pipeline_id)
+        return Response(
+            {"reason": PIPELINE_CHANGED_DURING_ANNOTATION},
+            status=views.status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    async def _annotate_with_pipeline(
+        self, request: Request, pipeline_id: str, annotatable: Annotatable,
+    ) -> Response:
+        """Get the pipeline, check the quota, annotate and persist.
+
+        Raises ``PipelineClosed`` when the cache closed the pipeline before
+        the annotate ran. No quota use is recorded then.
+        """
         # Long pole #1: await the GRR pipeline build OFF the shared thread.
         pipeline = await self.aget_pipeline(pipeline_id, request.user)
 

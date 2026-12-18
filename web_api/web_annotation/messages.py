@@ -13,6 +13,12 @@ JOB_QUOTA_EXCEEDED = "Job quota exceeded!"
 #: ``POST /api/single_allele/annotate`` once the single-allele quota is spent.
 SINGLE_ALLELE_QUOTA_EXCEEDED = "Single allele query quota exceeded!"
 
+#: ``POST /api/single_allele/annotate`` when a save of the pipeline closed
+#: the pipeline during the request, two times in a row.
+PIPELINE_CHANGED_DURING_ANNOTATION = (
+    "The pipeline changed during the annotation; please try again"
+)
+
 #: ``POST /api/single_allele/annotate`` for an ``annotatable`` it cannot
 #: build: not an object, no recognised key set, or a malformed value.
 INVALID_ANNOTATABLE = "Invalid annotatable provided!"

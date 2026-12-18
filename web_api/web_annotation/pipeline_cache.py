@@ -100,6 +100,16 @@ class BuildCancelled(Exception):
     """
 
 
+class PipelineClosed(Exception):
+    """The pipeline was closed by the cache and is retired for good.
+
+    The cache closes a pipeline when it drops the pipeline's entry, for
+    example when a save of the same id replaces it. A caller that still
+    holds the pipeline gets this exception from ``open``, ``annotate`` and
+    ``batch_annotate``, and gets the pipeline of the id again.
+    """
+
+
 _T = TypeVar("_T")
 
 
@@ -243,7 +253,9 @@ class ThreadSafePipeline(AnnotationPipeline):
         self, pipeline: AnnotationPipeline, pipeline_id: str = "unknown",
     ):  # pylint: disable=super-init-not-called
         self.pipeline = pipeline
+        self.pipeline_id = pipeline_id
         self.lock = LoggedLock(f"pipeline:{pipeline_id}")
+        self._retired = False
 
     @property
     def annotators(self) -> list[Annotator]:
@@ -312,11 +324,21 @@ class ThreadSafePipeline(AnnotationPipeline):
         with self.lock:
             self.pipeline.add_annotator(annotator)
 
+    def _refuse_if_retired(self) -> None:
+        """Raise ``PipelineClosed`` once ``close`` has run.
+
+        Must be called while holding ``lock``.
+        """
+        if self._retired:
+            raise PipelineClosed(
+                f"Pipeline {self.pipeline_id} was closed by the cache")
+
     def annotate(
         self, annotatable: Annotatable | None,
         context: dict | None = None,
     ) -> dict:
         with self.lock:
+            self._refuse_if_retired()
             return self.pipeline.annotate(annotatable, context)
 
     def batch_annotate(
@@ -325,16 +347,24 @@ class ThreadSafePipeline(AnnotationPipeline):
         batch_work_dir: str | None = None,
     ) -> list[dict]:
         with self.lock:
+            self._refuse_if_retired()
             return self.pipeline.batch_annotate(
                 annotatables, contexts=contexts, batch_work_dir=batch_work_dir,
             )
 
     def open(self) -> AnnotationPipeline:
         with self.lock:
+            self._refuse_if_retired()
             return self.pipeline.open()
 
     def close(self) -> None:
+        """Close the wrapped pipeline and retire this wrapper for good.
+
+        After ``close``, ``open``, ``annotate`` and ``batch_annotate`` raise
+        ``PipelineClosed`` and leave the wrapped pipeline closed.
+        """
         with self.lock:
+            self._retired = True
             self.pipeline.close()
 
     def print(self) -> None:
