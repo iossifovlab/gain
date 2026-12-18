@@ -49,6 +49,8 @@ from gain.genomic_resources.testing.liftover_chain_builder import (
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+from tests.memory_guard import read_proc_status_bytes
+
 from .conftest import RunInThreads, serving_http
 
 BLOCK_TABLE = "statistics/blocks.parquet"
@@ -521,6 +523,76 @@ def test_the_http_filesystem_of_duckdb_gives_an_aware_modified_time(
 
     assert modified == expected
     assert modified.utcoffset() == timedelta(0)
+
+
+#: Bound ``RLIMIT_DATA`` at the ``VmData`` of now plus half of the budget
+#: of the memory guard, then connect and run one query (#2724). The bound
+#: holds for the whole call, so the probe connection of ``_connect()`` is
+#: under it too. When a thread stack does not fit under the bound, DuckDB
+#: can start fewer threads and raise nothing. So the script also prints
+#: the smallest headroom under the bound right after each
+#: ``duckdb.connect()`` and after the query.
+_CONNECT_UNDER_HALF_THE_BUDGET = """
+import resource
+
+import duckdb
+
+from gain.genomic_resources import liftover_block_table
+from tests.memory_guard import DEFAULT_BUDGET_GB, read_proc_status_bytes
+
+vm_data = read_proc_status_bytes("VmData")
+old_soft, hard = resource.getrlimit(resource.RLIMIT_DATA)
+bound = vm_data + int(DEFAULT_BUDGET_GB * (1 << 30)) // 2
+if old_soft != resource.RLIM_INFINITY:
+    bound = min(bound, old_soft)
+headroom = []
+connect = duckdb.connect
+
+
+def connect_and_measure(*args, **kwargs):
+    connection = connect(*args, **kwargs)
+    headroom.append(bound - read_proc_status_bytes("VmData"))
+    return connection
+
+
+duckdb.connect = connect_and_measure
+resource.setrlimit(resource.RLIMIT_DATA, (bound, hard))
+try:
+    connection = liftover_block_table._connect()
+    try:
+        result = connection.execute(
+            "SELECT count(*) FROM range(1000)").fetchone()
+        headroom.append(bound - read_proc_status_bytes("VmData"))
+    finally:
+        connection.close()
+finally:
+    resource.setrlimit(resource.RLIMIT_DATA, (old_soft, hard))
+print(result[0], min(headroom))
+"""
+
+#: The headroom under the bound that a connection must leave. A thread
+#: stack is 8 MiB, so a connection that filled the bound leaves less.
+_MIN_HEADROOM = 64 << 20
+
+
+def test_a_duckdb_connection_fits_in_half_of_the_memory_guard_budget(
+) -> None:
+    # A fresh process, because a test process that already ran other
+    # tests has free heap that changes where the bound falls, and a
+    # failed allocation of thread-local data aborts the whole process.
+    if read_proc_status_bytes("VmData") is None:
+        pytest.skip("/proc gives no VmData")
+    core_dir = pathlib.Path(__file__).parents[3]
+
+    result = subprocess.run(
+        [sys.executable, "-c", _CONNECT_UNDER_HALF_THE_BUDGET],
+        capture_output=True, text=True, check=False, cwd=core_dir)
+
+    assert result.returncode == 0, result.stderr
+    count, headroom = map(int, result.stdout.split())
+    assert count == 1000
+    assert headroom >= _MIN_HEADROOM, (
+        f"{headroom >> 20} MiB left under the bound")
 
 
 def test_importing_the_grr_facade_loads_no_duckdb() -> None:

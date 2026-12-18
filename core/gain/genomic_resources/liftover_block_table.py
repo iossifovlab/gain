@@ -385,21 +385,46 @@ _QUERY_SCHEMA = pa.schema([
     ("pos", pa.int64()),
 ])
 
+#: The I/O threads of a DuckDB 2 connection. Each thread maps a stack of
+#: 8 MiB, and the default of 128 threads adds about 1 GiB to ``VmData``
+#: (#2724). The reader reads one Parquet file through fsspec, so it needs
+#: few I/O threads.
+_DUCKDB_THREAD_CONFIG: dict[str, str | bool | int | float | list[str]] = {
+    "async_threads": 4,
+}
+
 _DUCKDB_CONFIG = {
     # The table is read through fsspec; DuckDB fetches no extension.
     "autoinstall_known_extensions": False,
     "autoload_known_extensions": False,
     # A repair rewrites the table in place; a cached copy would go stale.
     "enable_external_file_cache": False,
+    **_DUCKDB_THREAD_CONFIG,
 }
+
+
+def _known_settings() -> set[str]:
+    """Return the names of the settings of the running DuckDB.
+
+    The probe connection gets the thread limit too, so it maps no more
+    memory than the real connection. A DuckDB that refuses the limit
+    has no such threads, and the probe connects without it.
+    """
+    import duckdb  # pylint: disable=import-outside-toplevel
+
+    try:
+        probe = duckdb.connect(config=_DUCKDB_THREAD_CONFIG)
+    except duckdb.InvalidInputException:
+        probe = duckdb.connect()
+    with probe:
+        return set(probe.execute(
+            "SELECT name FROM duckdb_settings()").fetchnumpy()["name"])
 
 
 def _connect() -> duckdb.DuckDBPyConnection:
     import duckdb  # pylint: disable=import-outside-toplevel
 
-    with duckdb.connect() as probe:
-        known = set(probe.execute(
-            "SELECT name FROM duckdb_settings()").fetchnumpy()["name"])
+    known = _known_settings()
     return duckdb.connect(config={
         name: value for name, value in _DUCKDB_CONFIG.items()
         if name in known})
