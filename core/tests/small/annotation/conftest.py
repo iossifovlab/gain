@@ -21,9 +21,12 @@ from gain.genomic_resources.repository_factory import (
     build_genomic_resource_repository,
 )
 from gain.genomic_resources.testing import (
+    build_filesystem_test_repository,
+    convert_to_tab_separated,
     setup_denovo,
     setup_directories,
     setup_genome,
+    setup_gzip,
 )
 
 
@@ -353,3 +356,179 @@ def annotation_grr(
 ) -> GenomicResourceRepo:
     return build_genomic_resource_repository(
         file_name=str(annotate_directory_fixture / "grr.yaml"))
+
+
+_LIFTOVER_RESOURCES = {
+    "target_genome": {
+        "genomic_resource.yaml": textwrap.dedent("""
+            type: genome
+            filename: genome.fa
+        """),
+    },
+    "source_genome": {
+        "genomic_resource.yaml": textwrap.dedent("""
+            type: genome
+            filename: genome.fa
+        """),
+    },
+    "liftover_chain": {
+        "genomic_resource.yaml": textwrap.dedent("""
+            type: liftover_chain
+
+            filename: liftover.chain.gz
+        """),
+    },
+}
+#
+# The initial header line of a chain starts with the keyword chain,
+# followed by 11 required attribute values, and ends with a blank line.
+#
+# The attributes include:
+#
+# score -- chain score
+# tName -- chromosome (reference/target sequence); source contig;
+# tSize -- chromosome size (reference/target sequence); full length of the
+#          source chromosome;
+# tStrand -- strand (reference/target sequence); must be +
+# tStart -- alignment start position (reference/target sequence);
+#           Start of source region
+# tEnd -- alignment end position (reference/target sequence);
+#         End of source region
+# qName -- chromosome (query sequence); target chromosome name;
+# qSize -- chromosome size (query sequence); Full length of the chromosome
+# qStrand -- strand (query sequence); + or -
+# qStart -- alignment start position (query sequence); target start;
+# qEnd -- alignment end position (query sequence); target end;
+# id -- chain ID
+#
+# Block format:
+# Alignment data lines contain three required attribute values:
+
+# size dt dq
+# size -- the size of the ungapped alignment
+# dt -- the difference between the end of this block and the beginning
+#       of the next block (reference/target sequence)
+# dq -- the difference between the end of this block and the beginning
+#       of the next block (query sequence)
+#
+# The last line of the alignment section contains only one number: the
+# ungapped alignment size of the last block.
+#
+
+
+def setup_liftover_ex4(root_path: pathlib.Path) -> GenomicResourceRepo:
+    """Write the ex4 liftover GRR at ``root_path`` and return it.
+
+    Contig ``21`` has a chain gap at position 30. Contig ``Y`` is
+    aligned from its first base.
+    """
+    setup_directories(root_path, _LIFTOVER_RESOURCES)
+    setup_gzip(
+        root_path / "liftover_chain" / "liftover.chain.gz",
+        convert_to_tab_separated("""
+        chain 2200 22 40 + 20 40 chr22 20 + 0 20 4a
+        20 0 0
+        0
+
+        chain 1800 18 40 + 20 40 chr18 20 + 0 20 4b
+        20 0 0
+        0
+
+        chain 2300 X 40 + 20 40 chrX 20 + 0 20 4c
+        20 0 0
+        0
+
+        chain 2100 21 40 + 20 39 chr21 20 + 0 20 4d
+        9 1 2
+        9 0 0
+        0
+
+        chain 1900 Y 10 + 0 10 chrY 10 + 0 10 4e
+        10 0 0
+        0
+
+        """),
+    )
+    setup_genome(
+        root_path / "source_genome" / "genome.fa",
+        textwrap.dedent("""
+            >22
+            NNNNNNNNNNNNNNNNNNNN
+            NNNATAAAGACATAAANNNN
+            #  ATAAAGGCATAAA
+            >18
+            NNNNNNNNNNNNNNNNNNNN
+            NNAATTGGCGATGTTTCTTG
+            >X
+            NNNNNNNNNNNNNNNNNNNN
+            NNNGTGAGACTTATCTANNN
+            >21
+            NNNNNNNNNNNNNNNNNNNN
+            NNNTTCTTTCTTTTTTNNNN
+            >Y
+            ACGTACGTAC
+            """),
+    )
+    setup_genome(
+        root_path / "target_genome" / "genome.fa",
+        textwrap.dedent("""
+            >chr22
+            NNNATAAAGGCATAAANNNN
+            >chr18
+            NNAATTGGTGATGCTTCTTG
+            >chrX
+            NNNGTGAGATTTATCTANNN
+            >chr21
+            NNNNTTCTTTTTTTTTTTNN
+            >chrY
+            ACGTACGTAC
+            """),
+    )
+
+    return build_filesystem_test_repository(root_path)
+
+
+@pytest.fixture
+def liftover_ex4_grr(
+        tmp_path_factory: pytest.TempPathFactory) -> GenomicResourceRepo:
+    return setup_liftover_ex4(tmp_path_factory.mktemp("liftover_ex4_grr"))
+
+
+def setup_liftover_ex3(root_path: pathlib.Path) -> GenomicResourceRepo:
+    """Write the ex3 liftover GRR at ``root_path`` and return it.
+
+    The one chain maps contig ``10`` onto the minus strand of ``chr10``.
+    """
+    setup_directories(root_path, _LIFTOVER_RESOURCES)
+    setup_gzip(
+        root_path / "liftover_chain" / "liftover.chain.gz",
+        convert_to_tab_separated("""
+        chain 1000 10 60 + 30 55 chr10 30 - 5 30 3a
+        25 0 0
+        0
+
+        """),
+    )
+    setup_genome(
+        root_path / "source_genome" / "genome.fa",
+        textwrap.dedent("""
+            >10
+            NNNNNNNNNNNNNNNNNNNNNNNNNNNNNN
+            NNNGCCTAAGATAATAATTGCTGGNNNNNN
+            """),
+    )
+    setup_genome(
+        root_path / "target_genome" / "genome.fa",
+        textwrap.dedent("""
+            >chr10
+            NNNNCCAGCAATTATCTTAGGNNNNNNNNN
+            """),
+    )
+
+    return build_filesystem_test_repository(root_path)
+
+
+@pytest.fixture
+def liftover_ex3_grr(
+        tmp_path_factory: pytest.TempPathFactory) -> GenomicResourceRepo:
+    return setup_liftover_ex3(tmp_path_factory.mktemp("liftover_ex4_grr"))
