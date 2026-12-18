@@ -4,6 +4,7 @@ import time
 
 import pytest
 from django.test import AsyncClient
+from gain.annotation.annotatable import Annotatable
 from gain.annotation.annotation_config import AnnotationConfigurationError
 from gain.genomic_resources.repository import GenomicResourceRepo
 from pytest_mock import MockerFixture
@@ -14,9 +15,13 @@ from web_annotation.annotation_base_view import (
     AnnotationBaseView,
     AsyncAnnotationBaseView,
 )
-from web_annotation.messages import PIPELINE_CHANGED_DURING_ANNOTATION
+from web_annotation.messages import (
+    PIPELINE_CHANGED_DURING_ANNOTATION,
+    SINGLE_ALLELE_QUOTA_EXCEEDED,
+)
 from web_annotation.models import User
 from web_annotation.pipeline_cache import LRUPipelineCache, ThreadSafePipeline
+from web_annotation.quota_models import QuotaSnapshot
 from web_annotation.single_allele_annotation.views import SingleAnnotation
 from web_annotation.tests.loop_stall import (
     HEARTBEAT_INTERVAL_SECONDS,
@@ -431,3 +436,89 @@ async def test_pipeline_retired_on_both_attempts_answers_503(
     assert body["reason"] == PIPELINE_CHANGED_DURING_ANNOTATION
     assert served == [first, second]
     quota_use.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_retry_checks_the_quota_of_the_new_pipeline(
+    mocker: MockerFixture,
+) -> None:
+    smaller, larger = sorted(
+        [
+            _build_pipeline("pipeline/test_pipeline"),
+            _build_pipeline("t4c8/t4c8_pipeline"),
+        ],
+        key=_attributes_count,
+    )
+    assert _attributes_count(smaller) < _attributes_count(larger)
+    smaller.close()
+    served = _serve_pipelines(mocker, [smaller, larger])
+    allowed_count = _attributes_count(smaller)
+    mocker.patch.object(
+        QuotaSnapshot, "single_allele_allowed", autospec=True,
+        side_effect=lambda _snapshot, count: count <= allowed_count,
+    )
+    quota_use = mocker.spy(User, "quota_single_allele_complete")
+
+    try:
+        status, body = await _post_as_new_user("retired-quota-user")
+    finally:
+        larger.close()
+
+    assert status == 429, body
+    assert body["reason"] == SINGLE_ALLELE_QUOTA_EXCEEDED
+    assert served == [smaller, larger]
+    quota_use.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_save_during_annotate_retries_on_the_new_cached_pipeline(
+    mocker: MockerFixture,
+) -> None:
+    pipeline_id = "t4c8/t4c8_pipeline"
+    new_config = annotation_base_view.GRR_PIPELINES[
+        "pipeline/test_pipeline"]["content"]
+    cache = LRUPipelineCache(annotation_base_view.GRR, 4)
+    mocker.patch.object(SingleAnnotation, "lru_cache", cache)
+    run_annotate = SingleAnnotation._run_annotate
+    annotated: list[ThreadSafePipeline] = []
+
+    def save_then_annotate(
+        pipeline: ThreadSafePipeline, annotatable: Annotatable,
+    ) -> dict:
+        annotated.append(pipeline)
+        if len(annotated) == 1:
+            cache.put_pipeline(pipeline_id, new_config)
+        return run_annotate(pipeline, annotatable)
+
+    mocker.patch.object(
+        SingleAnnotation, "_run_annotate",
+        new=staticmethod(save_then_annotate),
+    )
+    quota_use = mocker.spy(User, "quota_single_allele_complete")
+
+    try:
+        status, body = await _post_as_new_user("retired-cache-user")
+        current = cache.get_pipeline(pipeline_id)
+    finally:
+        cache.unload_pipeline(pipeline_id)
+
+    assert status == 200, body
+    assert len(annotated) == 2
+    old, new = annotated[0], annotated[1]
+    assert new is current
+    assert old is not new
+    assert all(not annotator.is_open() for annotator in old.annotators)
+    names = {
+        attribute["name"]
+        for annotator in body["annotators"]
+        for attribute in annotator["attributes"]
+    }
+    assert names == {
+        attr.name
+        for annotator in new.annotators
+        for attr in annotator.attributes
+        if not attr.internal
+    }
+    quota_use.assert_called_once_with(mocker.ANY, _attributes_count(new))

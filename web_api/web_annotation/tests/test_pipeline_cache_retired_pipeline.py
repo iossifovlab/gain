@@ -65,4 +65,4 @@ def test_replaced_pipeline_refuses_to_run(
     with pytest.raises(PipelineClosed):
         operation(old)
     wrapped.assert_not_called()
-    assert not old.pipeline._is_open
+    assert all(not annotator.is_open() for annotator in old.annotators)
