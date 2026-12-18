@@ -9,6 +9,7 @@ import pathlib
 import textwrap
 from collections.abc import Callable, Sequence
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 import pytest_mock
@@ -25,6 +26,7 @@ from gain.annotation.annotation_pipeline import AnnotationPipeline
 from gain.annotation.liftover_annotator import (
     AbstractLiftoverAnnotator,
     basic_liftover_variant,
+    bcf_liftover_allele,
 )
 from gain.genomic_resources.cli import cli_manage
 from gain.genomic_resources.liftover_chain import (
@@ -300,3 +302,59 @@ def test_basic_liftover_variant_lifts_with_an_opened_chain(
         source_genome=source_genome, target_genome=target_genome)
 
     assert result == ("chr22", 5, "TAA", ["T"])
+
+
+class _ChainLiftAnnotator(AbstractLiftoverAnnotator):  # pylint: disable=W0223
+    """Overrides only `_internal_liftover_allele` and converts with the chain.
+
+    The override calls ``bcf_liftover_allele`` with ``self.chain``, so
+    each conversion goes through ``convert_coordinate``.
+    """
+
+    def _internal_liftover_allele(
+        self, allele: VCFAllele,
+    ) -> tuple[str, int, str, str] | None:
+        return bcf_liftover_allele(
+            allele.chrom, allele.pos, allele.ref, allele.alt, self.chain,
+            source_genome=self.source_genome,
+            target_genome=self.target_genome)
+
+
+def _build_annotator(
+    klass: type[AbstractLiftoverAnnotator], repo: GenomicResourceRepo,
+) -> AbstractLiftoverAnnotator:
+    return klass(
+        pipeline=MagicMock(),
+        info=MagicMock(),
+        chain=build_liftover_chain_from_resource(
+            repo.get_resource("liftover_chain")),
+        source_genome=build_reference_genome_from_resource(
+            repo.get_resource("source_genome")),
+        target_genome=build_reference_genome_from_resource(
+            repo.get_resource("target_genome")),
+    )
+
+
+def test_a_subclass_that_overrides_no_lift_is_refused(
+    liftover_ex4_grr: GenomicResourceRepo,
+) -> None:
+    class NoLift(AbstractLiftoverAnnotator):  # pylint: disable=W0223
+        pass
+
+    with pytest.raises(TypeError, match="overrides neither"):
+        _build_annotator(NoLift, liftover_ex4_grr)
+
+
+def test_a_subclass_that_overrides_the_internal_lift_uses_its_chain(
+    tmp_path: pathlib.Path,
+) -> None:
+    repaired, _ = repaired_and_unrepaired(tmp_path, setup_liftover_ex4)
+    annotator = _build_annotator(_ChainLiftAnnotator, repaired)
+    annotator.open()
+    allele = VCFAllele("22", 25, "TAA", "T")
+
+    result = annotator.liftover_allele(allele)
+
+    assert annotator.chain.has_block_table()
+    assert annotator.chain.liftover is not None
+    assert result == VCFAllele("chr22", 5, "TAA", "T")

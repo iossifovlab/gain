@@ -168,12 +168,14 @@ Annotator to lift over a variant from one reference genome to another.
         """Open the genomes, and the chain when it has no block table.
 
         A chain with a block table lifts with block table lookups, so the
-        annotator does not load the chain file.
+        annotator does not load the chain file. A subclass that overrides
+        `_internal_liftover_allele` can convert with the chain itself, so
+        the annotator opens the chain for it on every chain.
         """
         self.source_genome.open()
         self.target_genome.open()
         self._use_block_table = self.chain.has_block_table()
-        if not self._use_block_table:
+        if not self._use_block_table or self._overrides_internal_lift():
             self.chain.open()
         return super().open()
 
@@ -320,8 +322,9 @@ Annotator to lift over a variant from one reference genome to another.
         """Liftover an allele with the chain or with a block table lookup.
 
         A lift with the chain goes through `_internal_liftover_allele`. A
-        subclass that overrides only that method lifts with it on every
-        chain, with a block table or without one.
+        subclass that overrides that method lifts with it on every chain,
+        with a block table or without one. `open` opens the chain for such
+        a subclass, so its override can call `convert_coordinate`.
         """
         if converter is self.chain or self._overrides_internal_lift():
             return self._internal_liftover_allele(allele)
