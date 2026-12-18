@@ -419,7 +419,7 @@ def _build_batched(
     output_path: str,
     args: dict[str, Any],
     reference_genome: ReferenceGenome | None,
-    attributes_to_delete: Sequence[str],
+    attributes_to_delete: Sequence[str], *,
     batch_size: int,
 ) -> PipelineProcessor:
     source = _CSVBatchSource(
@@ -914,7 +914,7 @@ def _annotate_tabular_helper(
     else:
         processor = _build_batched(
             input_path, pipeline, output_path, args,
-            reference_genome, attributes_to_delete, batch_size)
+            reference_genome, attributes_to_delete, batch_size=batch_size)
 
     with processor:
         processor.process_region(region)
