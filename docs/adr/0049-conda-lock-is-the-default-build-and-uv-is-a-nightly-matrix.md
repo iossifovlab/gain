@@ -39,6 +39,9 @@ These parts exist on master before this decision:
 2. `conda-lock` writes the lock for `linux-64` and `osx-arm64`. The input of
    `conda-lock` is the env files that `scripts/conda_env.py` generates.
    micromamba installs the lock.
+   Amendment (#2391): `core/conda-lock-python.yml` is a third, hand-written
+   input. It pins the Python minor version of the lock to `PYTHON_IMAGE`,
+   and it pins the pip entry `types-channels` to the version of `uv.lock`.
 3. The gpf lock holds the dependencies of `gain-core`, but not `gain-core`. gpf
    CI installs the per-commit `gain-core` with `--no-deps`. A `pip check` after
    the install catches a dependency of `gain-core` that the gpf lock does not
