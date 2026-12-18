@@ -51,11 +51,29 @@
   float: right;
 }
 
+/* An open History panel keeps room for its title and its empty line. */
+#history-table.history-open {
+  min-width: 250px;
+}
+
+/* The toggle icon and the title of the History panel share one row in the
+ * normal flow, so the content under the row never starts under the icon. */
+#history-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
 #toggle-history {
-  float: left;
-  margin-top: 0;
+  margin: 0;
   padding: 0;
-  position: absolute;
+}
+
+#history-header {
+  color: #85a2b9;
+  font-size: 16px;
+  font-weight: bold;
 }
 
 #show-components:hover,

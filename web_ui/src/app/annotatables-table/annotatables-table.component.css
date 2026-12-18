@@ -1,3 +1,9 @@
+#empty-state {
+  color: #85a2b9;
+  font-size: 14px;
+  padding: 12px 0;
+}
+
 #grid-container {
   display: grid;
   width: max-content;
@@ -137,11 +143,5 @@
   color: oklch(56% 0.03 220deg);
   margin-top: 6px;
   display: block;
-  text-align: center;
-}
-
-#history-header {
-  font-weight: bold;
-  color: #85a2b9;
   text-align: center;
 }

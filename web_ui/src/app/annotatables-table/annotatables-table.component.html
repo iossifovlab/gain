@@ -1,6 +1,7 @@
-@if (annotatables.length) {
+@if (!annotatables.length) {
+<div id="empty-state">No variants annotated yet.</div>
+} @if (annotatables.length) {
 <div>
-  <div id="history-header">History</div>
   <div id="grid-container">
     <div class="grid-header">Annotatables</div>
     <div class="grid-header">Actions</div>

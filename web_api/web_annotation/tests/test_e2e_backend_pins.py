@@ -483,6 +483,8 @@ NOT_BACKEND: dict[str, str] = {
     "No columns selected!": "ui",
     "Invalid annotatable format!": "ui",
     "Are you sure? You are going to lose your changes.": "ui",
+    "No annotation jobs yet.": "ui",
+    "No variants annotated yet.": "ui",
     # The spec's own input, echoed back by the page (the Monaco editor
     # flattens the YAML it was given; the two echoes differ in spacing).
     "label that will be lost": "spec input",

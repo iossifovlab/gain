@@ -13,6 +13,18 @@ const PIPELINE = 'app-annotation-pipeline';
 const ANNOTATION_COMPONENT = '#annotation-component';
 // The largest difference between two lengths that the layout tests accept.
 const ONE_PIXEL = 1;
+const HISTORY = '#history-table';
+const TOGGLE_HISTORY = '#toggle-history';
+const HISTORY_HEADER = `${HISTORY} #history-header`;
+const HISTORY_EMPTY_STATE = `${HISTORY} #empty-state`;
+const HISTORY_GRID = `${HISTORY} #grid-container`;
+// The smallest width of an open History panel on a wide screen (#2722).
+const MIN_OPEN_HISTORY_WIDTH = 250;
+// The largest difference between the vertical centers of the icon and the
+// title of the History panel.
+const TWO_PIXELS = 2;
+
+type Box = { x: number; y: number; width: number; height: number };
 
 async function openAboutPage(page: Page): Promise<void> {
   const aboutResponse = page.waitForResponse(
@@ -23,9 +35,7 @@ async function openAboutPage(page: Page): Promise<void> {
   await expect(page.locator('#page-content')).toContainText('GAIn: Genomic Annotation Infrastructure');
 }
 
-async function boxOf(
-  page: Page, selector: string
-): Promise<{ x: number; y: number; width: number; height: number }> {
+async function boxOf(page: Page, selector: string): Promise<Box> {
   const box = await page.locator(selector).boundingBox();
   if (box === null) {
     throw new Error(`${selector} has no bounding box`);
@@ -81,6 +91,77 @@ async function stackedGap(page: Page): Promise<number> {
   const pipeline = await boxOf(page, PIPELINE);
   const component = await boxOf(page, ANNOTATION_COMPONENT);
   return component.y - (pipeline.y + pipeline.height);
+}
+
+async function loginNewUser(page: Page): Promise<void> {
+  const email = getRandomString() + '@email.com';
+  const password = 'aaabbb';
+  await registerUser(page, email, password);
+  await loginUser(page, email, password);
+}
+
+function intersects(first: Box, second: Box): boolean {
+  return first.x < second.x + second.width &&
+    second.x < first.x + first.width &&
+    first.y < second.y + second.height &&
+    second.y < first.y + first.height;
+}
+
+function verticalCenter(box: Box): number {
+  return box.y + box.height / 2;
+}
+
+// The toggle icon and the title of the History panel are in one row: the
+// two have the same vertical center, and the title is right of the icon.
+async function expectHistoryIconAndTitleInOneRow(page: Page): Promise<void> {
+  const icon = await boxOf(page, TOGGLE_HISTORY);
+  const title = await boxOf(page, HISTORY_HEADER);
+  expect(Math.abs(verticalCenter(icon) - verticalCenter(title))).toBeLessThanOrEqual(TWO_PIXELS);
+  expect(title.x).toBeGreaterThanOrEqual(icon.x + icon.width);
+}
+
+// The layout of an open, empty History panel on a wide screen.
+async function expectEmptyHistoryLayout(page: Page): Promise<void> {
+  await expect(page.locator(TOGGLE_HISTORY)).toBeVisible();
+  await expect(page.locator(HISTORY_HEADER)).toBeVisible();
+  await expect(page.locator(HISTORY_EMPTY_STATE)).toBeVisible();
+
+  const icon = await boxOf(page, TOGGLE_HISTORY);
+  const emptyState = await boxOf(page, HISTORY_EMPTY_STATE);
+  expect(intersects(icon, emptyState)).toBe(false);
+  await expectHistoryIconAndTitleInOneRow(page);
+  const history = await boxOf(page, HISTORY);
+  expect(history.width).toBeGreaterThanOrEqual(MIN_OPEN_HISTORY_WIDTH);
+}
+
+// Three jobs in the shape that `Job.fromJsonArray` of the web UI reads.
+function mockJobs(): object[] {
+  return [1, 2, 3].map(id => ({
+    id,
+    name: `mock-job-${id}`,
+    created: '2026-01-01T00:00:00Z',
+    owner: 'mock@email.com',
+    status: 'success',
+    duration: 1,
+    result_filename: `mock-job-${id}.tsv`,
+    size: '1 KB',
+    error: '',
+  }));
+}
+
+// Answer only a GET of the exact path `/api/jobs` with three jobs. The
+// requests to `/api/jobs/*` go to the backend.
+async function mockJobsList(page: Page): Promise<void> {
+  await page.route(
+    url => url.pathname === '/api/jobs',
+    async route => {
+      if (route.request().method() !== 'GET') {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({ status: 200, json: mockJobs() });
+    }
+  );
 }
 
 test.describe('Footer', () => {
@@ -290,6 +371,52 @@ test.describe('Footer', () => {
       expect(containerGap).toBe('10px');
       expectWithinOnePixel(uploadField.x - jobsComponent.x, contentPadding);
     });
+
+    test('should show the empty history of the annotation jobs page beside its toggle icon', async({ page }) => {
+      await loginNewUser(page);
+
+      await openAnnotationPage(page, ANNOTATION_JOBS_PAGE);
+
+      await expect(page.locator(HISTORY_EMPTY_STATE)).toHaveText('No annotation jobs yet.');
+      await expectEmptyHistoryLayout(page);
+    });
+
+    test('should show the empty history of the single annotation page beside its toggle icon', async({ page }) => {
+      await loginNewUser(page);
+
+      await openAnnotationPage(page, SINGLE_ANNOTATION_PAGE);
+
+      await expect(page.locator(HISTORY_EMPTY_STATE)).toHaveText('No variants annotated yet.');
+      await expectEmptyHistoryLayout(page);
+    });
+
+    test('should put the toggle icon beside the title of a history with jobs', async({ page }) => {
+      await loginNewUser(page);
+      await mockJobsList(page);
+
+      await openAnnotationPage(page, ANNOTATION_JOBS_PAGE);
+
+      await expect(page.locator(HISTORY_GRID)).toBeVisible();
+      await expect(page.locator(`${HISTORY_GRID} .job-name`)).toHaveCount(3);
+      await expectHistoryIconAndTitleInOneRow(page);
+      const icon = await boxOf(page, TOGGLE_HISTORY);
+      const grid = await boxOf(page, HISTORY_GRID);
+      expect(intersects(icon, grid)).toBe(false);
+    });
+
+    test('should show only the toggle icon in a closed history', async({ page }) => {
+      await loginNewUser(page);
+      await openAnnotationPage(page, ANNOTATION_JOBS_PAGE);
+      await expect(page.locator(HISTORY_EMPTY_STATE)).toBeVisible();
+
+      await page.locator(TOGGLE_HISTORY).click();
+
+      await expect(page.locator(HISTORY_HEADER)).not.toBeVisible();
+      await expect(page.locator(HISTORY_EMPTY_STATE)).not.toBeVisible();
+      await expect(page.locator(TOGGLE_HISTORY)).toBeVisible();
+      const history = await boxOf(page, HISTORY);
+      expect(history.width).toBeLessThan(MIN_OPEN_HISTORY_WIDTH);
+    });
   });
 
   test.describe('on a screen from 600 px to 1200 px wide', () => {
@@ -301,6 +428,19 @@ test.describe('Footer', () => {
 
         const gap = await stackedGap(page);
         expectWithinOnePixel(gap, 40);
+      });
+
+      test(`should show the empty history of ${path} in full width without the toggle icon`, async({ page }) => {
+        await loginNewUser(page);
+
+        await openAnnotationPage(page, path);
+
+        await expect(page.locator(TOGGLE_HISTORY)).not.toBeVisible();
+        await expect(page.locator(HISTORY_HEADER)).toBeVisible();
+        await expect(page.locator(HISTORY_EMPTY_STATE)).toBeVisible();
+        const history = await boxOf(page, HISTORY);
+        const wrapper = await boxOf(page, '#wrapper-container');
+        expectWithinOnePixel(history.width, wrapper.width);
       });
     }
   });

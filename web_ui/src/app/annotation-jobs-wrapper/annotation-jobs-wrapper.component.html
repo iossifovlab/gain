@@ -54,8 +54,9 @@
   <div
     [style.display]="pipelineStateService.hideComponents() ? 'none' : 'block'"
     id="history-table"
-    class="sticky-elements">
-    <div>
+    class="sticky-elements"
+    [class.history-open]="!hideHistory">
+    <div id="history-title-row">
       <button id="toggle-history" (click)="this.hideHistory = !this.hideHistory"
         ><span
           class="material-symbols-outlined"
@@ -63,6 +64,9 @@
           >right_panel_open</span
         ></button
       >
+      @if(!hideHistory) {
+      <div id="history-header">History</div>
+      }
     </div>
     @if(!hideHistory) {
     <app-jobs-table (jobDelete)="refreshUserQuota()"></app-jobs-table>
