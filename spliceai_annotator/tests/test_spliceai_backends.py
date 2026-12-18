@@ -427,7 +427,8 @@ def test_onnx_never_hands_ort_an_unbounded_batch(
     `session.run` evaluates the whole batch axis in one graph invocation,
     where `keras.Model.predict` chunks internally. Unchunked, an ONNX pass
     costs ~55 MB per window at the default distance and ~109 MB at the widest
-    -- and `annotate_vcf` hands the annotator batches of 500.
+    -- and the annotator predicts the windows of up to
+    `SpliceAIAnnotator.MAX_ALLELES_PER_PREDICTION` (500) alleles at once.
     """
     monkeypatch.setattr(
         onnx_backend, "ONNX_POSITION_BUDGET", 4 * (MIN_WIDTH + 1))

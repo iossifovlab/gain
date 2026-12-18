@@ -243,6 +243,7 @@ def test_bad_cnv_effect_annotation(
             "--grr", str(root_path / "grr.yaml"),
             "-R", "genome/foobar_genome",
             "-j", "1",
+            "--batch-size", "0",
         ])
 
     df = pd.read_csv(root_path / "result.tsv", sep="\t")
@@ -285,6 +286,7 @@ def test_bad_cnv_gene_score_annotation(
             "--grr", str(root_path / "grr.yaml"),
             "-R", "genome/foobar_genome",
             "-j", "1",
+            "--batch-size", "0",
         ])
 
     df = pd.read_csv(root_path / "result.tsv", sep="\t")

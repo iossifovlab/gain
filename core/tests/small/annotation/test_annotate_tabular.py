@@ -35,6 +35,7 @@ from gain.annotation.annotate_tabular import (
 from gain.annotation.annotation_factory import (
     build_annotation_pipeline,
 )
+from gain.annotation.annotation_pipeline import AnnotationPipeline
 from gain.annotation.processing_pipeline import (
     Annotation,
     AnnotationsWithSource,
@@ -843,6 +844,76 @@ def test_annotate_tabular_batch_mode(
     # assert correct batch size was actually passed to the reader
     assert len(spy.call_args.args) == 6
     assert spy.call_args.args[-1] == 1  # the last arg is the batch size
+
+
+def _run_tabular_cli(
+    annotate_directory_fixture: pathlib.Path,
+    tmp_path: pathlib.Path,
+    *extra_args: str,
+) -> str:
+    in_file = tmp_path / "in.txt"
+    out_file = tmp_path / "out.txt"
+    setup_denovo(in_file, textwrap.dedent("""
+        chrom   pos
+        chr1    23
+        chr1    24
+    """))
+    cli([
+        str(in_file),
+        str(annotate_directory_fixture / "annotation.yaml"),
+        "-o", str(out_file),
+        "-w", str(tmp_path / "work"),
+        "--grr", str(annotate_directory_fixture / "grr.yaml"),
+        "-j", "1",
+        *extra_args,
+    ])
+    return out_file.read_text()
+
+
+def test_cli_without_batch_size_annotates_in_batches_of_10000(
+    annotate_directory_fixture: pathlib.Path,
+    tmp_path: pathlib.Path,
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    source_spy = mocker.spy(_CSVBatchSource, "__init__")
+    batch_spy = mocker.spy(AnnotationPipeline, "batch_annotate")
+
+    result = _run_tabular_cli(annotate_directory_fixture, tmp_path)
+
+    assert result == "chrom\tpos\tscore\nchr1\t23\t0.1\nchr1\t24\t0.2\n"
+    assert source_spy.call_count == 1
+    assert source_spy.call_args.args[-1] == 10_000
+    assert batch_spy.call_count >= 1
+
+
+def test_cli_batch_size_zero_annotates_one_allele_at_a_time(
+    annotate_directory_fixture: pathlib.Path,
+    tmp_path: pathlib.Path,
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    source_spy = mocker.spy(_CSVBatchSource, "__init__")
+    batch_spy = mocker.spy(AnnotationPipeline, "batch_annotate")
+    annotate_spy = mocker.spy(AnnotationPipeline, "annotate")
+
+    result = _run_tabular_cli(
+        annotate_directory_fixture, tmp_path, "--batch-size", "0")
+
+    assert result == "chrom\tpos\tscore\nchr1\t23\t0.1\nchr1\t24\t0.2\n"
+    assert source_spy.call_count == 0
+    assert batch_spy.call_count == 0
+    assert annotate_spy.call_count == 2
+
+
+def test_batch_size_help_names_the_default_and_zero(
+    capsys: pytest.CaptureFixture,
+) -> None:
+    with pytest.raises(SystemExit):
+        cli(["--help"])
+
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Annotate in batches of this many alleles (default: 10000)" in out
+    assert "Use 0 to annotate one allele at a time." in out
+    assert out.count("(default: 10000)") == 1
 
 
 def test_annotate_tabular_produce_tabix_correctly_position(
@@ -2192,10 +2263,52 @@ def test_cli_annotatables_that_need_ref_genome_but_do_not_have_it(
                 "--col-variant", "variant",
                 "-w", work_dir,
                 "-j", 1,
+                "--batch-size", 0,
             ]
         ])
     out_file_content = out_file.read_text()
     assert out_file_content == out_expected_content
+
+
+def test_cli_bad_row_in_default_batch_loses_the_whole_batch(
+    annotate_directory_fixture: pathlib.Path,
+    tmp_path: pathlib.Path,
+) -> None:
+    """A bad row fails its whole batch, so no row of that batch is written.
+
+    The iterative path (``--batch-size 0``) writes the rows ahead of the
+    bad row. The default batch path writes only the header, because the
+    good rows share one batch with the bad row.
+    """
+    in_content = textwrap.dedent("""
+        location  variant
+        chr1:23   sub(C->T)
+        chr1:24   sub(C->A)
+        chr2:33   ins(AAA)
+        chr2:34   del(3)
+    """)
+    root_path = annotate_directory_fixture
+    in_file = tmp_path / "in.txt"
+    out_file = tmp_path / "out.txt"
+    setup_denovo(in_file, in_content)
+
+    with pytest.raises(
+        ValueError,
+        match=r"errors occured during reading of CSV file .*"
+        r"genome is required for ins/del variants",
+    ):
+        cli([
+            str(a) for a in [
+                in_file, root_path / "annotation.yaml",
+                "--grr", root_path / "grr.yaml", "-o", out_file,
+                "--col-location", "location",
+                "--col-variant", "variant",
+                "-w", tmp_path / "work",
+                "-j", 1,
+            ]
+        ])
+
+    assert out_file.read_text() == "location\tvariant\tscore\n"
 
 
 def test_cli_annotatables_dae_that_need_ref_genome_but_do_not_have_it(
@@ -2237,6 +2350,7 @@ def test_cli_annotatables_dae_that_need_ref_genome_but_do_not_have_it(
                 "--col-variant", "variant",
                 "-w", work_dir,
                 "-j", 1,
+                "--batch-size", 0,
             ]
         ])
     out_file_content = out_file.read_text()
@@ -2397,6 +2511,43 @@ def test_annotate_tabular_function_with_batch_mode(
     # Verify batch mode was used
     assert len(spy.call_args.args) == 6
     assert spy.call_args.args[5] == 10  # batch_size is the 6th positional arg
+
+
+def test_annotate_tabular_function_without_batch_size_uses_batches_of_10000(
+    annotate_directory_fixture: pathlib.Path,
+    tmp_path: pathlib.Path,
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    """The args of a gainweb job have no batch_size: batches of 10,000."""
+    in_file = tmp_path / "in.txt"
+    out_file = tmp_path / "out.txt"
+    setup_denovo(in_file, textwrap.dedent("""
+        chrom   pos
+        chr1    23
+        chr1    24
+    """))
+    grr = build_genomic_resource_repository(
+        file_name=str(annotate_directory_fixture / "grr.yaml"))
+    pipeline = build_annotation_pipeline(
+        [{"position_score": "one"}], grr, work_dir=tmp_path)
+    spy = mocker.spy(_CSVBatchSource, "__init__")
+    # The keys that web_annotation.tasks.get_args_tabular builds.
+    args = {
+        "work_dir": str(tmp_path / "work"),
+        "columns_args": {"col_chrom": "chrom", "col_pos": "pos"},
+        "input_separator": "\t",
+        "output_separator": "\t",
+    }
+
+    annotate_tabular(str(in_file), pipeline, str(out_file), args)
+
+    assert spy.call_count == 1
+    assert spy.call_args.args[5] == 10_000
+    assert out_file.read_text() == (
+        "chrom\tpos\tscore\n"
+        "chr1\t23\t0.1\n"
+        "chr1\t24\t0.2\n"
+    )
 
 
 def test_annotate_tabular_function_with_vcf_alleles(

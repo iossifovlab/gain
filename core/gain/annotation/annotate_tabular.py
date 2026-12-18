@@ -20,6 +20,7 @@ from pysam import TabixFile, tabix_compress, tabix_index
 from gain import __version__, logging
 from gain.annotation import annotation_pipeline as _annotation_pipeline
 from gain.annotation.annotate_utils import (
+    DEFAULT_BATCH_SIZE,
     add_common_annotation_arguments,
     add_input_files_to_task_graph,
     build_cli_genomic_context,
@@ -418,14 +419,15 @@ def _build_batched(
     output_path: str,
     args: dict[str, Any],
     reference_genome: ReferenceGenome | None,
-    attributes_to_delete: Sequence[str],
+    attributes_to_delete: Sequence[str], *,
+    batch_size: int,
 ) -> PipelineProcessor:
     source = _CSVBatchSource(
         input_path,
         reference_genome,
         args["columns_args"],
         args["input_separator"],
-        args["batch_size"],
+        batch_size,
     )
     filters: list[Filter] = []
     new_header = _build_new_header(
@@ -904,43 +906,17 @@ def _annotate_tabular_helper(
     _validate_separators(args)
     attributes_to_delete = attributes_to_delete or []
 
-    filters: list[Filter] = []
-    source: Source
-
-    batch_size = cast(int, args.get("batch_size", 0))
+    batch_size = cast(int, args.get("batch_size", DEFAULT_BATCH_SIZE))
     if batch_size <= 0:
-        source = _CSVSource(
-            input_path,
-            reference_genome,
-            args["columns_args"],
-            args["input_separator"],
-        )
-        new_header = _build_new_header(
-            source.header, pipeline.get_attributes(), attributes_to_delete,
-            reannotation=_is_reannotation(pipeline))
-        filters.extend([
-            DeleteAttributesFromAWSFilter(attributes_to_delete),
-            AnnotationPipelineAnnotatablesFilter(pipeline),
-            _CSVWriter(output_path, args["output_separator"], new_header),
-        ])
+        processor = _build_sequential(
+            input_path, pipeline, output_path, args,
+            reference_genome, attributes_to_delete)
     else:
-        source = _CSVBatchSource(
-            input_path,
-            reference_genome,
-            args["columns_args"],
-            args["input_separator"],
-            args["batch_size"],
-        )
-        new_header = _build_new_header(
-            source.header, pipeline.get_attributes(), attributes_to_delete,
-            reannotation=_is_reannotation(pipeline))
-        filters.extend([
-            DeleteAttributesFromAWSBatchFilter(attributes_to_delete),
-            AnnotationPipelineAnnotatablesBatchFilter(pipeline),
-            _CSVBatchWriter(output_path, args["output_separator"], new_header),
-        ])
+        processor = _build_batched(
+            input_path, pipeline, output_path, args,
+            reference_genome, attributes_to_delete, batch_size=batch_size)
 
-    with PipelineProcessor(source, filters) as processor:
+    with processor:
         processor.process_region(region)
 
 

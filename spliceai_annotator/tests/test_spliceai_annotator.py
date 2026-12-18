@@ -1,6 +1,7 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613,R0917
 import pathlib
 import textwrap
+from typing import Any
 
 import pytest
 import pytest_mock
@@ -528,3 +529,71 @@ def test_spliceai_annotator_requires_gene_models_resource(
             empty_repo,
             work_dir=tmp_path,
         )
+
+
+def test_spliceai_batch_annotate_predicts_in_bounded_chunks(
+    spliceai_annotator: SpliceAIAnnotator,
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    annotatables = [
+        VCFAllele("10", 94076, "C", "CCCCC"),
+        VCFAllele("10", 94076, "CAC", "C"),
+        VCFAllele("10", 11, "G", "C"),  # near the chromosome start: no result
+        VCFAllele("10", 94077, "A", "C"),
+        VCFAllele("10", 94555, "C", "T"),
+    ]
+    expected = [spliceai_annotator.annotate(a, {}) for a in annotatables]
+    mocker.patch.object(
+        spliceai_annotator, "MAX_ALLELES_PER_PREDICTION", new=2)
+    predict_spy = mocker.spy(spliceai_annotator, "_predict_batch")
+
+    result = spliceai_annotator.batch_annotate(
+        annotatables, [{} for _ in annotatables])
+
+    alleles_per_call = [
+        len({req.batch_index for req in call.args[0]})
+        for call in predict_spy.call_args_list
+    ]
+    assert alleles_per_call == [2, 1, 1]
+    assert result == expected
+
+
+def test_spliceai_batch_annotate_builds_each_chunk_after_the_last_predict(
+    spliceai_annotator: SpliceAIAnnotator,
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    """The windows of a chunk are built only after the previous predict."""
+    annotatables = [
+        VCFAllele("10", 94076, "C", "T"),
+        VCFAllele("10", 94077, "A", "C"),
+        VCFAllele("10", 94555, "C", "T"),
+        VCFAllele("10", 94076, "C", "G"),
+        VCFAllele("10", 94077, "A", "G"),
+    ]
+    mocker.patch.object(
+        spliceai_annotator, "MAX_ALLELES_PER_PREDICTION", new=2)
+    events: list[str] = []
+    build = spliceai_annotator._annotation_requests
+    predict = spliceai_annotator._predict_batch
+
+    def spy_build(*args: Any, **kwargs: Any) -> Any:
+        events.append("build")
+        return build(*args, **kwargs)
+
+    def spy_predict(*args: Any, **kwargs: Any) -> Any:
+        events.append("predict")
+        return predict(*args, **kwargs)
+
+    mocker.patch.object(
+        spliceai_annotator, "_annotation_requests", side_effect=spy_build)
+    mocker.patch.object(
+        spliceai_annotator, "_predict_batch", side_effect=spy_predict)
+
+    spliceai_annotator.batch_annotate(
+        annotatables, [{} for _ in annotatables])
+
+    assert events == [
+        "build", "build", "predict",
+        "build", "build", "predict",
+        "build", "predict",
+    ]

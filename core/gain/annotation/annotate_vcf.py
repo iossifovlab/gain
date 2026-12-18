@@ -26,6 +26,7 @@ from pysam import (
 from gain import __version__, logging
 from gain.annotation.annotatable import VCFAllele
 from gain.annotation.annotate_utils import (
+    DEFAULT_BATCH_SIZE,
     add_common_annotation_arguments,
     add_input_files_to_task_graph,
     build_cli_genomic_context,
@@ -761,7 +762,7 @@ def _annotate_vcf_helper(
     ]
 
     attributes_to_delete = attributes_to_delete or []
-    batch_size = cast(int, args.get("batch_size", 0))
+    batch_size = cast(int, args.get("batch_size", DEFAULT_BATCH_SIZE))
 
     source: Source
     filters: list[Filter] = []

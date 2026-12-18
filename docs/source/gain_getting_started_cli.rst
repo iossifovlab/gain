@@ -196,7 +196,7 @@ To verify that Docker is installed, running, and accessible from the command lin
 
 The command should print a confirmation message beginning with ``Hello from Docker!``. If it reports that it cannot connect to the Docker daemon, make sure Docker Desktop is open and running.
 
-VEP annotators can be run only in batch mode. Therefore, the example below uses ``annotate_tabular`` with the ``--batch-size`` option.
+VEP annotators can be run only in batch mode. ``annotate_tabular`` and ``annotate_vcf`` annotate in batches of 10,000 variants by default, so the example below needs no extra option. The ``--batch-size`` option sets another batch size, and ``--batch-size 0`` annotates one variant at a time.
 
 Download the example VEP annotation pipeline file (:download:`vep_annotation.yaml <files/vep_annotation.yaml>`), whose content is shown below:
 
@@ -207,9 +207,9 @@ Run the pipeline on :download:`small_input.csv <files/small_input.csv>`, which w
 
 .. code-block:: bash
 
-    annotate_tabular small_input.csv vep_annotation.yaml -o small_input_vep.annotated.csv --batch-size 10
+    annotate_tabular small_input.csv vep_annotation.yaml -o small_input_vep.annotated.csv
 
-This command applies the ``vep_annotation.yaml`` pipeline to the variants in ``small_input.csv`` in batches of up to 10 and writes the results to ``small_input_vep.annotated.csv``, whose contents are shown below.
+This command applies the ``vep_annotation.yaml`` pipeline to the variants in ``small_input.csv`` in one batch and writes the results to ``small_input_vep.annotated.csv``, whose contents are shown below.
 
 .. csv-table::
     :file: files/small_input_vep.annotated.csv

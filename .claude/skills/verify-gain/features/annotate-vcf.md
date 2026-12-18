@@ -15,6 +15,9 @@ pipeline from a GRR, and writes each pipeline attribute as an `INFO` field.
   `--keep-work-dir`.
 - `-j JOBS`: parallel jobs.
 - `-g GRR_FILENAME` or `GRR_DEFINITION_FILE`: the GRR definition.
+- `--batch-size N`: annotate in batches of `N` alleles. The default is
+  10,000, so the drive, which gives no `--batch-size`, runs the batch path.
+  `--batch-size 0` annotates one allele at a time.
 - `mini_pipeline` has one annotator, `position_score: mini_positionscore_bw`,
   which adds the `pos_bw_0` attribute.
 

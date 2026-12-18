@@ -73,6 +73,10 @@ from gain.utils.stringify import stringify as stringify
 
 PART_FILENAME = "{in_file}_annotation_{chrom}_{pos_beg}_{pos_end}"
 
+# The batch size of annotate_vcf and annotate_tabular when the caller
+# gives none (ADR 0051). A batch size of 0 annotates one allele at a time.
+DEFAULT_BATCH_SIZE = 10_000
+
 logger = logging.getLogger("annotate_utils")
 
 
@@ -342,8 +346,10 @@ def add_common_annotation_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--batch-size",
         type=int,
-        default=0,  # 0 = annotate iteratively, no batches
-        help="Annotate in batches of",
+        default=DEFAULT_BATCH_SIZE,
+        help="Annotate in batches of this many alleles "
+             "(default: %(default)s). "
+             "Use 0 to annotate one allele at a time.",
     )
     parser.add_argument(
         "--allow-remote-resources",
