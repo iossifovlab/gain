@@ -208,16 +208,29 @@ Annotator to lift over a variant from one reference genome to another.
         if not self._use_block_table:
             return super()._do_batch_annotate(
                 annotatables, contexts, batch_work_dir)
-        positions: list[SourceCoordinate] = []
-        for annotatable in annotatables:
-            if annotatable is not None:
-                positions.extend(self._candidate_positions(annotatable))
-        converter = _LookedUpCoordinates(self.chain, positions)
+        converter = self._converter_for(annotatables)
         return [
             self._empty_result() if annotatable is None
             else self._every(self._lift(annotatable, converter))
             for annotatable in annotatables
         ]
+
+    def _converter_for(
+        self, annotatables: Sequence[Annotatable | None],
+    ) -> CoordinateConverter:
+        """Return the converter that lifts the annotatables.
+
+        A chain with a block table gives one lookup of the candidate
+        source positions of every annotatable. A chain without one
+        converts each coordinate itself.
+        """
+        if not self._use_block_table:
+            return self.chain
+        positions: list[SourceCoordinate] = []
+        for annotatable in annotatables:
+            if annotatable is not None:
+                positions.extend(self._candidate_positions(annotatable))
+        return _LookedUpCoordinates(self.chain, positions)
 
     def _candidate_positions(
         self, annotatable: Annotatable,
@@ -257,7 +270,7 @@ Annotator to lift over a variant from one reference genome to another.
             assert isinstance(annotatable, VCFAllele)
             value = self._checked_liftover_allele(
                 annotatable,
-                lambda allele: self._lift_allele(allele, converter))
+                lambda allele: self._lift_vcf_allele(allele, converter))
 
         if value is None:
             logger.debug("unable to liftover allele: %s", annotatable)
@@ -266,7 +279,9 @@ Annotator to lift over a variant from one reference genome to another.
     def liftover_allele(self, allele: VCFAllele) -> VCFAllele | None:
         """Liftover an allele."""
         return self._checked_liftover_allele(
-            allele, self._internal_liftover_allele)
+            allele,
+            lambda one: self._lift_vcf_allele(
+                one, self._converter_for([one])))
 
     @staticmethod
     def _checked_liftover_allele(
@@ -293,11 +308,24 @@ Annotator to lift over a variant from one reference genome to another.
 
         return result
 
+    def _lift_vcf_allele(
+        self, allele: VCFAllele,
+        converter: CoordinateConverter,
+    ) -> tuple[str, int, str, str] | None:
+        """Liftover an allele with the chain or with a block table lookup.
+
+        A lift with the chain goes through `_internal_liftover_allele`, so
+        a subclass that overrides only that method keeps its lift.
+        """
+        if converter is self.chain:
+            return self._internal_liftover_allele(allele)
+        return self._lift_allele(allele, converter)
+
     def _internal_liftover_allele(
         self, allele: VCFAllele,
     ) -> tuple[str, int, str, str] | None:
-        """Liftover an allele with the chain."""
-        return self._lift_allele(allele, self.chain)
+        """Liftover an allele with the chain or its block table."""
+        return self._lift_allele(allele, self._converter_for([allele]))
 
     def _lift_allele(
         self, allele: VCFAllele,
@@ -316,7 +344,8 @@ Annotator to lift over a variant from one reference genome to another.
         self, position: Annotatable,
     ) -> Annotatable | None:
         """Liftover position annotatable."""
-        return self._liftover_position(position, self.chain)
+        return self._liftover_position(
+            position, self._converter_for([position]))
 
     @staticmethod
     def _liftover_position(
@@ -361,7 +390,8 @@ Annotator to lift over a variant from one reference genome to another.
 
     def liftover_region(self, region: Annotatable) -> Annotatable | None:
         """Liftover region annotatable."""
-        return self._liftover_region(region, self.chain)
+        return self._liftover_region(
+            region, self._converter_for([region]))
 
     def _liftover_region(
         self, region: Annotatable, converter: CoordinateConverter,
@@ -371,7 +401,8 @@ Annotator to lift over a variant from one reference genome to another.
 
     def liftover_cnv(self, cnv_allele: Annotatable) -> Annotatable | None:
         """Liftover CNV allele annotatable."""
-        return self._liftover_cnv(cnv_allele, self.chain)
+        return self._liftover_cnv(
+            cnv_allele, self._converter_for([cnv_allele]))
 
     def _liftover_cnv(
         self, cnv_allele: Annotatable, converter: CoordinateConverter,

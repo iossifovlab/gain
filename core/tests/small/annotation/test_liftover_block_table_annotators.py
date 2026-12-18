@@ -63,8 +63,8 @@ BATCHES: dict[str, tuple[SetupGRR, list[Annotatable | None], VCFAllele]] = {
         Region("10", 38, 46),
         CNVAllele("10", 38, 46, Annotatable.Type.LARGE_DUPLICATION),
         None,
-        VCFAllele("10", 52, "TG", "G"),
-    ], VCFAllele("10", 52, "TG", "G")),
+        VCFAllele("10", 37, "TA", "A"),
+    ], VCFAllele("10", 37, "TA", "A")),
     "ex4": (setup_liftover_ex4, [
         VCFAllele("22", 30, "A", "G"),
         VCFAllele("21", 30, "C", "T"),
@@ -115,15 +115,15 @@ def raise_on_source_reads(
     """Make the source genome raise for two kinds of reads.
 
     The normalization of ``raising`` reads the base before it, and each
-    read on its contig from that base on raises. A read before the first
-    base of a contig raises too, as some genomes refuse that read.
+    read that covers that base raises. A read before the first base of a
+    contig raises too, as some genomes refuse that read.
     """
     get_sequence = genome.get_sequence
 
     def reads(chrom: str, start: int, stop: int) -> str:
         if start < 1:
             raise ValueError(f"no base before {chrom}:1")
-        if chrom == raising.chrom and start >= raising.pos - 1:
+        if chrom == raising.chrom and start <= raising.pos - 1 <= stop:
             raise ValueError(f"unreadable {chrom}:{start}-{stop}")
         return get_sequence(chrom, start, stop)
 
@@ -149,6 +149,8 @@ def test_the_table_lifts_a_batch_as_pyliftover_does(
         repaired, annotator_type, tmp_path / "table"))
     pyliftover = the_annotator(open_pipeline(
         unrepaired, annotator_type, tmp_path / "pyliftover"))
+    assert pyliftover.annotate(raising, {})["liftover_annotatable"] \
+        is not None
     raise_on_source_reads(mocker, table.source_genome, raising)
     raise_on_source_reads(mocker, pyliftover.source_genome, raising)
     contexts: list[dict[str, Any]] = [{} for _ in batch]
@@ -196,14 +198,17 @@ def test_the_bcf_retry_lifts_the_snvs_and_the_indel_of_the_batch(
 
     if grr == "ex3":
         assert result[str(EX3_RETRY_INDEL)] is not None
-        # The batch lifts the indel before the other indel of the batch.
-        retry_calls = sequences.call_args_list[:2]
-        assert [call.args[:4] for call in retry_calls] == [
-            ("10", 40, "GATAATAATT", "GATAATT"),
-            ("10", 40, "GATAATT", "GATAATAATT"),
+        # The maximal extension of the indel starts at 10:40.
+        retry_lifts = [
+            (call.args[:4], lift) for call, lift in zip(
+                sequences.call_args_list, sequences.spy_return_list,
+                strict=True)
+            if call.args[:2] == ("10", 40)]
+        assert retry_lifts == [
+            (("10", 40, "GATAATAATT", "GATAATT"), None),
+            (("10", 40, "GATAATT", "GATAATAATT"),
+             ("chr10", 10, "AATTATC", "AATTATTATC")),
         ]
-        assert sequences.spy_return_list[:2] == [
-            None, ("chr10", 10, "AATTATC", "AATTATTATC")]
     else:
         assert result[str(VCFAllele("22", 30, "A", "G"))] is not None
         assert result[str(VCFAllele("21", 30, "C", "T"))] is None
@@ -228,6 +233,39 @@ def test_an_annotator_on_a_repaired_chain_never_loads_pyliftover(
 
     assert one["liftover_annotatable"] is not None
     assert many[0]["liftover_annotatable"] is not None
+
+
+@pytest.mark.parametrize("annotator_type", ANNOTATOR_TYPES)
+def test_the_public_lift_helpers_use_the_table_of_a_repaired_chain(
+    tmp_path: pathlib.Path, annotator_type: str,
+) -> None:
+    repaired, unrepaired = repaired_and_unrepaired(
+        tmp_path, setup_liftover_ex4)
+    table = the_annotator(open_pipeline(
+        repaired, annotator_type, tmp_path / "table"))
+    pyliftover = the_annotator(open_pipeline(
+        unrepaired, annotator_type, tmp_path / "pyliftover"))
+    allele = VCFAllele("22", 25, "TAA", "T")
+    position = Position("22", 30)
+    region = Region("22", 25, 35)
+    cnv = CNVAllele("22", 25, 35, Annotatable.Type.LARGE_DELETION)
+
+    lifts = [
+        table.liftover_allele(allele),
+        table.liftover_position(position),
+        table.liftover_region(region),
+        table.liftover_cnv(cnv),
+    ]
+
+    assert lifts == [
+        pyliftover.liftover_allele(allele),
+        pyliftover.liftover_position(position),
+        pyliftover.liftover_region(region),
+        pyliftover.liftover_cnv(cnv),
+    ]
+    assert lifts[1] == Position("chr22", 10)
+    assert all(lift is not None for lift in lifts)
+    assert table.chain.liftover is None
 
 
 @pytest.mark.parametrize("annotator_type", ANNOTATOR_TYPES)
