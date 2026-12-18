@@ -36,16 +36,14 @@
   width: fit-content;
 }
 
-/* The History panel is as tall as the row of the page, and never taller than
- * the window. The table of the panel has a flex basis of 0, so the rows of
- * the table do not make the row of the page taller. The table scrolls inside
- * the panel. */
+/* The History panel is as tall as its content, and never taller than the
+ * pipeline column or the window. `PipelineColumnHeightDirective` writes the
+ * height of the pipeline column to `--pipeline-column-height`. A longer table
+ * shrinks and scrolls inside the panel. */
 #history-table {
   display: flex;
   flex-direction: column;
-  align-self: stretch;
-  height: auto;
-  max-height: calc(100vh - 20px);
+  max-height: min(calc(100vh - 20px), var(--pipeline-column-height, calc(100vh - 20px)));
   width: fit-content;
   border-left: 1px solid #e1e9ef;
   padding-left: 25px;
@@ -53,7 +51,7 @@
 
 #history-table app-jobs-table,
 #history-table app-annotatables-table {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-height: 0;
 }
 

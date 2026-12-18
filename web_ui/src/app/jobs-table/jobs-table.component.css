@@ -27,6 +27,10 @@
 
   /* Each row keeps the height of its content in a short scroll box. */
   grid-auto-rows: max-content;
+
+  /* A control that gets the focus scrolls to below the sticky header row,
+   * not under it. */
+  scroll-padding-top: 3rem;
 }
 
 .grid-header {

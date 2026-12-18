@@ -7,6 +7,7 @@ import { AnnotatablesTableComponent } from '../annotatables-table/annotatables-t
 import { UsersService } from '../users.service';
 import { AnnotationPipelineService } from '../annotation-pipeline.service';
 import { AnnotationPipelineStateService } from '../annotation-pipeline/annotation-pipeline-state.service';
+import { PipelineColumnHeightDirective } from '../pipeline-column-height.directive';
 
 @Component({
   selector: 'app-single-annotation-wrapper',
@@ -15,6 +16,7 @@ import { AnnotationPipelineStateService } from '../annotation-pipeline/annotatio
     AnnotationPipelineComponent,
     SingleAnnotationComponent,
     AnnotatablesTableComponent,
+    PipelineColumnHeightDirective,
   ],
   templateUrl: './single-annotation-wrapper.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

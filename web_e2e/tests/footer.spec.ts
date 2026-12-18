@@ -21,6 +21,8 @@ const HISTORY_GRID = `${HISTORY} #grid-container`;
 const HISTORY_NOTE = `${HISTORY} #note`;
 // More History rows than an open panel shows on a 1920x1080 window.
 const LONG_HISTORY_LENGTH = 60;
+// A content column taller than the pipeline column and a 1080 px window.
+const TALL_CONTENT_HEIGHT = 2000;
 // The smallest width of an open History panel on a wide screen (#2722).
 const MIN_OPEN_HISTORY_WIDTH = 250;
 // The largest difference between the vertical centers of the icon and the
@@ -485,6 +487,23 @@ test.describe('Footer', () => {
       await expectHistoryTableScrollsToLastRow(page, '.annotatable-cell');
     });
 
+    test('should keep a long history within the pipeline column beside a tall content column', async({ page }) => {
+      await loginNewUser(page);
+      await mockAnnotatablesHistory(page, LONG_HISTORY_LENGTH);
+      await openAnnotationPage(page, SINGLE_ANNOTATION_PAGE);
+      await expect(page.locator(`${HISTORY_GRID} .annotatable-cell`)).toHaveCount(LONG_HISTORY_LENGTH);
+
+      // A long report of a single annotation makes the content column
+      // taller than the pipeline column and the window.
+      await page.addStyleTag({ content: `${ANNOTATION_COMPONENT} { min-height: ${TALL_CONTENT_HEIGHT}px; }` });
+
+      await expect.poll(async() => {
+        const history = await boxOf(page, HISTORY);
+        const pipeline = await boxOf(page, PIPELINE);
+        return history.y + history.height - (pipeline.y + pipeline.height);
+      }).toBeLessThanOrEqual(ONE_PIXEL);
+    });
+
     test('should show only the toggle icon in a closed history', async({ page }) => {
       await loginNewUser(page);
       await openAnnotationPage(page, ANNOTATION_JOBS_PAGE);
@@ -536,6 +555,9 @@ test.describe('Footer', () => {
         element => ({ scrollHeight: element.scrollHeight, clientHeight: element.clientHeight })
       );
       expect(grid.scrollHeight).toBe(grid.clientHeight);
+      const lastJob = await boxOf(page, `${HISTORY_GRID} .job-name >> nth=-1`);
+      const history = await boxOf(page, HISTORY);
+      expect(lastJob.y + lastJob.height).toBeLessThanOrEqual(history.y + history.height);
       const sizes = await pageHeights(page);
       expect(sizes.scrollHeight).toBeGreaterThan(sizes.innerHeight);
     });
