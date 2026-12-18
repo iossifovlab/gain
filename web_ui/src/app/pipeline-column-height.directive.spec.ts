@@ -13,21 +13,37 @@ class HostComponent {}
 
 describe('PipelineColumnHeightDirective', () => {
   let resizeCallback: ResizeObserverCallback;
+  let observedElements: Element[];
   let disconnectCount: number;
 
   beforeEach(() => {
+    observedElements = [];
     disconnectCount = 0;
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any
-    (global as any).ResizeObserver = class {
+    vi.stubGlobal('ResizeObserver', class {
       public constructor(callback: ResizeObserverCallback) {
         resizeCallback = callback;
       }
-      public observe(): void {}
+      public observe(element: Element): void {
+        observedElements.push(element);
+      }
       public unobserve(): void {}
       public disconnect(): void {
         disconnectCount += 1;
       }
-    };
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('should observe only the column, not the target', () => {
+    const fixture = TestBed.createComponent(HostComponent);
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    const column = element.querySelector<HTMLElement>('#column');
+
+    expect(observedElements).toStrictEqual([column]);
   });
 
   it('should write the height of the column to the target on a resize', () => {

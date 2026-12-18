@@ -487,6 +487,22 @@ test.describe('Footer', () => {
       await expectHistoryTableScrollsToLastRow(page, '.annotatable-cell');
     });
 
+    test('should scroll a focused control of the first job to below the sticky header row', async({ page }) => {
+      await loginNewUser(page);
+      await mockJobsList(page, LONG_HISTORY_LENGTH);
+      await openAnnotationPage(page, ANNOTATION_JOBS_PAGE);
+      await expect(page.locator(`${HISTORY_GRID} .job-name`)).toHaveCount(LONG_HISTORY_LENGTH);
+      await page.locator(`${HISTORY_GRID} .job-name >> nth=-1`).scrollIntoViewIfNeeded();
+      const firstInfoButton = page.locator(`${HISTORY_GRID} .info-icon >> nth=0`);
+
+      await firstInfoButton.focus();
+
+      await expect(firstInfoButton).toBeFocused();
+      const header = await boxOf(page, `${HISTORY_GRID} .grid-header >> nth=0`);
+      const button = await boxOf(page, `${HISTORY_GRID} .info-icon >> nth=0`);
+      expect(button.y).toBeGreaterThanOrEqual(header.y + header.height - ONE_PIXEL);
+    });
+
     test('should keep a long history within the pipeline column beside a tall content column', async({ page }) => {
       await loginNewUser(page);
       await mockAnnotatablesHistory(page, LONG_HISTORY_LENGTH);
@@ -496,6 +512,13 @@ test.describe('Footer', () => {
       // A long report of a single annotation makes the content column
       // taller than the pipeline column and the window.
       await page.addStyleTag({ content: `${ANNOTATION_COMPONENT} { min-height: ${TALL_CONTENT_HEIGHT}px; }` });
+      // The injected style made the content column taller than the pipeline
+      // column and the window. Otherwise the check below has no case to test.
+      const content = await boxOf(page, ANNOTATION_COMPONENT);
+      const pipelineColumn = await boxOf(page, PIPELINE);
+      expect(content.height).toBeGreaterThan(pipelineColumn.height);
+      const sizes = await pageHeights(page);
+      expect(sizes.scrollHeight).toBeGreaterThan(sizes.innerHeight);
 
       await expect.poll(async() => {
         const history = await boxOf(page, HISTORY);
