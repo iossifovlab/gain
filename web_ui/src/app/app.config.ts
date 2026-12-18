@@ -1,4 +1,4 @@
-import { ApplicationConfig, provideZoneChangeDetection } from '@angular/core';
+import { ApplicationConfig, ErrorHandler, provideZoneChangeDetection } from '@angular/core';
 import { provideRouter } from '@angular/router';
 
 import { routes } from './app.routes';
@@ -10,10 +10,12 @@ import { provideMarkdown } from 'ngx-markdown';
 import { AnnotationPipelineService } from './annotation-pipeline.service';
 import { provideMonacoEditor } from 'ngx-monaco-editor-v2';
 import { AboutPageService } from './about-page/about-page.service';
+import { AppErrorHandler } from './app-error-handler';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideZoneChangeDetection({ eventCoalescing: true }),
+    { provide: ErrorHandler, useClass: AppErrorHandler },
     provideRouter(routes),
     provideHttpClient(withXhr()),
     UsersService,

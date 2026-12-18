@@ -14,9 +14,5 @@
 #2686	ERROR TypeError: Cannot read properties of undefined \(reading '(annotatorUrl|get|totalAttributes)'\)
 #2686	ERROR J: NG01052
 
-# #2687: the New annotator dialog has no pipeline id after an edit.
-# The key is the unhandled HttpErrorResponse of a minified build.
-#2687	ERROR na
-
 # #2688: a repeated invalid annotatable in single annotation.
 #2688	ERROR TypeError: Cannot read properties of undefined \(reading 'chromosome'\)
