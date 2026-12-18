@@ -29,6 +29,7 @@ from gain.annotation.annotation_config import Attribute
 from gain.annotation.annotation_factory import (
     build_annotation_pipeline,
 )
+from gain.annotation.annotation_pipeline import AnnotationPipeline
 from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.repository_factory import (
     build_genomic_resource_repository,
@@ -523,6 +524,67 @@ def test_batch(
     with pysam.VariantFile(str(out_file)) as vcf_file:
         result = [vcf.info["score"][0] for vcf in vcf_file.fetch()]
     assert result == ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6"]
+
+
+def _run_vcf_cli(
+    annotate_directory_fixture: pathlib.Path,
+    tmp_path: pathlib.Path,
+    *extra_args: str,
+) -> list[str]:
+    in_file = tmp_path / "in.vcf"
+    out_file = tmp_path / "out.vcf"
+    setup_vcf(in_file, textwrap.dedent("""
+        ##fileformat=VCFv4.2
+        ##contig=<ID=chr1>
+        #CHROM POS ID REF ALT QUAL FILTER INFO
+        chr1   23  .  C   T   .    .      .
+        chr1   24  .  C   A   .    .      .
+    """))
+    cli([
+        str(in_file),
+        str(annotate_directory_fixture / "annotation.yaml"),
+        "--grr", str(annotate_directory_fixture / "grr.yaml"),
+        "-o", str(out_file),
+        "-w", str(tmp_path / "work"),
+        "-j", "1",
+        *extra_args,
+    ])
+    with pysam.VariantFile(str(out_file)) as vcf_file:
+        return [v.info["score"][0] for v in vcf_file.fetch()]
+
+
+def test_cli_without_batch_size_annotates_in_batches_of_10000(
+    annotate_directory_fixture: pathlib.Path,
+    tmp_path: pathlib.Path,
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    source_spy = mocker.spy(_VCFBatchSource, "__init__")
+    batch_spy = mocker.spy(AnnotationPipeline, "batch_annotate")
+
+    result = _run_vcf_cli(annotate_directory_fixture, tmp_path)
+
+    assert result == ["0.1", "0.2"]
+    assert source_spy.call_count == 1
+    assert source_spy.call_args.kwargs["batch_size"] == 10_000
+    assert batch_spy.call_count >= 1
+
+
+def test_cli_batch_size_zero_annotates_one_allele_at_a_time(
+    annotate_directory_fixture: pathlib.Path,
+    tmp_path: pathlib.Path,
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    source_spy = mocker.spy(_VCFBatchSource, "__init__")
+    batch_spy = mocker.spy(AnnotationPipeline, "batch_annotate")
+    annotate_spy = mocker.spy(AnnotationPipeline, "annotate")
+
+    result = _run_vcf_cli(
+        annotate_directory_fixture, tmp_path, "--batch-size", "0")
+
+    assert result == ["0.1", "0.2"]
+    assert source_spy.call_count == 0
+    assert batch_spy.call_count == 0
+    assert annotate_spy.call_count == 2
 
 
 def test_multiallelic_vcf(
@@ -1353,6 +1415,37 @@ def test_annotate_vcf_function_with_batch_mode(
     # Verify batch mode was used
     assert len(spy.call_args.args) == 2
     assert spy.call_args.kwargs["batch_size"] == 10
+
+
+def test_annotate_vcf_function_without_batch_size_uses_batches_of_10000(
+    annotate_directory_fixture: pathlib.Path,
+    tmp_path: pathlib.Path,
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    """An args dict without batch_size annotates in batches of 10,000."""
+    in_file = tmp_path / "in.vcf"
+    out_file = tmp_path / "out.vcf"
+    setup_vcf(in_file, textwrap.dedent("""
+        ##fileformat=VCFv4.2
+        ##contig=<ID=chr1>
+        #CHROM POS ID REF ALT QUAL FILTER INFO
+        chr1   23  .  C   T   .    .      .
+        chr1   24  .  C   A   .    .      .
+    """))
+    grr = build_genomic_resource_repository(
+        file_name=str(annotate_directory_fixture / "grr.yaml"))
+    pipeline = build_annotation_pipeline(
+        [{"position_score": "one"}], grr, work_dir=tmp_path)
+    spy = mocker.spy(_VCFBatchSource, "__init__")
+
+    annotate_vcf(
+        str(in_file), pipeline, str(out_file), {"work_dir": str(tmp_path)})
+
+    assert spy.call_count == 1
+    assert spy.call_args.kwargs["batch_size"] == 10_000
+    with pysam.VariantFile(str(out_file)) as vcf_file:
+        result = [v.info["score"][0] for v in vcf_file.fetch()]
+    assert result == ["0.1", "0.2"]
 
 
 def test_annotate_vcf_function_with_region(

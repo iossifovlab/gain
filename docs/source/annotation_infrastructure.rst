@@ -1668,12 +1668,12 @@ All available output attributes:
    * - ``gene_consequence``
      - List of gene-consequence pairs reported by VEP.
 
-With a prepared variants file and an ``annotation.yaml`` pipeline configuration, VEP-based annotation can be run via ``annotate_tabular`` in batch mode using the --batch-mode flag. For example:
+With a prepared variants file and an ``annotation.yaml`` pipeline configuration, VEP-based annotation can be run via ``annotate_tabular``. Batch mode is the default: ``annotate_tabular`` and ``annotate_vcf`` annotate in batches of 10,000 variants. The ``--batch-size`` option sets another batch size, and ``--batch-size 0`` annotates one variant at a time, which the VEP annotators do not support. For example:
 
 .. code:: bash
 
     annotate_tabular ./variants.tsv.gz ./annotation.yaml \
-        -w work -o ./out.tsv -v -j 4 --batch-mode \
+        -w work -o ./out.tsv -v -j 4 \
         --col-chrom CHROM --col-pos POS --col-ref REF -r 10000 --col-alt ALT \
         --allow-repeated-attributes
 

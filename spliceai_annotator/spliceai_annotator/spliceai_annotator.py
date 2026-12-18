@@ -120,6 +120,9 @@ class SpliceAIAnnotator(AnnotatorBase):
     """SpliceAI annotator class."""
     DEFAULT_DISTANCE = 50
     DEFAULT_MAX_INSERTION_LENGTH = 200
+    # The batch path builds and predicts the one-hot windows of at most
+    # this many alleles at a time, whatever the batch size of the pipeline.
+    MAX_ALLELES_PER_PREDICTION = 500
 
     def __init__(
         self,
@@ -775,6 +778,20 @@ models to predict splice site variant effects.
         annotatables: Sequence[Annotatable | None],
         contexts: list[dict[str, Any]],
         batch_work_dir: str | None = None,  # ruff: ignore[unused-method-argument]
+    ) -> list[AnnotatedValues]:
+        chunk_size = self.MAX_ALLELES_PER_PREDICTION
+        results: list[AnnotatedValues] = []
+        for start in range(0, len(annotatables), chunk_size):
+            results.extend(self._annotate_chunk(
+                annotatables[start:start + chunk_size],
+                contexts[start:start + chunk_size],
+            ))
+        return results
+
+    def _annotate_chunk(
+        self,
+        annotatables: Sequence[Annotatable | None],
+        contexts: Sequence[dict[str, Any]],
     ) -> list[AnnotatedValues]:
         annotations: dict[int, list[_AnnotationResult]] = defaultdict(list)
 

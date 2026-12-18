@@ -13,6 +13,9 @@ with an annotation pipeline from a GRR.
   `--keep-work-dir`.
 - `-j JOBS`: parallel jobs.
 - `-g GRR_FILENAME` or `GRR_DEFINITION_FILE`: the GRR definition.
+- `--batch-size N`: annotate in batches of `N` alleles. The default is
+  10,000, so the drive, which gives no `--batch-size`, runs the batch path.
+  `--batch-size 0` annotates one allele at a time.
 - Column detection: `chrom` and `pos` columns are found by name by default
   (`--col-chrom`, `--col-pos` override them).
 - `mini_pipeline` has one annotator, `position_score: mini_positionscore_bw`,

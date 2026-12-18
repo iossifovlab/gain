@@ -528,3 +528,30 @@ def test_spliceai_annotator_requires_gene_models_resource(
             empty_repo,
             work_dir=tmp_path,
         )
+
+
+def test_spliceai_batch_annotate_predicts_in_bounded_chunks(
+    spliceai_annotator: SpliceAIAnnotator,
+    mocker: pytest_mock.MockerFixture,
+) -> None:
+    annotatables = [
+        VCFAllele("10", 94076, "C", "CCCCC"),
+        VCFAllele("10", 94076, "CAC", "C"),
+        VCFAllele("10", 11, "G", "C"),  # near the chromosome start: no result
+        VCFAllele("10", 94077, "A", "C"),
+        VCFAllele("10", 94555, "C", "T"),
+    ]
+    expected = [spliceai_annotator.annotate(a, {}) for a in annotatables]
+    mocker.patch.object(
+        spliceai_annotator, "MAX_ALLELES_PER_PREDICTION", new=2)
+    predict_spy = mocker.spy(spliceai_annotator, "_predict_batch")
+
+    result = spliceai_annotator.batch_annotate(
+        annotatables, [{} for _ in annotatables])
+
+    alleles_per_call = [
+        len({req.batch_index for req in call.args[0]})
+        for call in predict_spy.call_args_list
+    ]
+    assert alleles_per_call == [2, 1, 1]
+    assert result == expected
