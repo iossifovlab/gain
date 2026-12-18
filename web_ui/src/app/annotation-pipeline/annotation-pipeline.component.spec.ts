@@ -19,6 +19,7 @@ import { PipelineNotification } from '../socket-notifications/socket-notificatio
 import { PIPELINE_INFO_POLL_MAX_DELAY_MS, PipelineInfo } from '../annotation-pipeline';
 import { NewAnnotatorComponent } from '../new-annotator/new-annotator.component';
 import { AnnotationPipelineStateService } from './annotation-pipeline-state.service';
+import type * as Monaco from 'monaco-editor';
 
 const mockPipelines = [
   new Pipeline('id1', 'name1', 'content1', 'default', 'loaded'),
@@ -1776,6 +1777,41 @@ describe('AnnotationPipelineComponent', () => {
         maxWidth: '1500px',
         minWidth: '500px'
       });
+  });
+
+  it('should append the new annotator to the pipeline text when no editor exists', () => {
+    const newAnnotator = '\n- position_score: new_score\n';
+    vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of(newAnnotator));
+    component.selectedPipeline = mockPipelines[2];
+    component.editorInstance = undefined;
+
+    component.openAnnotatorFormModal();
+
+    expect(component.currentPipelineText.endsWith(newAnnotator)).toBe(true);
+    expect(pipelineStateService.currentPipelineText().endsWith(newAnnotator)).toBe(true);
+  });
+
+  it('should scroll the editor to the last line after the new annotator is added', () => {
+    let onContentChange: () => void;
+    const dispose = vi.fn();
+    const revealLine = vi.fn();
+    const editor = {
+      onDidChangeModelContent: (listener: () => void): { dispose: () => void } => {
+        onContentChange = listener;
+        return { dispose: dispose };
+      },
+      getModel: () => ({ getLineCount: (): number => 42 }),
+      revealLine: revealLine,
+    } as unknown as Monaco.editor.IStandaloneCodeEditor;
+    vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('\n- position_score: new_score\n'));
+    component.selectedPipeline = mockPipelines[2];
+    component.editorInstance = editor;
+
+    component.openAnnotatorFormModal();
+    onContentChange();
+
+    expect(revealLine).toHaveBeenCalledWith(42, 1);
+    expect(dispose).toHaveBeenCalledWith();
   });
 
   describe('without a pipeline id', () => {

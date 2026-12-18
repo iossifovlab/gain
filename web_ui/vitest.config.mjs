@@ -13,10 +13,6 @@ const knownUnhandledErrors = [
     message: "Cannot read properties of undefined (reading 'setValue')",
   },
   {
-    spec: 'src/app/annotation-pipeline/annotation-pipeline.component.spec.ts',
-    message: "Cannot read properties of undefined (reading 'onDidChangeModelContent')",
-  },
-  {
     spec: 'src/app/annotation-jobs-wrapper/annotation-jobs-wrapper.component.spec.ts',
     message: 'Http failure response for //localhost:8000/api/jobs/genomes: 0 undefined',
   },
