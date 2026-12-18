@@ -203,6 +203,9 @@ cd "$TESTBED"
 # test_ignore_comments_guard.py is excluded too: it scans the source
 # core/ and the repo-root scripts/ for type-checker ignore comments, and
 # this test bed has neither (ADR 0050, #2660).
+# test_ci_tool_pins.py is excluded too: it reads core/Dockerfile and
+# core/Dockerfile.conda to compare their CI tool pins, and the image
+# copies neither file (#2391).
 #
 # --enable-http-testing / --enable-s3-testing make the conftest generate
 # the http/s3 scheme parametrizations the root's run has (#1571); the
@@ -218,6 +221,7 @@ set +e
     --ignore=tests/test_conda_deps.py \
     --ignore=tests/test_conda_image_scripts.py \
     --ignore=tests/test_ignore_comments_guard.py \
+    --ignore=tests/test_ci_tool_pins.py \
     --junitxml="$REPORTS/pytest-small.xml"
 small_exit=$?
 echo "pytest exit code (small tier): $small_exit"
