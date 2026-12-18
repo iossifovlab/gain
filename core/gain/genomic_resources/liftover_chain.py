@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from threading import RLock
 from typing import ClassVar, cast
 
@@ -10,6 +11,10 @@ from pyliftover import LiftOver
 
 from gain import logging
 from gain.genomic_resources import GenomicResource
+from gain.genomic_resources.liftover_block_table import (
+    BLOCK_TABLE_FILENAME,
+    BlockTableReader,
+)
 from gain.genomic_resources.memo import Memo
 from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.repository_factory import (
@@ -54,9 +59,11 @@ class LiftoverChainConfig(BaseResourceConfig, RequiredFilename):
 class LiftoverChain(ResourceConfigValidationMixin):
     """Convert coordinates between assemblies with a UCSC chain file.
 
-    The class wraps a ``pyliftover`` object. Build it with
-    `build_liftover_chain_from_resource_id` and call `open` before the
-    first conversion.
+    The class converts in two ways. `convert_coordinate` uses a
+    ``pyliftover`` object, which `open` loads from the chain file. The
+    lookups `lookup_coordinate` and `lookup_coordinates` read the block
+    table that the repair builds, with DuckDB, and need no `open`. Build
+    the chain with `build_liftover_chain_from_resource_id`.
 
     Parameters
     ----------
@@ -116,6 +123,7 @@ class LiftoverChain(ResourceConfigValidationMixin):
                 "target_coordinates", None)
 
         self.liftover: LiftOver | None = None
+        self._block_table = BlockTableReader(resource)
 
         # Asked of the resource rather than read off the config, and
         # through the label narrowing rather than straight off the
@@ -234,6 +242,96 @@ class LiftoverChain(ResourceConfigValidationMixin):
         coordinates[1] += 1
         assert coordinates[2] in {"+", "-"}
         return cast(tuple[str, int, str, int], tuple(coordinates))
+
+    def has_block_table(self) -> bool:
+        """Return True when the repair built the block table of the chain.
+
+        The block table lookups `lookup_coordinate` and
+        `lookup_coordinates` need the table. A chain without one converts
+        only with `convert_coordinate`.
+        """
+        return self.resource.file_exists(BLOCK_TABLE_FILENAME)
+
+    def lookup_coordinate(
+        self, chrom: str, pos: int,
+    ) -> tuple[str, int, str, int] | None:
+        """Lift over a genomic coordinate with the block table.
+
+        The lookup gives the same result as `convert_coordinate`, and it
+        needs no `open`. The method is safe to call from several threads.
+
+        Parameters
+        ----------
+        chrom : str
+            The contig name in the naming of the caller.
+        pos : int
+            The 1-based position.
+
+        Returns
+        -------
+        tuple of (str, int, str, int) or None
+            The target contig, the target 1-based position, the strand of
+            the target and the chain score. ``None`` when the position is
+            in no aligned block of the chain.
+
+        Raises
+        ------
+        MissingBlockTableError
+            If the chain has no block table.
+        """
+        hit = self._block_table.lookup_one(
+            self.map_chromosome(chrom, self.chrom_variant_coordinates),
+            pos - 1)
+        return self._to_caller_naming(hit)
+
+    def lookup_coordinates(
+        self, coordinates: Sequence[tuple[str, int]],
+    ) -> list[tuple[str, int, str, int] | None]:
+        """Lift over a batch of genomic coordinates with the block table.
+
+        The lookup gives the same result as `convert_coordinate` for each
+        coordinate, and it needs no `open`. The method is safe to call
+        from several threads.
+
+        Parameters
+        ----------
+        coordinates : sequence of (str, int)
+            The contig names in the naming of the caller and the 1-based
+            positions.
+
+        Returns
+        -------
+        list
+            One result for each coordinate, in the input order. A result
+            is a tuple of the target contig, the target 1-based position,
+            the strand of the target and the chain score, or ``None`` when
+            the position is in no aligned block of the chain.
+
+        Raises
+        ------
+        MissingBlockTableError
+            If the chain has no block table.
+        """
+        source = [
+            (self.map_chromosome(chrom, self.chrom_variant_coordinates),
+             pos - 1)
+            for chrom, pos in coordinates
+        ]
+        return [
+            self._to_caller_naming(hit)
+            for hit in self._block_table.lookup(source)
+        ]
+
+    def _to_caller_naming(
+        self, hit: tuple[str, int, str, int] | None,
+    ) -> tuple[str, int, str, int] | None:
+        """Rename the target contig and make the target position 1-based."""
+        if hit is None:
+            return None
+        tchrom, tpos, strand, score = hit
+        return (
+            self.map_chromosome(tchrom, self.chrom_target_coordinates),
+            tpos + 1, strand, score)
 
 
 _INMEMORY_CACHE: Memo[tuple[str, str, str], LiftoverChain] = Memo()

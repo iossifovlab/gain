@@ -40,6 +40,7 @@ dependencies = [
     "packaging",
     "pandas>=3.1",
     "psutil",
+    "pyarrow>=18",
     "pyBigWig>=0.3",
     "pydantic>=2.8",
     "pyliftover>=0.4",
@@ -49,6 +50,7 @@ dependencies = [
     "s3fs>=2026.2",
     "scipy>=1.14",
     "tqdm>=4.66",
+    "duckdb>=1.5,<3",
 ]
 dynamic = ["version"]
 
