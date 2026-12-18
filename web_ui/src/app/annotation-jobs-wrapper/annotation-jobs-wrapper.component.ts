@@ -23,6 +23,7 @@ import {
 import { JobNotification } from '../socket-notifications/socket-notifications';
 import { AnnotationPipelineService } from '../annotation-pipeline.service';
 import { AnnotationPipelineStateService } from '../annotation-pipeline/annotation-pipeline-state.service';
+import { PipelineColumnHeightDirective } from '../pipeline-column-height.directive';
 
 @Component({
   selector: 'app-annotation-jobs-wrapper',
@@ -31,6 +32,7 @@ import { AnnotationPipelineStateService } from '../annotation-pipeline/annotatio
     JobsTableComponent,
     AnnotationPipelineComponent,
     JobCreationComponent,
+    PipelineColumnHeightDirective,
   ],
   templateUrl: './annotation-jobs-wrapper.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

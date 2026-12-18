@@ -18,6 +18,11 @@ const TOGGLE_HISTORY = '#toggle-history';
 const HISTORY_HEADER = `${HISTORY} #history-header`;
 const HISTORY_EMPTY_STATE = `${HISTORY} #empty-state`;
 const HISTORY_GRID = `${HISTORY} #grid-container`;
+const HISTORY_NOTE = `${HISTORY} #note`;
+// More History rows than an open panel shows on a 1920x1080 window.
+const LONG_HISTORY_LENGTH = 60;
+// A content column taller than the pipeline column and a 1080 px window.
+const TALL_CONTENT_HEIGHT = 2000;
 // The smallest width of an open History panel on a wide screen (#2722).
 const MIN_OPEN_HISTORY_WIDTH = 250;
 // The largest difference between the vertical centers of the icon and the
@@ -134,9 +139,9 @@ async function expectEmptyHistoryLayout(page: Page): Promise<void> {
   expect(history.width).toBeGreaterThanOrEqual(MIN_OPEN_HISTORY_WIDTH);
 }
 
-// Three jobs in the shape that `Job.fromJsonArray` of the web UI reads.
-function mockJobs(): object[] {
-  return [1, 2, 3].map(id => ({
+// Jobs in the shape that `Job.fromJsonArray` of the web UI reads.
+function mockJobs(count: number): object[] {
+  return Array.from({ length: count }, (_, index) => index + 1).map(id => ({
     id,
     name: `mock-job-${id}`,
     created: '2026-01-01T00:00:00Z',
@@ -149,9 +154,9 @@ function mockJobs(): object[] {
   }));
 }
 
-// Answer only a GET of the exact path `/api/jobs` with three jobs. The
+// Answer only a GET of the exact path `/api/jobs` with `count` jobs. The
 // requests to `/api/jobs/*` go to the backend.
-async function mockJobsList(page: Page): Promise<void> {
+async function mockJobsList(page: Page, count: number): Promise<void> {
   await page.route(
     url => url.pathname === '/api/jobs',
     async route => {
@@ -159,9 +164,68 @@ async function mockJobsList(page: Page): Promise<void> {
         await route.fallback();
         return;
       }
-      await route.fulfill({ status: 200, json: mockJobs() });
+      await route.fulfill({ status: 200, json: mockJobs(count) });
     }
   );
+}
+
+// Variants in the shape that `AnnotatableHistory.fromJsonArray` of the web
+// UI reads, each with its own `id`.
+function mockAnnotatables(count: number): object[] {
+  return Array.from({ length: count }, (_, index) => index + 1).map(id => ({
+    id,
+    allele: `chr1 ${id} A G`,
+    note: '',
+  }));
+}
+
+// Answer only a GET of the exact path `/api/single_allele/history` with
+// `count` variants.
+async function mockAnnotatablesHistory(page: Page, count: number): Promise<void> {
+  await page.route(
+    url => url.pathname === '/api/single_allele/history',
+    async route => {
+      if (route.request().method() !== 'GET') {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({ status: 200, json: mockAnnotatables(count) });
+    }
+  );
+}
+
+// The page fits the window, the footer is at the bottom edge of the window,
+// and the History panel ends no lower than the pipeline column.
+async function expectHistoryWithinPipelineColumn(page: Page): Promise<void> {
+  const sizes = await pageHeights(page);
+  expect(sizes.scrollHeight).toBe(sizes.innerHeight);
+  await expectFooterAtBottomOfWindow(page);
+  const history = await boxOf(page, HISTORY);
+  const pipeline = await boxOf(page, PIPELINE);
+  expect(history.y + history.height).toBeLessThanOrEqual(pipeline.y + pipeline.height + ONE_PIXEL);
+}
+
+// Scroll the History table to its last row. The header row of the table,
+// the title row of the panel and the note under the table stay in place.
+// The checks compare bounding boxes, because `toBeVisible` ignores the
+// clipping of a scroll box.
+async function expectHistoryTableScrollsToLastRow(page: Page, rowSelector: string): Promise<void> {
+  const iconBefore = await boxOf(page, TOGGLE_HISTORY);
+  const titleBefore = await boxOf(page, HISTORY_HEADER);
+  const lastRow = `${HISTORY_GRID} ${rowSelector} >> nth=-1`;
+
+  await page.locator(lastRow).scrollIntoViewIfNeeded();
+
+  const scrollTop = await page.locator(HISTORY_GRID).evaluate(element => element.scrollTop);
+  expect(scrollTop).toBeGreaterThan(0);
+  const grid = await boxOf(page, HISTORY_GRID);
+  const header = await boxOf(page, `${HISTORY_GRID} .grid-header >> nth=0`);
+  expectWithinOnePixel(header.y, grid.y);
+  const lastRowBox = await boxOf(page, lastRow);
+  expect(lastRowBox.y + lastRowBox.height).toBeLessThanOrEqual(grid.y + grid.height);
+  expectWithinOnePixel((await boxOf(page, TOGGLE_HISTORY)).y, iconBefore.y);
+  expectWithinOnePixel((await boxOf(page, HISTORY_HEADER)).y, titleBefore.y);
+  await expect(page.locator(HISTORY_NOTE)).toBeInViewport({ ratio: 1 });
 }
 
 test.describe('Footer', () => {
@@ -389,7 +453,7 @@ test.describe('Footer', () => {
 
     test('should put the toggle icon beside the title of a history with jobs', async({ page }) => {
       await loginNewUser(page);
-      await mockJobsList(page);
+      await mockJobsList(page, 3);
 
       await openAnnotationPage(page, ANNOTATION_JOBS_PAGE);
 
@@ -399,6 +463,68 @@ test.describe('Footer', () => {
       const icon = await boxOf(page, TOGGLE_HISTORY);
       const grid = await boxOf(page, HISTORY_GRID);
       expect(intersects(icon, grid)).toBe(false);
+    });
+
+    test('should scroll a long history of jobs inside the panel', async({ page }) => {
+      await loginNewUser(page);
+      await mockJobsList(page, LONG_HISTORY_LENGTH);
+
+      await openAnnotationPage(page, ANNOTATION_JOBS_PAGE);
+      await expect(page.locator(`${HISTORY_GRID} .job-name`)).toHaveCount(LONG_HISTORY_LENGTH);
+
+      await expectHistoryWithinPipelineColumn(page);
+      await expectHistoryTableScrollsToLastRow(page, '.job-name');
+    });
+
+    test('should scroll a long history of variants inside the panel', async({ page }) => {
+      await loginNewUser(page);
+      await mockAnnotatablesHistory(page, LONG_HISTORY_LENGTH);
+
+      await openAnnotationPage(page, SINGLE_ANNOTATION_PAGE);
+      await expect(page.locator(`${HISTORY_GRID} .annotatable-cell`)).toHaveCount(LONG_HISTORY_LENGTH);
+
+      await expectHistoryWithinPipelineColumn(page);
+      await expectHistoryTableScrollsToLastRow(page, '.annotatable-cell');
+    });
+
+    test('should scroll a focused control of the first job to below the sticky header row', async({ page }) => {
+      await loginNewUser(page);
+      await mockJobsList(page, LONG_HISTORY_LENGTH);
+      await openAnnotationPage(page, ANNOTATION_JOBS_PAGE);
+      await expect(page.locator(`${HISTORY_GRID} .job-name`)).toHaveCount(LONG_HISTORY_LENGTH);
+      await page.locator(`${HISTORY_GRID} .job-name >> nth=-1`).scrollIntoViewIfNeeded();
+      const firstInfoButton = page.locator(`${HISTORY_GRID} .info-icon >> nth=0`);
+
+      await firstInfoButton.focus();
+
+      await expect(firstInfoButton).toBeFocused();
+      const header = await boxOf(page, `${HISTORY_GRID} .grid-header >> nth=0`);
+      const button = await boxOf(page, `${HISTORY_GRID} .info-icon >> nth=0`);
+      expect(button.y).toBeGreaterThanOrEqual(header.y + header.height - ONE_PIXEL);
+    });
+
+    test('should keep a long history within the pipeline column beside a tall content column', async({ page }) => {
+      await loginNewUser(page);
+      await mockAnnotatablesHistory(page, LONG_HISTORY_LENGTH);
+      await openAnnotationPage(page, SINGLE_ANNOTATION_PAGE);
+      await expect(page.locator(`${HISTORY_GRID} .annotatable-cell`)).toHaveCount(LONG_HISTORY_LENGTH);
+
+      // A long report of a single annotation makes the content column
+      // taller than the pipeline column and the window.
+      await page.addStyleTag({ content: `${ANNOTATION_COMPONENT} { min-height: ${TALL_CONTENT_HEIGHT}px; }` });
+      // The injected style made the content column taller than the pipeline
+      // column and the window. Otherwise the check below has no case to test.
+      const content = await boxOf(page, ANNOTATION_COMPONENT);
+      const pipelineColumn = await boxOf(page, PIPELINE);
+      expect(content.height).toBeGreaterThan(pipelineColumn.height);
+      const sizes = await pageHeights(page);
+      expect(sizes.scrollHeight).toBeGreaterThan(sizes.innerHeight);
+
+      await expect.poll(async() => {
+        const history = await boxOf(page, HISTORY);
+        const pipeline = await boxOf(page, PIPELINE);
+        return history.y + history.height - (pipeline.y + pipeline.height);
+      }).toBeLessThanOrEqual(ONE_PIXEL);
     });
 
     test('should show only the toggle icon in a closed history', async({ page }) => {
@@ -440,5 +566,23 @@ test.describe('Footer', () => {
         expectWithinOnePixel(history.width, wrapper.width);
       });
     }
+
+    test('should show the whole long history of jobs and scroll the page', async({ page }) => {
+      await loginNewUser(page);
+      await mockJobsList(page, LONG_HISTORY_LENGTH);
+
+      await openAnnotationPage(page, ANNOTATION_JOBS_PAGE);
+      await expect(page.locator(`${HISTORY_GRID} .job-name`)).toHaveCount(LONG_HISTORY_LENGTH);
+
+      const grid = await page.locator(HISTORY_GRID).evaluate(
+        element => ({ scrollHeight: element.scrollHeight, clientHeight: element.clientHeight })
+      );
+      expect(grid.scrollHeight).toBe(grid.clientHeight);
+      const lastJob = await boxOf(page, `${HISTORY_GRID} .job-name >> nth=-1`);
+      const history = await boxOf(page, HISTORY);
+      expect(lastJob.y + lastJob.height).toBeLessThanOrEqual(history.y + history.height);
+      const sizes = await pageHeights(page);
+      expect(sizes.scrollHeight).toBeGreaterThan(sizes.innerHeight);
+    });
   });
 });

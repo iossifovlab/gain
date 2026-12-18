@@ -1,6 +1,6 @@
-<div id="wrapper-container">
+<div id="wrapper-container" #wrapperContainer>
   <div id="annotation-container">
-    <div class="sticky-elements">
+    <div class="sticky-elements" [appPipelineColumnHeight]="wrapperContainer">
       @if(pipelineStateService.hideComponents()) {
       <button id="show-components" (click)="showComponents()"
         ><span class="material-symbols-outlined show-components-icon">right_panel_open</span></button
@@ -18,7 +18,7 @@
 
   @if(isUserLoggedIn) {
   <div
-    [style.display]="pipelineStateService.hideComponents() ? 'none' : 'block'"
+    [style.display]="pipelineStateService.hideComponents() ? 'none' : null"
     id="history-table"
     class="sticky-elements"
     [class.history-open]="!hideHistory">
