@@ -3,8 +3,9 @@
 #
 # micromamba creates the environment from the committed conda-lock.yml,
 # as ADR 0049 decides. The other users of core/Dockerfile stay on uv:
-# the nightly Jenkinsfile.python-matrix, Jenkinsfile.mutator, the Build
-# docs and "Core wheel (docs-only)" stages and core/Jenkinsfile.integration.
+# the nightly Jenkinsfile.python-matrix, Jenkinsfile.mutator, the
+# "core (duckdb 1.5)", Build docs and "Core wheel (docs-only)" stages of
+# the root Jenkinsfile and core/Jenkinsfile.integration.
 #
 # Build from the repo root:
 #     docker build -f core/Dockerfile.conda -t gain-core-conda-ci .
