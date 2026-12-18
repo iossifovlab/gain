@@ -14,6 +14,7 @@ from web_annotation.annotation_base_view import (
     AnnotationBaseView,
     AsyncAnnotationBaseView,
 )
+from web_annotation.messages import PIPELINE_CHANGED_DURING_ANNOTATION
 from web_annotation.models import User
 from web_annotation.pipeline_cache import LRUPipelineCache, ThreadSafePipeline
 from web_annotation.single_allele_annotation.views import SingleAnnotation
@@ -319,3 +320,114 @@ async def test_concurrent_slow_builds_do_not_park_event_loop(
     # fires far more than 5 times; this only guards against the heartbeat
     # having been starved in some way the gap metric cannot see.
     assert len(heartbeats) >= 5, len(heartbeats)
+
+
+# ---------------------------------------------------------------------------
+# A pipeline the cache closes between the get and the annotate (#2710)
+# ---------------------------------------------------------------------------
+
+def _build_pipeline(pipeline_id: str) -> ThreadSafePipeline:
+    """Build a pipeline of the view's GRR, outside the shared cache."""
+    return LRUPipelineCache._load_pipeline_raw(
+        annotation_base_view.GRR_PIPELINES[pipeline_id]["content"],
+        annotation_base_view.GRR,
+        pipeline_id,
+    )
+
+
+def _attributes_count(pipeline: ThreadSafePipeline) -> int:
+    return sum(
+        1 for annotator in pipeline.annotators
+        for attr in annotator.attributes
+        if not attr.internal
+    )
+
+
+def _serve_pipelines(
+    mocker: MockerFixture, pipelines: list[ThreadSafePipeline],
+) -> list[ThreadSafePipeline]:
+    """Make ``aget_pipeline`` return ``pipelines`` in order.
+
+    A pipeline that is closed when it is served stands for a pipeline that
+    the cache closed after the get and before the annotate.
+    """
+    remaining = list(pipelines)
+    served: list[ThreadSafePipeline] = []
+
+    def serve(_pipeline_id: str, _user: object) -> ThreadSafePipeline:
+        served.append(remaining.pop(0))
+        return served[-1]
+
+    mocker.patch.object(
+        SingleAnnotation, "aget_pipeline", mocker.AsyncMock(side_effect=serve))
+    return served
+
+
+async def _post_as_new_user(username: str) -> tuple[int, dict]:
+    user = await User.objects.acreate_user(
+        username, f"{username}@example.com", "secret",
+    )
+    client = AsyncClient()
+    await client.aforce_login(user)
+    response = await client.post(
+        ANNOTATE_URL,
+        {
+            "annotatable": {"chrom": "chr1", "pos": "3"},
+            "pipeline_id": "t4c8/t4c8_pipeline",
+        },
+        content_type="application/json",
+    )
+    return response.status_code, response.json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_retired_pipeline_is_retried_on_the_new_pipeline(
+    mocker: MockerFixture,
+) -> None:
+    old = _build_pipeline("pipeline/test_pipeline")
+    old.close()
+    new = _build_pipeline("t4c8/t4c8_pipeline")
+    assert _attributes_count(old) != _attributes_count(new)
+    served = _serve_pipelines(mocker, [old, new])
+    quota_use = mocker.spy(User, "quota_single_allele_complete")
+
+    try:
+        status, body = await _post_as_new_user("retired-retry-user")
+    finally:
+        new.close()
+
+    assert status == 200, body
+    assert served == [old, new]
+    names = {
+        attribute["name"]
+        for annotator in body["annotators"]
+        for attribute in annotator["attributes"]
+    }
+    assert names == {
+        attr.name
+        for annotator in new.annotators
+        for attr in annotator.attributes
+        if not attr.internal
+    }
+    quota_use.assert_called_once_with(mocker.ANY, _attributes_count(new))
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_pipeline_retired_on_both_attempts_answers_503(
+    mocker: MockerFixture,
+) -> None:
+    first = _build_pipeline("pipeline/test_pipeline")
+    first.close()
+    second = _build_pipeline("t4c8/t4c8_pipeline")
+    second.close()
+    served = _serve_pipelines(mocker, [first, second])
+    quota_use = mocker.spy(User, "quota_single_allele_complete")
+
+    status, body = await _post_as_new_user("retired-twice-user")
+
+    assert status == 503, body
+    assert body["reason"] == PIPELINE_CHANGED_DURING_ANNOTATION
+    assert served == [first, second]
+    quota_use.assert_not_called()
