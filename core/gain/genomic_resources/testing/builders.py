@@ -165,6 +165,11 @@ class GRRBuilder:
         for.  Left unset, the id is derived from the root and the
         advertised url.
         """
+        # The repository built below is repaired: manifests and
+        # .CONTENTS.json.gz exist, so a repo-repair CLI test wants a raw tree
+        # from realize_all(root). There is no .CONTENTS.sqlite3.gz search
+        # index: a search_term test builds it with
+        # cli_manifest._create_contents_db(repo.proto).
         self.realize_all(tmp_path)
         return build_filesystem_test_repository(
             tmp_path, proto_id=proto_id, public_url=self.public_url)

@@ -233,6 +233,9 @@ def deprecation_notices_are_owned(
     preferred spellings; if this fixture fails a test, the fix is almost
     always to modernise that test's fixture, not to add the marker.
     """
+    # caplog.at_level(ERROR) raises the root level and hides the WARNING this
+    # recorder needs, so an unmarked legacy spelling passes. Assert on
+    # caplog.text without at_level.
     recorder = _DeprecationNoticeRecorder()
     root_logger = logging.getLogger()
     root_logger.addHandler(recorder)

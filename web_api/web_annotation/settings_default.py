@@ -23,6 +23,9 @@ from gain.genomic_resources.repository_factory import (
 
 DEFAULT_DATA_DIR = str(pathlib.Path(__file__).parent.parent / "data")
 
+# A deploy-tunable reads GPFWA_<NAME> from os.environ here; a constant
+# cannot be set by a deploy. gain-infra must also render it into .env and
+# list it in the service's compose environment, or it never reaches the app.
 # Dir for all data storage
 DATA_STORAGE_DIR = os.environ.get("GPFWA_DATA_STORAGE", DEFAULT_DATA_DIR)
 

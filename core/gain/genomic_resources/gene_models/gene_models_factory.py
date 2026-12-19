@@ -15,6 +15,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Both builders return the cached instance: a second call with the same
+# key gets the object an earlier caller may have loaded. Use another path
+# or config, or GeneModels(resource), for a never-loaded model.
 _RESOURCE_CACHE: Memo[tuple[str, str, str], GeneModels] = Memo()
 _FILE_CACHE: Memo[tuple[str, str], GeneModels] = Memo()
 

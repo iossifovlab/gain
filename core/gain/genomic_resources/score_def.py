@@ -114,6 +114,9 @@ SCORE_TYPE_PARSERS: dict[str, Callable[[Any], Any]] = {
     "bool": parse_bool,
 }
 
+# calc_statistics_hash serializes the filled-in na_values, so a change
+# here moves the statistics hash of every published resource with a score
+# of that type and schedules its recompute (ADR 0024).
 _DEFAULT_NA_VALUES: dict[str, tuple[str, ...]] = {
     "str": (),
     "float": ("", "nan", ".", "NA"),

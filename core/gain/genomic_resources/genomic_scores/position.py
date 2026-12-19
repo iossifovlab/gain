@@ -195,6 +195,9 @@ class PositionScore(GenomicScore):
         self._guard_region_span(start, end)
         return self._region_read_defs(chrom, scores)
 
+    # The position plane reads here, not through the public
+    # fetch_region_segments_scores: a test that patches the public name to
+    # spy on a plane read patches a seam nothing calls, and passes.
     def _fetch_segments_for_defs(
         self, chrom: str, start: int, end: int,
         score_defs: list[GenomicScoreDef],

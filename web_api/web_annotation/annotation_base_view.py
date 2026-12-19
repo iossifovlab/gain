@@ -59,6 +59,9 @@ from web_annotation.utils import (
 
 logger = logging.getLogger(__name__)
 
+# Built once at import. The repository memoises what it resolves and
+# nothing here calls invalidate(), so this process never sees a GRR
+# content change on disk: a GRR update needs a server restart.
 GRR = build_genomic_resource_repository(file_name=settings.GRR_DEFINITION_PATH)
 
 

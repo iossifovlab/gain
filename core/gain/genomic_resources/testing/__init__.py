@@ -41,6 +41,9 @@ from gain.utils.fs_utils import endswith_ci
 logger = logging.getLogger(__name__)
 
 
+# Silent rewrites: a space inside a field splits it, "EMPTY" is replaced
+# as a substring ("EMPTYGENE" -> ".GENE") and a trailing empty column is
+# dropped. Builders that compose rows validate values (gene_models_builder).
 def convert_to_tab_separated(content: str) -> str:
     """Convert a string into tab separated file content.
 
@@ -262,6 +265,9 @@ def setup_bigwig(
     return out_path
 
 
+# Both genome helpers overwrite genomic_resource.yaml beside the FASTA
+# and return an OPEN genome. A test of the config alone needs no FASTA:
+# use build_inmemory_test_resource({GR_CONF_FILE_NAME: config}).
 def setup_genome(out_path: pathlib.Path, content: str) -> ReferenceGenome:
     """Set up reference genome using the content."""
     if out_path.suffix != ".fa":
@@ -343,6 +349,9 @@ def setup_gene_models(
     )
     gene_models = build_gene_models_from_file(
         str(out_path), file_format=fileformat)
+    # Returned loaded, so every fixture built on this arrives loaded. A test
+    # that needs a never-loaded model builds one with a_grr() and
+    # a_gene_models() and does not call load().
     gene_models.load()
     return gene_models
 
@@ -591,6 +600,9 @@ def build_filesystem_test_protocol(
     if repair:
         rw_proto = cast(FsspecReadWriteProtocol, proto)
         for res in rw_proto.get_all_resources():
+            # No .dvc prebuild entries here: a file present only as a .dvc
+            # pointer drops out of this manifest. Such a fixture runs the CLI
+            # resource-manifest first and builds with repair=False.
             rw_proto.save_manifest(res, rw_proto.build_manifest(res))
         rw_proto.build_content_file()
     return proto

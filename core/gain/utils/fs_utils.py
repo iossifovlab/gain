@@ -81,6 +81,8 @@ def find_subdirectories_with_a_file(
         curr_dir = Path(cwd).absolute()
 
     result: list[Path] = []
+    # Filesystem order, not sorted. A test that one bad resource does not
+    # stop a sweep needs a good resource on both sides of it (aaa/, zzz/).
     for root, _dirs, files in curr_dir.walk(on_error=print):
         if filename in files:
             result.append(Path(root))

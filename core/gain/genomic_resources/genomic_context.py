@@ -329,6 +329,9 @@ def _load_genomic_context_provider_plugins() -> None:
     # pylint: disable=import-outside-toplevel
     from importlib.metadata import entry_points
 
+    # One provider lives in gain.annotation, so importing this module
+    # loads the annotation layer: an import-weight argument about a CLI
+    # that touches the genomic context must count it.
     discovered_plugins = entry_points(group="gain.genomic_resources.plugins")
     for plugin in discovered_plugins:
         factory = plugin.load()

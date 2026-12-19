@@ -222,6 +222,9 @@ _INCOMPLETE_INDEX_SUFFIX = ":incomplete"
 #: version, or with none, is rebuilt even when `.CONTENTS` is unchanged, so
 #: a new release replaces an index that an older release published.
 #: Version 2 adds the `resource_labels` table (gain#2488).
+#: Bump it also for a fix that changes the value of an indexed row: the
+#: check keys on `.CONTENTS` and this version only, so an index that is
+#: already published keeps its old rows.
 _INDEX_SCHEMA_VERSION = "2"
 
 

@@ -65,6 +65,9 @@ class Aggregator(abc.ABC):
     # Output value type produced by this aggregator, independent of the input
     # type. None means the output type matches the input type (e.g. mode,
     # sum, product).
+    # The type reaches the web UI: a scalar typed "object" renders as an
+    # empty report cell, so run web_annotation's test_single_annotation.py
+    # after changing it.
     output_value_type: ClassVar[str | None] = None
 
     @classmethod

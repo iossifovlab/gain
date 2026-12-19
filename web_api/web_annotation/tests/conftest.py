@@ -58,6 +58,9 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 @pytest.fixture
 def test_grr(mocker: pytest_mock.MockFixture) -> GenomicResourceRepo:
     """Genomic resource repository fixture."""
+    # A resource added under fixtures/grr is not found by a search_term
+    # until .CONTENTS.sqlite3.gz is rebuilt: delete it, then run
+    # cli_manifest._create_contents_db over the directory.
     grr_dir = pathlib.Path(__file__).parent / "fixtures" / "grr"
     return build_genomic_resource_repository(
         {

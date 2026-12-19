@@ -960,6 +960,9 @@ def build_genomic_resource_repository(
 
     logger.info("GRR definition in use: %s", redact_definition(definition))
 
+    # The build reads the raw dict, not the validated model, so pydantic's
+    # coercion is lost: a quoted yaml "false" arrives as a str. Coerce a
+    # non-str keyword where the builder reads it, as _resolve_read_only does.
     definition_copy = copy.deepcopy(definition)
 
     repo_type = definition_copy.pop("type")

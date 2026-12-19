@@ -107,6 +107,9 @@ def reconfigure() -> None:
     """Load default config into dask."""
     global _deferred_error  # pylint: disable=global-statement
     filename = os.path.join(os.path.dirname(__file__), "named_cluster.yaml")
+    # ensure_file writes the user copy with every line commented out, so
+    # an untouched ~/.config/dask copy adds no keys: only a hand-edited
+    # file can carry an old cluster shape.
     dask.config.ensure_file(source=filename)
 
     with open(filename) as file:

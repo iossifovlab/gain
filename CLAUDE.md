@@ -13,7 +13,7 @@ GAIn (Genomic Annotation Infrastructure) is the annotation engine and genomic re
   - `grr/` — the short public import path for scripts and notebooks that use a GRR
   - `task_graph/` — DAG task orchestration; `dask/` — named cluster configuration
   - `templates/` — Jinja2 environment for the GRR info pages; `testing/` — study-import fixture modules; `utils/`
-- `core/tests/small/` (unit, the CI default) and `core/tests/integration/` (external services, long runtime); `core/tests/.test_grr/` is the http fixture tree
+- `core/tests/small/` (unit) and `core/tests/integration/` (external services, long runtime); CI runs all of `core/tests` except `integration/`; `core/tests/.test_grr/` is the http fixture tree
 - `web_api/` — `web_annotation` + `admin_panel` (Django); `web_ui/` — Angular; `web_e2e/` — Playwright against the deployed stack; `web_infra/` — compose files per host
 - `info_pages_e2e/` — Playwright for the GRR info pages' client-side JS, fully offline
 - `spliceai_annotator/`, `vep_annotator/`, `demo_annotator/` — Docker-based annotator plugins
@@ -68,7 +68,14 @@ cd core && pytest -v -n 10 tests/                       # everything, parallel
 - Architecture tests in `core/tests/` use `pytestarch` to enforce the package's internal structure.
 
   Layering across repos is `gain ← gpf ← gpf_web`. `gain` must not import from `gpf` or `gpf_web`. `test_gain_core_does_not_import_from_gpf_core` in `core/tests/test_architecture.py` checks the `gpf` part. The import-linter contract `gain-imports-no-gpf` in `core/.importlinter` forbids both `gpf` and `gpf_web`, and `test_the_import_linter_contracts_are_kept` runs it. A change that needs both repos lands in `gain` first, and `gpf` consumes it after that.
+
+  `_imported_names` in `core/tests/test_architecture.py` counts every string constant as an import, docstrings included. A docstring that spells a dotted `gain.` module path can fail a layering rule, so write bare module names in the prose of a fenced module.
 - Backend text that the `web_e2e` specs pin is checked without the stack by `web_api/web_annotation/tests/test_e2e_backend_pins.py`. Rewording a registered message, or adding a sentence-shaped pin it cannot render, fails the `web_api` suite naming the spec: fix spec and backend in the same PR. The module docstring and `web_e2e/README.md` say how to register or allow-list a pin.
+- `tests/small` is not the whole fast suite. The top-level `core/tests/test_*.py` hold repo-wide fences that the linters miss, for example that every module uses `from gain import logging`. CI's `core` cell runs `core/tests` with `-n 5 --enable-http-testing --enable-s3-testing --ignore=tests/integration` (`ci/cells.groovy`), so before a PR run `cd core && uv run --no-sync pytest -n 10 tests --ignore=tests/integration` with the fixture stack up.
+- A change to `core/gain/annotation/` (the annotator base, `Attribute`, the aggregators) can break the annotator plugins, each a CI cell of its own. Also run `uv run --no-sync pytest -q spliceai_annotator/tests -m "not integration"`, `demo_annotator/demo_annotator/tests` and `vep_annotator/vep_annotator/tests`. Run the suites one at a time: a `uv run` without `--no-sync` re-syncs the shared `.venv` and breaks a suite that runs in it.
+- Some tests read production source with `inspect.getsource` (`test_fsspec_protocol_rebuild.py`, `test_gene_scores_impl.py`). Do not edit a source file while a suite runs: a shifted line gives a false failure.
+- Each project's CI image copies only its own project and the files that its Dockerfile names. A test that reads a file outside them fails in CI, and a test that globs for one passes on nothing. A test that reads a `Jenkinsfile*` or another Dockerfile skips when the file is missing, as `test_crap_gate.py` does; prove it by a run from a checkout. `gain-conda-integration` runs `core/tests/small` from `/testbed`, which holds only the paths that `core/conda-integration/Dockerfile` copies: a new small test that reads another repo file needs a `COPY` line there. A system dependency of `gain-core` goes in every project Dockerfile.
+- CI runs pytest as root, and root ignores permission bits, so a test that provokes an error with `chmod` does not raise in CI. Inject the failure at a code seam, or skip on `os.geteuid() == 0` as `tests/small/test_ignore_comments.py` does.
 </important>
 
 <important if="you are writing a test that needs a genomic resource or a GRR fixture">
@@ -80,6 +87,9 @@ Where a builder exists for the resource type, use the fluent builders of the `ga
 - Every builder carries the resource `meta:` block via `MetaMixin` (`testing/resource_meta.py`): `with_meta(summary=…, description=…)` accumulates, `with_labels(**labels)` replaces, omit both and no `meta:` key is emitted. A new builder inherits `MetaMixin` and either appends `self.render_meta()` to the config it renders or calls `self.append_meta_into(resource_dir)` after a `setup_*` helper wrote the config.
 - Builders are immutable frozen dataclasses (every `with_*` returns a new builder), and the authored data header is the only description of the columns: the emitted `table:` block names none, and tabix's index columns are derived from the header. That is why "same data, two backends" is a fact and why a hand-written yaml plus an explicit `seq_col=` states the table twice and can drift. `with_header_mode("none"/"list")` realizes a headerless file and still derives everything from the one authored header; `with_missing_header_mode()` deliberately builds the gain#364 misconfiguration. The table-score builders' `with_position_column("chrom"/"pos_begin"/"pos_end", column_name=|column_index=)` is the sanctioned second description, for unusual column names and orders: it is the one declaration for that column, feeding the rendered `table:` entry, the tabix index columns and the header validation alike. `with_default_annotation([...])` emits the top-level `default_annotation:` list.
 - **Hand-rolled yaml is still the majority** in `core/tests` and is the correct answer where no builder knob fits; the `setup_*` helpers in `gain.genomic_resources.testing` (`setup_directories`, `setup_tabix`, `setup_vcf`, `setup_genome`, `convert_to_tab_separated`, …) are the layer the builders delegate to. Extending the builders is welcome; contorting a fixture to avoid yaml is not.
+- A changed class-level default of a builder (a `ClassVar` such as `SCORE_TYPE`) retypes every fixture that relied on it, and those tests stay green while they test something else. After such a change, grep the factory calls that set no `with_*` for that axis.
+- The in-memory backend returns the records at one position sorted by ref and alt; tabix returns them in file order. Write allele fixtures sorted by position, ref and alt, so both backends agree. `with pipeline:` does not open the annotators (`annotate()` opens them lazily), so a test that calls an annotator directly calls `pipeline.open()` first.
+- The statistics task graph writes files but does not re-manifest, so assert on the `statistics/` directory, not on `get_manifest()`. `build_filesystem_test_repository` re-manifests every resource, and a resource memoises its manifest: stage a stale manifest after the build with `resource.proto.save_manifest(resource, manifest)`.
 - Study-import fixtures (pedigrees, denovo/VCF studies): import the per-dataset modules under `gain.testing` (`t4c8_import`, `acgt_import`, `alla_import`, `foobar_import`), e.g. `from gain.testing.t4c8_import import setup_t4c8_grr`; the package `__init__` is empty.
 </important>
 
@@ -90,6 +100,8 @@ docker compose up -d
 ```
 
 Every image is public. `docker-compose.yaml` defines **s3** (RustFS, host port 29000, console `http://localhost:29001/rustfs/console/`, credentials `minioadmin/minioadmin`, bucket `test-bucket` created by the one-shot `s3-setup` service; found through `S3_HOST`, default `localhost:29000`; its LastModified precision differs between a listing and a HEAD like MinIO's, and the s3 timestamp tests depend on that, gain#1708) and **Apache httpd** (port 28080, serves `core/tests/.test_grr/` for `grr_http`; the fixture finds that directory relative to the `gain` package, which is the source tree only under an editable install, so a run against an installed `gain` sets `HTTP_GRR_DIR`, the way `HTTP_HOST` names the server; the conda-integration job does).
+
+The host ports come from `docker-compose.override.yaml`, so only one checkout's stack can publish them at a time: check with `docker compose port s3 9000`, and run `docker compose down` when done. In a fresh worktree, run `mkdir -p core/tests/.test_grr` before the first `up`, as CI does: Docker creates a missing bind-mount source as root, and the `grr_http` tests then fail with `PermissionError`. In CI the `[s3]` and `[http]` cases reach `s3:9000` and `apache:80` on the compose network; a red build where every failure is one of these cases failing to connect is a fixture-stack failure, so check that the `[file]` and `[inmemory]` cases passed and re-run the build.
 </important>
 
 <important if="you are changing the GRR info pages' client-side JavaScript or their templates">
@@ -98,8 +110,10 @@ pytest does not cover it (the CI image has no JS runtime). Generate the fixtures
 
 ```bash
 uv run python info_pages_e2e/generate_fixtures.py info_pages_e2e/fixtures
-cd info_pages_e2e && npm ci && npx playwright test
+cd info_pages_e2e && npm ci && npx playwright install chromium && npx playwright test
 ```
+
+`toHaveText` and `toContainText` read `textContent`, so they pass on a hidden element. For an element that ships hidden and must appear, also assert `toBeVisible()`.
 </important>
 
 <important if="you are about to commit, or want to predict the CI lint stage">
@@ -116,6 +130,10 @@ cd core && uv run --no-sync pylint --rcfile=../pylintrc gain ../scripts
 - The repo-root `scripts/` belongs to no project, so the `core` stage carries it. For the other projects run the package *and* `scripts` from the project directory. For `spliceai_annotator`, mypy checks `tests` too, as CI does (#2444): `cd spliceai_annotator && uv run --no-sync mypy spliceai_annotator scripts tests` and `uv run --no-sync pylint --rcfile=pylintrc spliceai_annotator scripts` (#1327).
 - cwd matters: `mypy gain` reads `gain` as a path and fails from the root, and without `--config-file ../mypy.ini` it silently falls back to defaults looser than CI's (there is no `core/mypy.ini`). `pylint gain` reads an installed module and works from either. Run mypy from the project directory specifically: elsewhere the package resolves to the installed distribution, which ships no `py.typed`, and reports `import-untyped`.
 - Pylint-only catch ruff and mypy miss: `C0103` on a module-level `UPPER_CASE` constant that is reassigned (e.g. in `try`/`except`); assign such constants once.
+- `web_api` has its own `mypy.ini` (the django-stubs plugin) and `pylintrc` (`pylint_django`), and CI uses both: `cd web_api && uv run --no-sync mypy --config-file mypy.ini web_annotation scripts` and `uv run --no-sync pylint --rcfile=pylintrc web_annotation scripts`. The root `../mypy.ini` reports Django errors that CI never sees.
+- Judge a lint run by its exit status and its message lines, not by pylint's score: one finding still prints `rated at 10.00/10`, and `| tail` hides both. CI publishes lint findings as JUnit cases, so a finding shows in Jenkins as a failed test of class `pylint`. A `# pylint: disable=` pragma reads everything after `=` as message names: put the reason on the line above.
+- To learn whether a suppression is live, delete it and run the project's own `ruff check`. `--isolated` drops `ruff.toml`, which sets `preview = true`, and reports live suppressions as dead; `ruff check --fix --select RUF100` deletes every suppression in the tree.
+- `core/gain/genomic_resources/repository.py` and `core/tests/small/genomic_resources/test_repository_helpers.py` have CRLF line endings. A `read_text`/`write_text` round-trip rewrites every line, and a `sed` regex anchored with `$` matches nothing there and still exits 0. Check `git diff --stat` for a whole-file rewrite before you commit.
 - Install the hooks with `cp pre-commit pre-push .git/hooks/`. pre-commit runs `ruff check` on staged `.py` files only, at the version `uv.lock` pins (via `uvx`, no venv needed). An installed hook changes only after you copy it into `.git/hooks/` again. pre-push runs ruff over the **whole tree** at the version `uv.lock` pins (via `uvx`, no venv needed) and refuses the push on any finding; it is ruff only, so pylint's whole-tree invariants (the module line cap below) stay yours to re-check.
 </important>
 
@@ -134,6 +152,9 @@ cp pre-commit pre-push "$(git rev-parse --git-path hooks)/"
 - If the hooks are already installed, skip the `cp`. The `cp` replaces the hooks of every checkout of the clone with the copies of the current branch.
 - Check the pytest version: `uv run --no-sync pytest --version` must print the version of `pytest` in `uv.lock`. If it does not, run the `uv sync` command again.
 - Do not reuse the `.venv` of the main checkout. Its editable install points at the main checkout, not at the worktree.
+- Each `uv sync` is exact: it removes the groups and extras that it does not name. `uv sync --group docs` drops pytest and the linters, and `uv sync --package gain-web-api --group dev` drops the dev group of `core`. When a branch touches both packages, run `uv sync --package gain-core --package gain-web-api --group dev`. Never re-sync while a test run uses the venv.
+- An editable install reads its entry points from `entry_points.txt`, which only `uv sync` rewrites. After a pull or an edit that changes `[project.entry-points.*]` or moves an annotator module, sync again: a stale entry fails every annotator of the group, and `annotate_vcf -j 2` fails with `ModuleNotFoundError` while `-j 1` works.
+- The root `.gitignore` ignores `VERSION` and `BUILD` at any depth, so `git add` skips a file of that name with no error.
 - Run the pytest commands of the blocks above with the venv of the worktree. Prefix each `pytest` with `uv run --no-sync`, for example `cd core && uv run --no-sync pytest tests/small -q`. Or run `source ../.venv/bin/activate` in `core/` first. The commands of the lint block already carry the prefix.
 
 To check that the setup is complete, run the info-pages tests. They fail when the mini-GRR submodule is not checked out:
@@ -164,21 +185,27 @@ uv run --directory gain habit-hooks --all # from the directory that contains the
 <important if="you are adding or editing a ruff suppression, or touching a module near pylint's 1500-line cap">
 
 - Spell suppressions `# ruff: ignore[rule-name]` with the rule *name* (`unused-method-argument`, not `ARG002`). Ruff 0.16 deprecated the `# noqa` spelling and rule codes in `ruff.toml` selectors; the tree was converted in one pass, and CI flags a new old-style comment. The old code is kept in a trailing comment beside each `ruff.toml` entry for grepping.
-- Ruff parses the literal directive text wherever it appears in a comment, so prose *mentioning* one emits an "Invalid directive" warning: write "the E402 directive". Ruff's fixer drops a trailing suppression when it reformats the statement under it (`web_api/web_annotation/asgi.py` bit us). `ruff --fix` on a `noqa-comments` finding can push the line past pylint's `max-line-length=79`, because names are longer than codes and pylint does not exempt suppression comments (#1108); split the signature and put the suppression on the argument's own line, as `genomic_context_cli.py` and `basic_resource_impl.py` do.
+- Ruff parses the literal directive text wherever it appears in a comment, so prose *mentioning* one emits an "Invalid directive" warning: write "the E402 directive". Ruff's fixer drops a trailing suppression when it reformats the statement under it (`web_api/web_annotation/asgi.py` bit us).
 - **One module sits at exactly the 1500-line cap**: *any* added line, a comment included, turns the build UNSTABLE on `C0302`. `web_api/web_annotation/models.py` no longer does: the quota models moved to `web_annotation/quota_models.py` and `models` re-exports them. `# ruff: ignore[rule] -- why` keeps a suppression's reason at zero added lines. Anything that needs the space wants a module split or a deliberate `# pylint: disable=too-many-lines` (precedent: `genomic_resources/histogram.py`).
+</important>
+
+<important if="you are changing a public function, method or record of gain">
+
+Sweep for callers with `git grep` from the repo root, with no path filter: the plugins, `scripts/` and fixture builders such as `spliceai_annotator/tests/corpus/build_corpus.py` call `gain` too, and CI never runs that builder. Other iossifovlab repos also call the public API, for example benchmark and demo scripts: run `gh search code --owner iossifovlab "<name>"`, and run the same query for a name that you know exists, because `gh search code` prints nothing on an auth or syntax error. Name each break of an outside caller in the PR body.
+</important>
+
+<important if="you are reading the CRAP report or planning a change against the CRAP gate">
+
+The Cov% column of `crap.txt` is branch coverage, not line coverage: crapper scores each function from the `BRDA` arcs of the `--cov-branch` LCOV report, and the arcs of a nested function count in the function around it. A function at 100% of its lines can still miss an arc, so count the arcs with `pytest --cov-branch --cov-report=lcov`.
+</important>
+
+<important if="you are running ng update or a major Angular bump in web_ui">
+
+`ng update --migrate-only` runs prettier on each file that a migration changes, and `web_ui/.prettierrc.json` forces `"parser": "angular"`, which mangles every migrated `.ts` file. For the run, replace the file with `{"requirePragma": true}`, then restore it. Check the `engines` of `@angular/build` and `@angular/cli` against the Node image of `web_ui/Dockerfile`, `web_ui/Dockerfile.production` and the `Jenkinsfile`.
 </important>
 
 <important if="you are rebasing, merging, or deleting a branch">
 
-- **Merge only when the PR is up to date with `master` and its branch build is green on that tip.** `gh pr view <n> --json mergeStateStatus` saying `BEHIND` means update the branch, push, and wait for the *new* build: GitHub replays the branch onto the current `master`, Jenkins built the PR's *head*, so a behind-master PR lands a tree nobody built, and the whole-tree lint invariants are what a clean-looking replay breaks (#1108: eight commits behind, check green, `master` UNSTABLE on two files the branch never touched). `master` is not protected (#1437), so this is a rule, not a button.
-  - **Exception: a PR that changes only `.md` files.** Run `gh pr diff <n> --name-only`. If each changed file ends in `.md`, merge the PR when it is `BEHIND`. The PR needs no update of the branch and no green build, neither of its head nor of a rebuild: no Jenkins stage checks a Markdown file outside `docs/source/`. The exception does not cover these files:
-    - `web_api/web_annotation/about.md`. The web API reads it at runtime, in `web_api/web_annotation/views.py`.
-    - `core/README.md`. `core/pyproject.toml` names it as the package readme, and the Dockerfiles copy it.
-    - Each `.md` file under a wheel package directory: `core/gain/`, `web_api/web_annotation/`, `spliceai_annotator/spliceai_annotator/`, `vep_annotator/vep_annotator/` and `demo_annotator/demo_annotator/`. Each wheel ships its whole package directory (`packages = ` in the `pyproject.toml` of the project).
-    - Each `.md` file under `docs/source/`, and each `.md` file that a page under `docs/source/` includes. `myst_parser` makes `sphinx-build -W` read that Markdown, the same as a `.rst` file.
-    - Each `.rst` file. One docutils warning fails `sphinx-build -W` in the `Build docs` stage, so a PR with one or more `.rst` files follows the full merge rule.
-
-    A PR that changes one of these files follows the full merge rule.
 - After **every** rebase of a repo-wide mechanical sweep (ruff bump, suppression conversion, line-cap work) re-run the tool over the **entire tree**, not the commit's file list: the file that breaks is one the branch did not touch (#928, #1007). The pre-push hook does the ruff half.
 - **Merge without `--delete-branch`.** The branch-scoped downstream jobs (`gain-web-e2e`, `gain-core-integration`, `gain-conda-integration`, `gain-spliceai-integration`) are triggered from the root `Jenkinsfile`'s last stages with `wait: false` and resolve the branch at their own start, minutes later; `gain-web-e2e` also loads its pipeline definition from the branch (#272), so a branch deleted at merge time gives a ~1s red build that ran nothing (#489). `delete_branch_on_merge` is deliberately **false** on `iossifovlab/gain`; leave it. Do not prune merged branches by hand: `/land-pr` deletes the branch after the downstream jobs finish, by the rule in the next section.
 
@@ -198,6 +225,11 @@ fallback-minutes: 30
 <important if="you are editing anything under docs/ or a docstring under core/gain">
 
 The Sphinx build pulls an auto-generated module tree from `core/gain` and runs `sphinx-build -W`: any warning or docutils error, including one from a docstring, fails `build_docs.sh` and turns the branch red (#1220). `Build docs` runs on every branch, `Deploy docs` on master only. Pre-move history lives in `iossifovlab/gpf_documentation`.
+
+- The root defines only the `docs` group and each member defines its own `dev`, so `uv sync --group dev --group docs` fails. To get both, run `uv sync --all-packages --group dev --group docs`.
+- A green `-W` build does not prove a page renders right. A docstring continuation line de-indented flush with the field names renders as a phantom field, and a `:class:` or `:meth:` role that does not resolve, for example an unqualified name of another module, renders as plain code; neither warns. Qualify the role (`~gain.annotation.annotator_base.AnnotatorBase`) and check the rendered page in `docs/build/html/`.
+- An inline literal glued to a letter (``` ``chdir``s ```) fails the build, but docutils reports it at the first line of the paragraph, so read the whole paragraph.
+- `docs/source/conf.py` drops the facade-path anchors of re-exported classes. An explicit `.. autoclass::` on a curated page still registers the anchor at the dotted path that it names, facade form included.
 
 ```bash
 uv sync --group docs

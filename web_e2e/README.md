@@ -31,6 +31,12 @@ The root `Jenkinsfile` triggers `gain-web-e2e` on every branch but does
 not wait for it, so a red e2e run does not fail the parent build — read
 the job itself.
 
+The job keeps its last 20 builds across all branches, so fetch the
+artifacts of a flaky run at once. `reports/web_e2e/compose.log`
+interleaves the frontend Apache log with daphne's access log: an Apache
+proxy timeout there marks a request the backend never answered. The
+Playwright trace covers only the retry attempt (`trace: 'on-first-retry'`).
+
 ## Text the specs pin
 
 A `toContainText` / `toHaveText` / `getByText` literal that repeats a

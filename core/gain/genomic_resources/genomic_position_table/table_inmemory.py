@@ -177,6 +177,9 @@ class InmemoryGenomicPositionTable(GenomicPositionTable):
             self.records_by_chr = _parse_records_by_chrom(parser, raw_rows)
         return self
 
+    # Each row loop carries its own try: a translating generator over the
+    # shared stream (`yield from`, which ruff and pylint both suggest)
+    # closes the file when the header loop breaks, and the row loop dies.
     def _read_header(
         self, stream: IO, clmn_sep: str | None, strip_chars: str,
     ) -> tuple[str, ...]:

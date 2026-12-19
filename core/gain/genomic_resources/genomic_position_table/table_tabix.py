@@ -90,6 +90,9 @@ class TabixGenomicPositionTable(GenomicPositionTable):
     # NOT inherited in spirit by the VCF backend, which sets it back to False.
     supports_value_arrays: ClassVar[bool] = True
 
+    # The statistics scan never buffers: its regions are far wider than
+    # this, and the bulk read calls pysam directly. A non-buffering table
+    # for statistics was measured and buys nothing.
     BUFFER_MAXSIZE: int = 20_000
 
     def __init__(

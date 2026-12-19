@@ -163,6 +163,9 @@ def build_bigwig_parser() -> BigWigParser:
     return parse
 
 
+# A bigWig stores float32: 0.001 reads back as 0.0010000000474974513,
+# not the source decimal. A check that compares a bigWig with its tabix
+# twin needs a tolerance of ~1e-6, not 1e-9.
 class BigWigTable(GenomicPositionTable):
     """bigWig format implementation of the genomic position table.
 

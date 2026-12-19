@@ -524,6 +524,9 @@ class Attribute:
         return self._documentation
 
 
+# Refusals interpolate an info as f"The {info} ...", and the generated
+# repr spells every field, parameters included. A test that asserts a
+# substring of such a message can match the inputs: assert whole clauses.
 @dataclass(init=False, eq=False)
 class AnnotatorInfo:
     """Defines annotator configuration."""

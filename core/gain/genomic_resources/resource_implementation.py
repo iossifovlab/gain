@@ -663,6 +663,9 @@ class InfoImplementationMixin:
 
     resource: GenomicResource
     template_name: ClassVar[str] = "base_implementation.jinja"
+    # An empty sheet: a page-versus-description style test on a basic
+    # resource cannot fail here. Score sheets add their own `table` rules,
+    # so render a score page too.
     styles_template_name: ClassVar[str] = "base_implementation_styles.jinja"
 
     def _get_template_data(self) -> dict:

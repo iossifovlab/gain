@@ -209,6 +209,9 @@ def _statistics_not_built(
     for res in resources:
         try:
             impl = build_resource_implementation(res)
+            # This logs the id for ANY failure: a test of a task's own report
+            # must assert the reason on the "grr_manage" logger, with -j 1
+            # (other executors fork, so caplog sees nothing).
             if _read_stats_hash(proto, impl) != impl.calc_statistics_hash():
                 logger.error(
                     "statistics of <%s> were not built", res.resource_id)

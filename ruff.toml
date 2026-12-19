@@ -103,6 +103,8 @@ ignore = [
     "async-function-with-timeout",         # ASYNC109
 ]
 fixable = ["ALL"]
+# preview also arms the rule-name suppression comments of the tree:
+# without it each one is inert and its finding comes back (ruff 0.16).
 preview = true
 
 [lint.per-file-ignores]
@@ -131,6 +133,9 @@ preview = true
     # can drift.
     "float-equality-comparison",           # RUF069
 ]
+# SLF is withheld from conftest.py on purpose. A fixture a whole package
+# needs gets a public seam in production code (`gain.templates.reset_caches`)
+# instead of private access; a one-module fixture stays in that test module.
 "conftest.py" = [
     "D",
     "assert",                              # S101
