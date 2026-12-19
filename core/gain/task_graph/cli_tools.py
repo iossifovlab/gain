@@ -26,6 +26,14 @@ class TaskGraphCli:
     :meth:`process_graph` with its task graph and the parsed arguments as
     keywords. The page :doc:`/running_in_parallel` describes the options
     for the user.
+
+    A standalone script that runs a task graph on dask has two traps. Dask
+    pickles a task function by reference, and the workers do not have the
+    script's directory on ``sys.path``, so a function from a sibling module
+    fails to import there: call ``cloudpickle.register_pickle_by_value`` on
+    that module before :meth:`process_graph`. The workers get no
+    environment variables from the driver, so pass the values a task needs
+    in its arguments.
     """
 
     @staticmethod
@@ -47,7 +55,9 @@ class TaskGraphCli:
         - ``-N`` adds ``dask_cluster_name``.
         - ``-c`` adds ``dask_cluster_config_file``.
         - ``--task-log-dir`` adds ``task_log_dir``.
-        - The optional command adds ``command``.
+        - The optional command adds ``command``. It is a positional
+          argument, so an optional positional of the tool itself takes
+          ``list`` or ``status`` from it: give the tool's value an option.
         - ``-t`` adds ``task_ids``.
         - ``--keep-going`` adds ``keep_going``.
         - ``--fork-tasks`` adds ``fork_tasks``.

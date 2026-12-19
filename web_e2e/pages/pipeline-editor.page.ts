@@ -174,7 +174,14 @@ export class PipelineEditor {
     this.cancelDeleteButton = page.locator('#cancel-delete');
   }
 
-  /** Wait until the pipeline editor has finished loading a pipeline. */
+  /**
+   * Wait until the pipeline editor has finished loading a pipeline.
+   *
+   * `.loaded-editor` reflects the pipeline's status only, not that the
+   * Monaco editor exists. A text change made before Monaco starts never
+   * reaches validation (gain#693), so a spec that edits the text must not
+   * take this wait as "the editor is ready".
+   */
   public static async waitForLoaded(page: Page): Promise<void> {
     await waitForLoadedEditor(page);
   }

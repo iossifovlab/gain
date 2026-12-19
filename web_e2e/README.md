@@ -37,6 +37,24 @@ interleaves the frontend Apache log with daphne's access log: an Apache
 proxy timeout there marks a request the backend never answered. The
 Playwright trace covers only the retry attempt (`trace: 'on-first-retry'`).
 
+Before you read a red build as a regression:
+
+- A build far shorter than the usual 5 to 9 minutes with no test results
+  ran nothing, for example after a `docker tag` race on the agent. Re-run
+  it; do not bisect the merge under it.
+- Some specs create failed jobs on purpose, for example with invalid
+  input, and many anonymous jobs from one IP hit the daily job limit. A
+  backend `ERROR` line or a 403 is evidence only for the spec that failed.
+- Reproduce a flake at `--workers=4`, the CI setting of
+  `playwright.config.ts`: some flakes do not show at 1 or 2 workers.
+- To reproduce a CI run locally, use the images the build ran:
+  `registry.seqpipe.org/gain-web-api:N` and `gain-web-ui:N`, where `N` is
+  the `UPSTREAM_BUILD` parameter, the number of the gain build, not of the
+  e2e build. Export them as `BACKEND_IMAGE` and `FRONTEND_IMAGE`, set
+  `GRR_ROOT` to the grr-sync root that `web_infra/compose-jenkins.yaml`
+  requires, and run compose with your own `-p` project name, so you do not
+  collide with the CI stacks on a shared agent.
+
 ## Text the specs pin
 
 A `toContainText` / `toHaveText` / `getByText` literal that repeats a
