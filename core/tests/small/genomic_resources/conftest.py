@@ -170,6 +170,9 @@ def s3_enabled(request: pytest.FixtureRequest) -> None:
 RunInThreads = Callable[..., tuple[list[Any], list[BaseException]]]
 
 
+# This does not catch a check-then-act race on a memo: 8 threads x 25
+# rounds pass against unfixed code (gain#458). For that, swap the lock
+# for a one-shot wrapper whose __exit__ fires the racing call.
 @pytest.fixture
 def run_in_threads() -> RunInThreads:
     """Run a callable concurrently in several threads, starts aligned.
@@ -984,6 +987,9 @@ def drawn(monkeypatch: pytest.MonkeyPatch) -> list:
 GOLDEN_UPDATE_ENV = "GAIN_UPDATE_GOLDEN"
 
 
+# Pin an info page by the <h2> section a statistic renders into, never the
+# whole page: the Files table carries htslib's bgzip/tabix md5s and every
+# page inlines the shared CSS, so a whole-page golden goes red for others.
 def assert_golden(golden_path: pathlib.Path, actual: str, *, what: str) -> None:
     """Compare ``actual`` byte-for-byte with a checked-in golden file.
 

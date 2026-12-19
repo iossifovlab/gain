@@ -213,6 +213,9 @@ class TaskGraphExecutorBase(TaskGraphExecutor):
             # Through the task's own handler, so the failure is in its
             # task log; the exception is still the task's result.
             task_logger.exception("task <%s> failed", task_id)
+            # The kept exception pins the task's frames: a generator that
+            # holds a resource open there stays open as long as this result
+            # lives. Close such generators at the call site.
             result = exp
 
         elapsed = time.time() - start

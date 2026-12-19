@@ -86,6 +86,12 @@ def fold_own_values(
     return result
 
 
+# Not every subclass defers resource I/O to open(): the gene score and
+# gene set annotators read resource files while they are built. A cache
+# or download argument must count those build-time reads too.
+# Subclassed outside core too: spliceai_annotator, vep_annotator,
+# demo_annotator and docs/source/files/adapter.py. Grep the whole repo
+# before changing a hook; each plugin runs its own mypy in CI.
 class AnnotatorBase(Annotator):
     """Base implementation of the `Annotator` class.
 

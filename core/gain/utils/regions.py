@@ -183,6 +183,9 @@ class Region:
 
         return BedRegion(self.chrom, self.start, self.stop)
 
+    # With no start this prints the chrom alone, so Region("1", None, 50)
+    # reads as the whole contig, and __hash__ (of str) collides with it.
+    # Print (chrom, start, stop) when probing; compare Regions with ==.
     def __repr__(self) -> str:
         if self.start is None:
             return self.chrom

@@ -463,6 +463,8 @@ class GenomicResourceCachedRepo(GenomicResourceRepo):
         # The query is evaluated by the child, on the remote resource,
         # before the cache wrapping: both carry the same id and the same
         # labels, and the remote is what the child already has in hand.
+        # Unlike get_all_resources, no _memo_lock here: a concurrency test
+        # of this repository drives search_resources (gain#513).
         return _map_relaying_skips(
             self.child.search_resources(
                 search_term, resource_type, resource_query),
@@ -931,6 +933,9 @@ def _enumerate_resource_files(
         ]
 
     impl = impl_builder(resource)
+    # The implementation's files, not the resource class's (LiftoverChain
+    # has its own `files`): a type whose implementation keeps the default
+    # set() pre-fetches only its genomic_resource.yaml.
     return ["genomic_resource.yaml", *impl.files]
 
 

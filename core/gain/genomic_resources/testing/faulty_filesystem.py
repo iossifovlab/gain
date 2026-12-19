@@ -159,6 +159,9 @@ def corrupt_same_length(data: Any) -> Any:
     return "".join(chr((ord(char) + 1) % 128) for char in data)
 
 
+# Never inject a MagicMock as a protocol's filesystem: its read() is always
+# truthy, so every read-until-empty loop (yaml's encoding sniffer) never ends
+# and eats memory until the host OOMs. Script faults on this class instead.
 class FaultyFileSystem(fsspec.AbstractFileSystem):
     """An ``AbstractFileSystem`` that delegates, and fails where told to.
 

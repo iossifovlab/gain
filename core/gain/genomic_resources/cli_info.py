@@ -141,6 +141,9 @@ def _run_repo_info_command(
     ``render_all_pages`` is ``True`` for ``repo-info``: the command renders
     every info page whatever its page fingerprint.
     """
+    # Every info and repair command reaches the statistics build here. Its
+    # tasks may run on dask workers, so a guard set only in this driver
+    # process does not reach them: carry it into the task.
     result = _run_repo_stats_command(
         repo, proto, resources,
         dry_run=dry_run, force=force, use_dvc=use_dvc,

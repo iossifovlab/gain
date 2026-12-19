@@ -35,6 +35,7 @@ markup still sorts. So generate them first, from the repository root:
 uv run python info_pages_e2e/generate_fixtures.py info_pages_e2e/fixtures
 cd info_pages_e2e
 npm ci
+npx playwright install chromium   # once per host, or every test fails
 npx playwright test
 ```
 

@@ -470,6 +470,9 @@ class GenomicPositionTable(abc.ABC):
             # so get_column_key can answer None with pos_end named in the
             # header -- which is the one way past the check above.
             if self.header and self.POS_END in self.header:
+                # 2 is right only when pos_end is the third column; any
+                # other header reads the wrong column here. The fix is
+                # header.index(POS_END), not deleting this branch.
                 self.pos_end_key = 2
             else:
                 self.pos_end_key = self.pos_begin_key

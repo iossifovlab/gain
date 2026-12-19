@@ -110,6 +110,8 @@ BIGWIG_DATA = """
 # three counts and the row spanning 20..29 contributes one.  Both facts are
 # visible in the histogram: a weight rule that span-weighted an allele record
 # would move the 0.25 bar by nine.  An explicit view range keeps the bins exact.
+# In-memory tables serve no value arrays, so this score takes only the
+# per-record scan: no golden pins allele statistics on the bulk path.
 ALLELE_DATA = """
     chrom  pos_begin  pos_end  reference  alternative  all_val
     chr1   10         10       A          G            0.25

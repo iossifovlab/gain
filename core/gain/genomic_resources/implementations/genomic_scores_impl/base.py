@@ -604,6 +604,9 @@ class GenomicScoreImplementation(ScoreImplementationBase):
         This hash is used to decide whether the resource statistics should be
         recomputed.
         """
+        # Plain JSON, not a digest: when grr_manage keeps reporting a stale
+        # hash, diff the stored statistics/stats_hash against this output;
+        # the key that differs names the cause.
         return json.dumps({
             "config": {
                 "histograms": [
