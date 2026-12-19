@@ -28,6 +28,10 @@ build:
 
 requirements:
   host:
+    # The build script pip-installs the wheel in the host env, so the host
+    # python row needs the cap of requires-python too. Without it the host
+    # env takes the newest conda-forge Python and pip refuses the wheel
+    # (gain#2097). Change the host and run rows of every recipe together.
     - python <3.15,>=3.12
     - pip
   run:
