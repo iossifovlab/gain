@@ -48,7 +48,8 @@ Before you read a red build as a regression:
 - Reproduce a flake at `--workers=4`, the CI setting of
   `playwright.config.ts`: some flakes do not show at 1 or 2 workers.
 - To reproduce a CI run locally, use the images the build ran:
-  `registry.seqpipe.org/gain-web-api:N` and `gain-web-ui:N`, where `N` is
+  `registry.seqpipe.org/gain-web-api:N` and
+  `registry.seqpipe.org/gain-web-ui:N`, where `N` is
   the `UPSTREAM_BUILD` parameter, the number of the gain build, not of the
   e2e build. Export them as `BACKEND_IMAGE` and `FRONTEND_IMAGE`, set
   `GRR_ROOT` to the grr-sync root that `web_infra/compose-jenkins.yaml`
