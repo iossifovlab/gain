@@ -14,7 +14,8 @@ import {
   ChangeDetectionStrategy
 } from '@angular/core';
 import {
-  debounceTime, filter, map, Observable, of, startWith, Subject, Subscription, switchMap, take, tap, timer
+  catchError, debounceTime, EMPTY, filter, map, Observable, of, startWith, Subject, Subscription, switchMap, take,
+  tap, timer
 } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
 import { JobsService } from '../job-creation/jobs.service';
@@ -67,6 +68,31 @@ function buildErrorOf(err: HttpErrorResponse): string | undefined {
     return body[0];
   }
   return undefined;
+}
+
+/** The text shown for a refused save whose body names no cause. */
+export const SAVE_ERROR_GENERIC = 'Could not save the pipeline.';
+
+/**
+ * The text to show for a refused save of a pipeline.
+ *
+ * The backend names the cause in the `reason` string of the body, or in
+ * the `errors` string for a config that does not parse. Any other answer
+ * gets the generic text, so the editor never shows a raw body or the
+ * `message` of the `HttpErrorResponse`.
+ */
+function saveErrorOf(err: unknown): string {
+  const body: unknown = err instanceof HttpErrorResponse ? err.error : null;
+  if (body !== null && typeof body === 'object') {
+    const { reason, errors } = body as { reason?: unknown; errors?: unknown };
+    if (typeof reason === 'string' && reason) {
+      return reason;
+    }
+    if (typeof errors === 'string' && errors) {
+      return errors;
+    }
+  }
+  return SAVE_ERROR_GENERIC;
 }
 
 /**
@@ -143,6 +169,12 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
   // the config -- kept apart from configError so the two never read as the
   // same thing to the user.
   public validationUnavailable = '';
+  // The cause of the last refused save, save-as or autosave. It is shown in
+  // the .error-message div with configError and loadError.
+  public saveError = '';
+  // Bumped when a save starts and when another pipeline is selected. A
+  // refusal shows only if no newer save or selection came after its save.
+  private saveGeneration = 0;
   public currentTemporaryPipelineError: string | undefined;
   public filteredPipelines: Pipeline[] = null;
   public dropdownControl = new FormControl<string>('');
@@ -699,6 +731,7 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
     }
     this.configError = '';
     this.validationUnavailable = '';
+    this.clearSaveError();
     // The text a pending validation was for is being replaced.
     this.validationPendingOnLoad = false;
     this.pipelineStateService.isConfigValid.set(true);
@@ -961,28 +994,57 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
 
     let savedName = '';
     let savedContent = '';
+    let generation = 0;
     newNameModalRef.afterClosed().pipe(
       switchMap((name: string) => {
         if (name) {
           savedName = name;
           savedContent = this.currentPipelineText;
+          generation = this.clearSaveError();
           return this.annotationPipelineService.savePipeline('', name, savedContent);
         }
         this.disableActions = false;
         return of(null);
       }),
-    ).subscribe((pipelineId: string) => {
-      if (!pipelineId) {
-        return;
-      }
-      const saved = new Pipeline(pipelineId, savedName, savedContent, 'user', 'loading');
-      const frames = new Map<string, PipelineNotification>();
-      this.saveAsFrames = frames;
-      this.getPipelines(pipelineId, false, savedPipelinePatch(saved, id => frames.get(id)));
+    ).subscribe({
+      next: (pipelineId: string) => {
+        if (!pipelineId) {
+          return;
+        }
+        const saved = new Pipeline(pipelineId, savedName, savedContent, 'user', 'loading');
+        const frames = new Map<string, PipelineNotification>();
+        this.saveAsFrames = frames;
+        this.getPipelines(pipelineId, false, savedPipelinePatch(saved, id => frames.get(id)));
+      },
+      error: (err: unknown) => this.onSaveRefused(err, generation),
     });
   }
 
+  /** Clear the shown save error, and return the new save generation. */
+  private clearSaveError(): number {
+    this.saveError = '';
+    this.saveGeneration += 1;
+    return this.saveGeneration;
+  }
+
+  /**
+   * Show why the backend refused the save of `generation`. A newer save or
+   * a newer pipeline selection hides the refusal of an older save.
+   */
+  private showSaveError(err: unknown, generation: number): void {
+    if (generation === this.saveGeneration) {
+      this.saveError = saveErrorOf(err);
+    }
+  }
+
+  /** Show why the backend refused a save, and enable the actions again. */
+  private onSaveRefused(err: unknown, generation: number): void {
+    this.showSaveError(err, generation);
+    this.disableActions = false;
+  }
+
   public autoSave(): Observable<string> {
+    const generation = this.clearSaveError();
     return this.annotationPipelineService.savePipeline(
       this.currentTemporaryPipelineId,
       '',
@@ -1000,7 +1062,13 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
           this.pipelineStateService.currentTemporaryPipelineStatus.set('loading');
           this.updateDownloadLink();
         }
-      })
+      }),
+      // The editor shows the cause, and the callers get no id: a wrapper
+      // must not annotate or create a job on a pipeline that is not saved.
+      catchError((err: unknown) => {
+        this.showSaveError(err, generation);
+        return EMPTY;
+      }),
     );
   }
 
@@ -1010,6 +1078,7 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
     }
 
     this.disableActions = true;
+    const generation = this.clearSaveError();
 
     const target = this.selectedPipeline;
     const savedContent = this.currentPipelineText;
@@ -1017,14 +1086,17 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
       target.id,
       target.name,
       savedContent,
-    ).subscribe((pipelineId: string) => {
-      if (!pipelineId) {
-        return;
-      }
-      const saved = new Pipeline(
-        pipelineId, target.name, savedContent, target.type, target.status, target.error,
-      );
-      this.getPipelines(pipelineId, false, savedPipelinePatch(saved));
+    ).subscribe({
+      next: (pipelineId: string) => {
+        if (!pipelineId) {
+          return;
+        }
+        const saved = new Pipeline(
+          pipelineId, target.name, savedContent, target.type, target.status, target.error,
+        );
+        this.getPipelines(pipelineId, false, savedPipelinePatch(saved));
+      },
+      error: (err: unknown) => this.onSaveRefused(err, generation),
     });
   }
 

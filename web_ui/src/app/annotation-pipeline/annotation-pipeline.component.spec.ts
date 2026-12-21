@@ -1,8 +1,12 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { AnnotationPipelineComponent, VALIDATE_DEBOUNCE_MS } from './annotation-pipeline.component';
+import {
+  AnnotationPipelineComponent, SAVE_ERROR_GENERIC, VALIDATE_DEBOUNCE_MS,
+} from './annotation-pipeline.component';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { BehaviorSubject, NEVER, Observable, of, Subject, throwError } from 'rxjs';
+import {
+  BehaviorSubject, config as rxjsConfig, NEVER, Observable, of, Subject, throwError,
+} from 'rxjs';
 import { JobCreationComponent } from '../job-creation/job-creation.component';
 import { FileContent } from '../job-creation/jobs';
 import { JobsService } from '../job-creation/jobs.service';
@@ -11,7 +15,7 @@ import { UserData } from '../users';
 import { UsersService } from '../users.service';
 import { MatDialog, MatDialogConfig, MatDialogRef } from '@angular/material/dialog';
 import { AnnotationPipelineService } from '../annotation-pipeline.service';
-import { ElementRef, TemplateRef } from '@angular/core';
+import { ElementRef, ErrorHandler, TemplateRef } from '@angular/core';
 import { provideMonacoEditor } from 'ngx-monaco-editor-v2';
 import { By } from '@angular/platform-browser';
 import { SocketNotificationsService } from '../socket-notifications/socket-notifications.service';
@@ -2821,5 +2825,191 @@ describe('AnnotationPipelineComponent', () => {
     expect(pipelineStateService.pipelines()).toBe(serverPipelines);
     expect(component.selectedPipeline).toBe(serverPipelines[3]);
     expect(component.isPipelineChanged()).toBe(false);
+  });
+
+  describe('a refused save (#2753)', () => {
+    const tooLong = 'Pipeline config path is too long! Use a shorter name.';
+
+    function refusal(status: number, body: unknown): Observable<string> {
+      return throwError(() => new HttpErrorResponse({
+        status: status, error: body, url: '/api/pipelines/user',
+      }));
+    }
+
+    function errorMessageText(): string {
+      fixture.detectChanges();
+      const element = (fixture.nativeElement as HTMLElement).querySelector('.error-message');
+      return element?.textContent ?? '';
+    }
+
+    it('shows the reason of a refused save-as and enables the actions again', () => {
+      startOnLoadedList('id3');
+      component.currentPipelineText = 'edited';
+      vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('new name'));
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline')
+        .mockReturnValueOnce(refusal(400, {reason: tooLong}));
+
+      component.saveAs();
+
+      expect(errorMessageText()).toContain(tooLong);
+      expect(component.disableActions).toBe(false);
+    });
+
+    it('shows the reason of a refused save and enables the actions again', () => {
+      startOnLoadedList('id3');
+      component.currentPipelineText = 'edited';
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline')
+        .mockReturnValueOnce(refusal(400, {reason: tooLong}));
+
+      component.save();
+
+      expect(errorMessageText()).toContain(tooLong);
+      expect(component.disableActions).toBe(false);
+    });
+
+    it('shows the reason of a refused autosave, and completes the autosave with no value', () => {
+      startOnLoadedList('id1');
+      component.currentPipelineText = 'edited';
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline')
+        .mockReturnValueOnce(refusal(400, {reason: tooLong}));
+      const next = vi.fn();
+      const error = vi.fn();
+      const complete = vi.fn();
+
+      component.autoSave().subscribe({next: next, error: error, complete: complete});
+
+      expect(errorMessageText()).toContain(tooLong);
+      expect(next).not.toHaveBeenCalled();
+      expect(error).not.toHaveBeenCalled();
+      expect(complete).toHaveBeenCalledExactlyOnceWith();
+    });
+
+    it('shows the errors string of a config that does not parse', () => {
+      startOnLoadedList('id3');
+      component.currentPipelineText = 'edited';
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline')
+        .mockReturnValueOnce(refusal(400, {errors: 'Invalid configuration'}));
+
+      component.save();
+
+      expect(errorMessageText()).toContain('Invalid configuration');
+    });
+
+    it('shows the generic text, not the raw body, for an answer that names no cause', () => {
+      startOnLoadedList('id3');
+      component.currentPipelineText = 'edited';
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline')
+        .mockReturnValueOnce(refusal(500, '<html>Internal Server Error</html>'));
+
+      component.save();
+
+      const text = errorMessageText();
+      expect(text).toContain(SAVE_ERROR_GENERIC);
+      expect(text).not.toContain('Internal Server Error');
+      expect(text).not.toContain('Http failure response');
+    });
+
+    // In the app, the zone hands an error that no subscriber handled to the
+    // ErrorHandler. The test bed has no such route, so the test routes the
+    // RxJS hook for such an error to a spy ErrorHandler.
+    it('does not pass a refused save, save-as or autosave to the ErrorHandler', async() => {
+      const handleError = vi.fn();
+      const errorHandler: ErrorHandler = { handleError: handleError };
+      const previousHook = rxjsConfig.onUnhandledError;
+      rxjsConfig.onUnhandledError = (err: unknown): void => errorHandler.handleError(err);
+      onTestFinished(() => {
+        rxjsConfig.onUnhandledError = previousHook;
+      });
+      startOnLoadedList('id3');
+      component.pipelinesLoaded = true;
+      const savePipeline = vi.spyOn(annotationPipelineServiceMock, 'savePipeline')
+        .mockReturnValueOnce(refusal(400, {reason: tooLong}))
+        .mockReturnValueOnce(refusal(400, {reason: tooLong}))
+        .mockReturnValueOnce(refusal(400, {reason: tooLong}));
+      vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('new name'));
+
+      component.currentPipelineText = 'edited';
+      component.saveAs();
+      component.save();
+      component.isConfigValid();
+      await new Promise(resolve => setTimeout(resolve));
+
+      expect(savePipeline).toHaveBeenCalledTimes(3);
+      // The monaco editor of each fixture also fails in the test bed and
+      // reaches the hook, so the test counts only the refused saves.
+      const refusals = handleError.mock.calls.filter(([err]) => err instanceof HttpErrorResponse);
+      expect(refusals).toStrictEqual([]);
+    });
+
+    /** Show the reason of a refused save of the selected user pipeline. */
+    function showRefusedSave(): void {
+      startOnLoadedList('id3');
+      component.currentPipelineText = 'edited';
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline')
+        .mockReturnValueOnce(refusal(400, {reason: tooLong}));
+      component.save();
+      expect(errorMessageText()).toContain(tooLong);
+    }
+
+    it('clears the save error when the next save starts', () => {
+      showRefusedSave();
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(NEVER);
+
+      component.save();
+
+      expect(errorMessageText()).not.toContain(tooLong);
+    });
+
+    it('clears the save error when the next save-as starts', () => {
+      showRefusedSave();
+      vi.spyOn(mockMatDialogRef, 'afterClosed').mockReturnValueOnce(of('new name'));
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(NEVER);
+
+      component.saveAs();
+
+      expect(errorMessageText()).not.toContain(tooLong);
+    });
+
+    it('clears the save error when the next autosave starts', () => {
+      showRefusedSave();
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(NEVER);
+
+      component.autoSave().subscribe();
+
+      expect(errorMessageText()).not.toContain(tooLong);
+    });
+
+    it('clears the save error when the user selects another pipeline', () => {
+      showRefusedSave();
+
+      component.onPipelineClick(component.pipelines[0]);
+
+      expect(errorMessageText()).not.toContain(tooLong);
+    });
+
+    it('does not show the late refusal of a save after the user selects another pipeline', () => {
+      startOnLoadedList('id3');
+      component.currentPipelineText = 'edited';
+      const answer = new Subject<string>();
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(answer);
+      component.save();
+      component.onPipelineClick(component.pipelines[0]);
+
+      answer.error(new HttpErrorResponse({
+        status: 400, error: {reason: tooLong}, url: '/api/pipelines/user',
+      }));
+
+      expect(errorMessageText()).not.toContain(tooLong);
+      expect(component.disableActions).toBe(false);
+    });
+
+    it('clears the save error after a successful save', () => {
+      showRefusedSave();
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('id3'));
+
+      component.save();
+
+      expect(errorMessageText()).not.toContain(tooLong);
+    });
   });
 });

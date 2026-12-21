@@ -115,8 +115,8 @@
       >
     </div>
   </div>
-  @if(configError || loadError) {
-  <div class="error-message">{{ configError || loadError }}</div>
+  @if(configError || saveError || loadError) {
+  <div class="error-message">{{ configError || saveError || loadError }}</div>
   }
   <!-- The validation request failed, which says nothing about the config.
        Its own element and its own colour so it cannot be mistaken for the
