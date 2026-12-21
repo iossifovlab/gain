@@ -25,9 +25,16 @@ separated by tabs:
 The key of a console error is the first line of its message, which
 Bombadil joins from the arguments of the call with spaces. The key of
 an uncaught exception or of an unhandled rejection is the first line
-of its message. The key of a violation of any other property is the
-name of the property. A violation of a default error property with no
-error in its snapshots also gets the name of the property as its key.
+of its message. The key of a server error of ``noServerErrors`` is
+``noServerErrors``, the status and the path of the URL, separated by
+single spaces, for example ``noServerErrors 500 /api/x``. The key has
+no scheme, no host, no port, no query and no fragment, and an empty
+path is ``/``. A server error is a snapshot entry with a three-digit
+status, one space and an absolute URL with a scheme and a host. The
+key of a violation of any other property is the name of the property.
+A violation of a default error property or of ``noServerErrors`` with
+no error in its snapshots also gets the name of the property as its
+key.
 
 An entry of the known-errors file (``scripts/bombadil_known_errors.txt``)
 is the issue that tracks the error, ``#<n>`` or ``<org>/<repo>#<n>``,
@@ -48,6 +55,7 @@ import json
 import pathlib
 import re
 import sys
+import urllib.parse
 from collections.abc import Iterable, Iterator
 from typing import Any, NamedTuple
 
@@ -59,6 +67,11 @@ NEW_MESSAGE = "exploration-new.md"
 CONSOLE_ERRORS = "noConsoleErrors"
 UNCAUGHT_EXCEPTIONS = "noUncaughtExceptions"
 UNHANDLED_REJECTIONS = "noUnhandledPromiseRejections"
+
+# The cell ``serverErrors`` of ``web_e2e/bombadil/gain.ts`` gives each
+# 5xx response as its status, one space and its absolute URL.
+SERVER_ERRORS = "noServerErrors"
+SERVER_ERROR = re.compile(r"(?P<status>[0-9]{3}) (?P<url>\S+)")
 
 # Bombadil formats an uncaught exception as text that starts with
 # "Uncaught", and an unhandled rejection as text that starts with this.
@@ -105,6 +118,21 @@ def _exception_keys(violation: Any, *, rejections: bool) -> Iterator[str]:
             yield text.split("\n", 1)[0]
 
 
+def _server_error_keys(violation: Any) -> Iterator[str]:
+    for entry in _snapshot_entries(violation):
+        if not isinstance(entry, str):
+            continue
+        match = SERVER_ERROR.fullmatch(entry)
+        if match is None:
+            continue
+        try:
+            url = urllib.parse.urlsplit(match["url"])
+        except ValueError:
+            continue
+        if url.scheme and url.netloc:
+            yield f"{SERVER_ERRORS} {match['status']} {url.path or '/'}"
+
+
 def _violation_keys(violation: dict) -> list[str]:
     """Return the keys of one property violation."""
     name = str(violation.get("name"))
@@ -115,6 +143,8 @@ def _violation_keys(violation: dict) -> list[str]:
         keys = list(_exception_keys(tree, rejections=False))
     elif name == UNHANDLED_REJECTIONS:
         keys = list(_exception_keys(tree, rejections=True))
+    elif name == SERVER_ERRORS:
+        keys = list(_server_error_keys(tree))
     else:
         keys = []
     # A violation with no error in its snapshots keeps a line of its name.

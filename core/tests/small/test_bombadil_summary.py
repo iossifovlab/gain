@@ -105,7 +105,7 @@ def test_each_distinct_console_error_has_one_line(
     ]
 
 
-def test_a_violation_of_another_property_has_a_line_of_its_name(
+def test_a_server_error_violation_with_no_entry_keeps_its_name(
     summary: ModuleType,
 ) -> None:
     lines = [
@@ -116,6 +116,102 @@ def test_a_violation_of_another_property_has_a_line_of_its_name(
     result = summary.summarize(lines)
 
     assert result == [f"noServerErrors\t2\t{compact(CLICK)}"]
+
+
+ANNOTATE = "http://127.0.0.1:8080/api/single_allele/annotate"
+ANNOTATE_KEY = "noServerErrors 500 /api/single_allele/annotate"
+
+
+def test_a_server_error_is_keyed_by_its_status_and_path(
+    summary: ModuleType,
+) -> None:
+    lines = [state(1, CLICK, violation(
+        "noServerErrors", [f"500 {ANNOTATE}?x=1"]))]
+
+    result = summary.summarize(lines)
+
+    assert result == [f"{ANNOTATE_KEY}\t1\t{compact(CLICK)}"]
+
+
+def test_server_errors_on_two_paths_of_one_state_have_two_lines(
+    summary: ModuleType,
+) -> None:
+    lines = [state(1, CLICK, violation("noServerErrors", [
+        f"500 {ANNOTATE}?x=1",
+        "500 http://127.0.0.1:8080/api/jobs/12",
+    ]))]
+
+    result = summary.summarize(lines)
+
+    assert sorted(result) == [
+        f"noServerErrors 500 /api/jobs/12\t1\t{compact(CLICK)}",
+        f"{ANNOTATE_KEY}\t1\t{compact(CLICK)}",
+    ]
+
+
+def test_a_server_error_key_has_no_query_and_no_fragment(
+    summary: ModuleType,
+) -> None:
+    lines = [
+        state(1, CLICK, violation(
+            "noServerErrors", [f"500 {ANNOTATE}?x=1"])),
+        state(2, "Reload", violation(
+            "noServerErrors", [f"500 {ANNOTATE}?x=2#f"])),
+    ]
+
+    result = summary.summarize(lines)
+
+    assert result == [f"{ANNOTATE_KEY}\t2\t{compact(CLICK)}"]
+
+
+def test_a_server_error_with_an_empty_path_has_the_path_slash(
+    summary: ModuleType,
+) -> None:
+    lines = [state(1, CLICK, violation(
+        "noServerErrors", ["502 http://127.0.0.1:8080"]))]
+
+    result = summary.summarize(lines)
+
+    assert result == [f"noServerErrors 502 /\t1\t{compact(CLICK)}"]
+
+
+def test_an_entry_of_another_form_gives_no_server_error_key(
+    summary: ModuleType,
+) -> None:
+    lines = [state(1, CLICK, violation("noServerErrors", [
+        "500 http://127.0.0.1:8080/api/x?a=1",
+        "500 http://127.0.0.1:8080/api/x?a=2",
+        "500 /api/y",
+        "500 file:///api/w",
+        "50 http://127.0.0.1:8080/api/z",
+        7,
+    ]))]
+
+    result = summary.summarize(lines)
+
+    assert result == [f"noServerErrors 500 /api/x\t1\t{compact(CLICK)}"]
+
+
+def test_a_server_error_violation_with_only_malformed_entries_keeps_its_name(
+    summary: ModuleType,
+) -> None:
+    lines = [state(1, CLICK, violation(
+        "noServerErrors", ["500 /api/y", "abc http://127.0.0.1:8080/p"]))]
+
+    result = summary.summarize(lines)
+
+    assert result == [f"noServerErrors\t1\t{compact(CLICK)}"]
+
+
+def test_a_server_error_entry_of_another_property_gives_no_key(
+    summary: ModuleType,
+) -> None:
+    lines = [state(1, CLICK, violation(
+        "loadingSettles", ["500 http://127.0.0.1:8080/api/x"]))]
+
+    result = summary.summarize(lines)
+
+    assert result == [f"loadingSettles\t1\t{compact(CLICK)}"]
 
 
 def test_a_console_error_has_no_line_for_no_console_errors(
@@ -206,7 +302,8 @@ def test_main_with_no_known_errors_marks_each_line_new(
     trace = tmp_path / "trace.jsonl"
     trace.write_text("\n".join([
         state(1, CLICK, console_errors("ERROR na")),
-        state(2, "Reload", violation("noServerErrors", [502])),
+        state(2, "Reload", violation(
+            "noServerErrors", [f"502 {ANNOTATE}?x=1"])),
     ]) + "\n", encoding="utf-8")
     out = tmp_path / "exploration-summary.txt"
 
@@ -215,7 +312,8 @@ def test_main_with_no_known_errors_marks_each_line_new(
     assert code == 0
     assert out.read_text(encoding="utf-8") == (
         f"new\tERROR na\t1\t{compact(CLICK)}\n"
-        f'new\tnoServerErrors\t1\t{compact("Reload")}\n'
+        "new\tnoServerErrors 502 /api/single_allele/annotate\t1\t"
+        f'{compact("Reload")}\n'
     )
 
 
