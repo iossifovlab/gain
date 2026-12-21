@@ -201,6 +201,11 @@ COPY web_api/pyproject.toml ./web_api/
 COPY demo_annotator/conda-recipe/recipe.yaml ./demo_annotator/conda-recipe/
 COPY vep_annotator/conda-recipe/recipe.yaml ./vep_annotator/conda-recipe/
 COPY spliceai_annotator/conda-recipe/recipe.yaml ./spliceai_annotator/conda-recipe/
+# tests/small/test_claude_md_size.py reads CLAUDE.md and the files of
+# docs/agents/ that it points to, and fails, not skips, when they are
+# absent (#2745). Copied after both syncs: neither is an input to them.
+COPY CLAUDE.md ./
+COPY docs/agents/ ./docs/agents/
 
 ENV PATH="/workspace/.venv/bin:$PATH"
 WORKDIR /workspace/core

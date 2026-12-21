@@ -80,40 +80,17 @@ cd core && pytest -v -n 10 tests/                       # everything, parallel
 
 <important if="you are writing a test that needs a genomic resource or a GRR fixture">
 
-Where a builder exists for the resource type, use the fluent builders of the `gain.genomic_resources.testing` package, each in its own builder module (listed below), rather than a hand-rolled `genomic_resource.yaml` next to a `setup_tabix` / `setup_directories` call. Pattern: `core/tests/small/genomic_resources/genomic_position_table/test_overlapping_intervals.py`.
-
-- Factories in `builders.py`: `a_basic_resource`, `a_grr`. Each score and genome factory lives in the sibling module of its builder: `a_position_score`, `an_allele_score` and `a_fragment_score` (`table_score_builder`), `a_bigwig_score` (`bigwig_score_builder`), `a_vcf_info_score` (`vcf_info_score_builder`), `a_gene_score` (`gene_score_builder`), `a_reference_genome` (`reference_genome_builder`). The header checks that the table, VCF INFO and gene score builders share live in `score_builder_helpers`. Compose with `a_grr().with_resource(id, builder).build_repo(tmp_path)`; `build_resource(tmp_path)` is the single-resource shorthand; `a_grr().with_public_url(url)` advertises a mirror.
-- Seven more factories live in sibling modules of `gain.genomic_resources.testing`, one each: `a_data_frame` (`data_frame_builder`), `an_ann_data` (`ann_data_builder`), `a_gene_models` (`gene_models_builder`), `a_liftover_chain` (`liftover_chain_builder`), `a_gene_set_collection` (`gene_set_collection_builder`), `a_grr_group` (`group_builder`), `an_annotation_pipeline` (`annotation_pipeline_builder`). Every new builder goes in its own sibling module that imports the shared realize seam one way; `builders` never imports back and there is no re-export. Import the moved score and genome names from their sibling modules: `from builders import <name>` raises `ImportError` (gain#2270, gain#2395). Each module's docstring documents its knobs and what it deliberately cannot express.
-- Every builder carries the resource `meta:` block via `MetaMixin` (`testing/resource_meta.py`): `with_meta(summary=…, description=…)` accumulates, `with_labels(**labels)` replaces, omit both and no `meta:` key is emitted. A new builder inherits `MetaMixin` and either appends `self.render_meta()` to the config it renders or calls `self.append_meta_into(resource_dir)` after a `setup_*` helper wrote the config.
-- Builders are immutable frozen dataclasses (every `with_*` returns a new builder), and the authored data header is the only description of the columns: the emitted `table:` block names none, and tabix's index columns are derived from the header. That is why "same data, two backends" is a fact and why a hand-written yaml plus an explicit `seq_col=` states the table twice and can drift. `with_header_mode("none"/"list")` realizes a headerless file and still derives everything from the one authored header; `with_missing_header_mode()` deliberately builds the gain#364 misconfiguration. The table-score builders' `with_position_column("chrom"/"pos_begin"/"pos_end", column_name=|column_index=)` is the sanctioned second description, for unusual column names and orders: it is the one declaration for that column, feeding the rendered `table:` entry, the tabix index columns and the header validation alike. `with_default_annotation([...])` emits the top-level `default_annotation:` list.
-- **Hand-rolled yaml is still the majority** in `core/tests` and is the correct answer where no builder knob fits; the `setup_*` helpers in `gain.genomic_resources.testing` (`setup_directories`, `setup_tabix`, `setup_vcf`, `setup_genome`, `convert_to_tab_separated`, …) are the layer the builders delegate to. Extending the builders is welcome; contorting a fixture to avoid yaml is not.
-- A changed class-level default of a builder (a `ClassVar` such as `SCORE_TYPE`) retypes every fixture that relied on it, and those tests stay green while they test something else. After such a change, grep the factory calls that set no `with_*` for that axis.
-- The in-memory backend returns the records at one position sorted by ref and alt; tabix returns them in file order. Write allele fixtures sorted by position, ref and alt, so both backends agree. `with pipeline:` does not open the annotators (`annotate()` opens them lazily), so a test that calls an annotator directly calls `pipeline.open()` first.
-- The statistics task graph writes files but does not re-manifest, so assert on the `statistics/` directory, not on `get_manifest()`. `build_filesystem_test_repository` re-manifests every resource, and a resource memoises its manifest: stage a stale manifest after the build with `resource.proto.save_manifest(resource, manifest)`.
-- Study-import fixtures (pedigrees, denovo/VCF studies): import the per-dataset modules under `gain.testing` (`t4c8_import`, `acgt_import`, `alla_import`, `foobar_import`), e.g. `from gain.testing.t4c8_import import setup_t4c8_grr`; the package `__init__` is empty.
+Read `docs/agents/grr-test-fixtures.md`.
 </important>
 
 <important if="you are running tests that need S3 or an HTTP GRR">
 
-```bash
-docker compose up -d
-```
-
-Every image is public. `docker-compose.yaml` defines **s3** (RustFS, host port 29000, console `http://localhost:29001/rustfs/console/`, credentials `minioadmin/minioadmin`, bucket `test-bucket` created by the one-shot `s3-setup` service; found through `S3_HOST`, default `localhost:29000`; its LastModified precision differs between a listing and a HEAD like MinIO's, and the s3 timestamp tests depend on that, gain#1708) and **Apache httpd** (port 28080, serves `core/tests/.test_grr/` for `grr_http`; the fixture finds that directory relative to the `gain` package, which is the source tree only under an editable install, so a run against an installed `gain` sets `HTTP_GRR_DIR`, the way `HTTP_HOST` names the server; the conda-integration job does).
-
-The host ports come from `docker-compose.override.yaml`, so only one checkout's stack can publish them at a time: check with `docker compose port s3 9000`, and run `docker compose down` when done. In a fresh worktree, run `mkdir -p core/tests/.test_grr` before the first `up`, as CI does: Docker creates a missing bind-mount source as root, and the `grr_http` tests then fail with `PermissionError`. In CI the `[s3]` and `[http]` cases reach `s3:9000` and `apache:80` on the compose network; a red build where every failure is one of these cases failing to connect is a fixture-stack failure, so check that the `[file]` and `[inmemory]` cases passed and re-run the build.
+Read `docs/agents/grr-test-fixtures.md`.
 </important>
 
 <important if="you are changing the GRR info pages' client-side JavaScript or their templates">
 
-pytest does not cover it (the CI image has no JS runtime). Generate the fixtures, then run the offline Playwright suite; every request is answered from disk inside `page.route` and anything else is aborted (see `info_pages_e2e/README.md`):
-
-```bash
-uv run python info_pages_e2e/generate_fixtures.py info_pages_e2e/fixtures
-cd info_pages_e2e && npm ci && npx playwright install chromium && npx playwright test
-```
-
-`toHaveText` and `toContainText` read `textContent`, so they pass on a hidden element. For an element that ships hidden and must appear, also assert `toBeVisible()`.
+Read `docs/agents/web-frontend.md`.
 </important>
 
 <important if="you are about to commit, or want to predict the CI lint stage">
@@ -134,75 +111,37 @@ cd core && uv run --no-sync pylint --rcfile=../pylintrc gain ../scripts
 - Judge a lint run by its exit status and its message lines, not by pylint's score: one finding still prints `rated at 10.00/10`, and `| tail` hides both. CI publishes lint findings as JUnit cases, so a finding shows in Jenkins as a failed test of class `pylint`. A `# pylint: disable=` pragma reads everything after `=` as message names: put the reason on the line above.
 - To learn whether a suppression is live, delete it and run the project's own `ruff check`. `--isolated` drops `ruff.toml`, which sets `preview = true`, and reports live suppressions as dead; `ruff check --fix --select RUF100` deletes every suppression in the tree.
 - `core/gain/genomic_resources/repository.py` and `core/tests/small/genomic_resources/test_repository_helpers.py` have CRLF line endings. A `read_text`/`write_text` round-trip rewrites every line, and a `sed` regex anchored with `$` matches nothing there and still exits 0. Check `git diff --stat` for a whole-file rewrite before you commit.
-- Install the hooks with `cp pre-commit pre-push .git/hooks/`. pre-commit runs `ruff check` on staged `.py` files only, at the version `uv.lock` pins (via `uvx`, no venv needed). An installed hook changes only after you copy it into `.git/hooks/` again. pre-push runs ruff over the **whole tree** at the version `uv.lock` pins (via `uvx`, no venv needed) and refuses the push on any finding; it is ruff only, so pylint's whole-tree invariants (the module line cap below) stay yours to re-check.
+- Install the hooks with `cp pre-commit pre-push .git/hooks/`. pre-commit runs `ruff check` on staged `.py` files only, at the version `uv.lock` pins (via `uvx`, no venv needed). An installed hook changes only after you copy it into `.git/hooks/` again. pre-push runs ruff over the **whole tree** at the version `uv.lock` pins (via `uvx`, no venv needed) and refuses the push on any finding; it is ruff only, so pylint's whole-tree invariants (the module line cap, in the section "Ruff suppressions and the module line cap" of `docs/agents/lint-and-quality-gates.md`) stay yours to re-check.
 </important>
 
 <important if="you are setting up a new git worktree of gain">
 
-`git worktree add` does not check out the `test_fixtures/mini-GRR` submodule and does not create a venv. Run these commands from the root of the new worktree, in this order: initialise the submodule, sync, install the hooks.
-
-```bash
-git submodule update --init
-uv sync --package gain-core --group dev --frozen
-cp pre-commit pre-push "$(git rev-parse --git-path hooks)/"
-```
-
-- `--frozen` syncs from `uv.lock` as CI does (`core/Dockerfile`), so the local tools are the versions of CI. For the other workflows, see the development-environment block above.
-- In a worktree, `.git` is a file, so `.git/hooks/` does not exist. The hooks live in the shared git dir, which `git rev-parse --git-path hooks` names. One install covers each worktree of the clone.
-- If the hooks are already installed, skip the `cp`. The `cp` replaces the hooks of every checkout of the clone with the copies of the current branch.
-- Check the pytest version: `uv run --no-sync pytest --version` must print the version of `pytest` in `uv.lock`. If it does not, run the `uv sync` command again.
-- `git worktree remove` refuses a worktree with the mini-GRR submodule checked out ("working trees containing submodules"). Run `git submodule deinit --all`, then `git worktree remove --force <path>`.
-- Do not reuse the `.venv` of the main checkout. Its editable install points at the main checkout, not at the worktree.
-- Each `uv sync` is exact: it removes the groups and extras that it does not name. `uv sync --group docs` drops pytest and the linters, and `uv sync --package gain-web-api --group dev` drops the dev group of `core`. When a branch touches both packages, run `uv sync --package gain-core --package gain-web-api --group dev`. Never re-sync while a test run uses the venv.
-- An editable install reads its entry points from `entry_points.txt`, which only `uv sync` rewrites. After a pull or an edit that changes `[project.entry-points.*]` or moves an annotator module, sync again: a stale entry fails every annotator of the group, and `annotate_vcf -j 2` fails with `ModuleNotFoundError` while `-j 1` works.
-- The root `.gitignore` ignores `VERSION` and `BUILD` at any depth, so `git add` skips a file of that name with no error.
-- Run the pytest commands of the blocks above with the venv of the worktree. Prefix each `pytest` with `uv run --no-sync`, for example `cd core && uv run --no-sync pytest tests/small -q`. Or run `source ../.venv/bin/activate` in `core/` first. The commands of the lint block already carry the prefix.
-
-To check that the setup is complete, run the info-pages tests. They fail when the mini-GRR submodule is not checked out:
-
-```bash
-cd core && uv run --no-sync pytest tests/small/genomic_resources/info_pages -q
-```
+Read `docs/agents/worktree-setup.md`.
 </important>
 
 <important if="you are running habit-hooks, or changing its configuration or snooze index">
 
-habit-hooks coaches on code smells with its python and generic plugins (`.habit-hooks/config.toml`). It filters the findings through the committed snooze index `.habit-hooks/snooze.json`. A snoozed finding comes back when a branch changes its file, against `master`. The jscpd settings are in `.jscpd.json`.
-
-```bash
-uv sync --package gain-core --group dev --group habit  # installs deptry and habit-hooks
-npm install -g jscpd@4                    # once per host
-uv run habit-hooks --all                  # from the repo root
-uv run --directory gain habit-hooks --all # from the directory that contains the gain checkout
-```
-
-- A plain `uv sync` removes habit-hooks, because habit-hooks is in the `habit` group of `gain-core`. `uv sync --package gain-core --group dev` without `--group habit` also removes habit-hooks. uv reads `default-groups` only from the workspace root, and the root has no `habit` group.
-- habit-hooks is not in the `dev` group, because `scripts/conda_env.py` renders `dev` into `dev-environment.yml` and habit-hooks is on no conda channel.
-- jscpd is not a Python package, so `uv sync` does not install it. Without jscpd on `PATH`, the run reports `incomplete-run`.
-- Run habit-hooks from the repo root, or with `--directory`. `uv run --project gain habit-hooks` scans nothing and reports a pass.
-- Rewrite the index only to record a new backlog: `uv run --no-sync habit-sensors --all | uv run --no-sync habit-snooze --snooze`.
+Read `docs/agents/habit-hooks.md`.
 </important>
 
 <important if="you are adding or editing a ruff suppression, or touching a module near pylint's 1500-line cap">
 
-- Spell suppressions `# ruff: ignore[rule-name]` with the rule *name* (`unused-method-argument`, not `ARG002`). Ruff 0.16 deprecated the `# noqa` spelling and rule codes in `ruff.toml` selectors; the tree was converted in one pass, and CI flags a new old-style comment. The old code is kept in a trailing comment beside each `ruff.toml` entry for grepping.
-- Ruff parses the literal directive text wherever it appears in a comment, so prose *mentioning* one emits an "Invalid directive" warning: write "the E402 directive". Ruff's fixer drops a trailing suppression when it reformats the statement under it (`web_api/web_annotation/asgi.py` bit us).
-- **One module sits at exactly the 1500-line cap**: *any* added line, a comment included, turns the build UNSTABLE on `C0302`. `web_api/web_annotation/models.py` no longer does: the quota models moved to `web_annotation/quota_models.py` and `models` re-exports them. `# ruff: ignore[rule] -- why` keeps a suppression's reason at zero added lines. Anything that needs the space wants a module split or a deliberate `# pylint: disable=too-many-lines` (precedent: `genomic_resources/histogram.py`).
+Read `docs/agents/lint-and-quality-gates.md`.
 </important>
 
 <important if="you are changing a public function, method or record of gain">
 
-Sweep for callers with `git grep` from the repo root, with no path filter: the plugins, `scripts/` and fixture builders such as `spliceai_annotator/tests/corpus/build_corpus.py` call `gain` too, and CI never runs that builder. Other iossifovlab repos also call the public API, for example benchmark and demo scripts: run `gh search code --owner iossifovlab "<name>"`, and run the same query for a name that you know exists, because `gh search code` prints nothing on an auth or syntax error. Name each break of an outside caller in the PR body.
+Read `docs/agents/lint-and-quality-gates.md`.
 </important>
 
 <important if="you are reading the CRAP report or planning a change against the CRAP gate">
 
-The Cov% column of `crap.txt` is branch coverage, not line coverage: crapper scores each function from the `BRDA` arcs of the `--cov-branch` LCOV report, and the arcs of a nested function count in the function around it. A function at 100% of its lines can still miss an arc, so count the arcs with `pytest --cov-branch --cov-report=lcov`.
+Read `docs/agents/lint-and-quality-gates.md`.
 </important>
 
 <important if="you are running ng update or a major Angular bump in web_ui">
 
-`ng update --migrate-only` runs prettier on each file that a migration changes, and `web_ui/.prettierrc.json` forces `"parser": "angular"`, which mangles every migrated `.ts` file. For the run, replace the file with `{"requirePragma": true}`, then restore it. Check the `engines` of `@angular/build` and `@angular/cli` against the Node image of `web_ui/Dockerfile`, `web_ui/Dockerfile.production` and the `Jenkinsfile`.
+Read `docs/agents/web-frontend.md`.
 </important>
 
 <important if="you are rebasing, merging, or deleting a branch">
@@ -225,80 +164,35 @@ fallback-minutes: 30
 
 <important if="you are editing anything under docs/ or a docstring under core/gain">
 
-The Sphinx build pulls an auto-generated module tree from `core/gain` and runs `sphinx-build -W`: any warning or docutils error, including one from a docstring, fails `build_docs.sh` and turns the branch red (#1220). `Build docs` runs on every branch, `Deploy docs` on master only. Pre-move history lives in `iossifovlab/gpf_documentation`.
-
-- The root defines only the `docs` group and each member defines its own `dev`, so `uv sync --group dev --group docs` fails. To get both, run `uv sync --all-packages --group dev --group docs`.
-- A green `-W` build does not prove a page renders right. A docstring continuation line de-indented flush with the field names renders as a phantom field, and a `:class:` or `:meth:` role that does not resolve, for example an unqualified name of another module, renders as plain code; neither warns. Qualify the role (`~gain.annotation.annotator_base.AnnotatorBase`) and check the rendered page in `docs/build/html/`.
-- An inline literal glued to a letter (``` ``chdir``s ```) fails the build, but docutils reports it at the first line of the paragraph, so read the whole paragraph.
-- `docs/source/conf.py` drops the facade-path anchors of re-exported classes. An explicit `.. autoclass::` on a curated page still registers the anchor at the dotted path that it names, facade form included.
-
-```bash
-uv sync --group docs
-bash docs/build_docs.sh && open docs/build/html/index.html
-```
+Read `docs/agents/docs-writing.md`.
 </important>
 
 <important if="you are writing or changing the API section of a page under docs/source/development/resources/">
 
-The Gene Models page is the pattern (epic #1893). Each page of the "Genomic resources" chapter gets the same API section, one page per PR. Order: scores (Position, Allele, Fragment, then Genomic scores), reference genomes, repositories, liftover chains, gene scores, gene set collections, data frames and AnnData, histograms, adding a resource type.
-
-1. **Package block.** The section starts with a sentence that names the defining module. When `gain.grr` also exports a class of the page, add one sentence that names it as ``grr.<Name>``, for example "``GeneModels`` is also exported by ``gain.grr``, as ``grr.GeneModels``". Examples import the package as `import gain.grr as grr`, call it as `grr.build_genomic_resource_repository()` and name a repository `repo`; the chapter intro states this. The base slice (see #1899) adds a test that compares the ``grr.<Name>`` names of a page with `gain.grr.__all__`.
-2. **Outline.** A hand-written `autosummary` lists each class and its members, then the `autoclass` entries with `:members:`. No stub files are generated. `core/tests/small/test_docs_autosummary_outline.py` fails when the outline and the class disagree. The base slice makes it find each `autoclass` on a page; a page that is not rolled out yet sits on its skip list, and the page's slice removes it.
-3. **Inherited members.** An outline lists the members that a class defines itself. A subclass page adds an "Inherited from `<Base>`" outline of links to the one entry on the base class page. The test checks that list too.
-4. **Docstrings.** Numpy style (`Parameters`, `Returns`, `Raises`) for each public member. Say what `None` and an empty result mean. A property keeps a one-line summary. A dataclass, a named tuple or an exception describes its fields in the class docstring (`Attributes`), so the outline does not list them.
-5. **Not user API.** A member that is public by name but is a hook for the engine or for subclass authors gets `:meta private:` in its docstring. Sphinx skips it and so does the test. The PR body lists these members.
-6. **Narrative.** A docstring converted to numpy style loses its history and design rationale, as the docstring rule below requires. The text moves to a code comment above the definition. The PR body lists each sentence about behaviour that moved.
-7. **Builders.** The `gain.grr` builder pair of a resource gets full `Parameters` and `Returns`. The pair's reference entries (`autofunction`, listed in the outline) live in the API section of the resource's page. The generic score pair goes on Genomic scores. The repository and genomic-context functions go on Repositories.
-8. **Check.** `bash docs/build_docs.sh` passes with `-W`, and the outline test passes.
+Read `docs/agents/docs-writing.md`.
 </important>
 
 <important if="you are on a feature or bugfix branch and tempted to touch docs/source/changes.rst">
 
-Do not. Release notes are composed once, when the version is cut; a branch leaves `changes.rst` untouched and adds no `unreleased` section (past commits that did are not the precedent, and every such edit is a guaranteed rebase conflict). Describe the user-visible change in the PR body; the notes are composed from there.
+Read `docs/agents/changelog-and-release.md`.
 </important>
 
 <important if="you are composing the release notes for a version that has been tagged">
 
-The notes are an index into the issues, not a second write-up: a reader skims the groups, then follows the links. The `2026.10.1` section of `docs/source/changes.rst` is the reference shape.
-
-1. **Inputs.** `scripts/release_note_inputs.sh <previous tag> <new tag>` prints one tab-separated line per first-parent commit in the range: short SHA, PR number, PR title and the issues the PR closes (`no PR` marks a commit without one). It reads GitHub, because commit subjects often end in the closed issue's number, not the PR's; `--repo iossifovlab/gpf` does the same for gpf without a checkout. It needs bash 4 (`declare -A`), so on macOS bash 3.2 harvest by hand: `gh pr list --state merged --search "merged:<a>..<b>" --json number,title,body` and `gh issue list --state closed --search "closed:<a>..<b>" --json number,title,labels`. Then read the PR bodies and the issue titles.
-2. **Heading.** One top-level `* <version>` bullet per release, newest first, a blank line between releases. Each change is a 4-space-indented `* ` bullet with continuation lines indented 6 spaces, wrapped at 72 columns.
-3. **Groups.** Five to eight bullets, each one group of related changes with a short lead-in (`binning_tool:`, `Aggregation:`, `Annotation:`, `GRR:`, `gainweb:`, `Docs:`) and one or two sentences that state what changed: the API, command, config key or behaviour, in double backticks where it is a name. The issue links carry the mechanism, the rationale and the measurements, so the bullets carry none, and no issue numbers. A behaviour change is stated in plain prose ("a file written before this ... "), with no category label. CI, test-only and developer-tooling changes (fixtures, flakes, skills, CLAUDE.md, review config) stay out of the bullets; a feature added and dropped inside one release gets none.
-4. **Closing bullet.** `**Issues closed in this release:**` with two GitHub query links, `all issues` and `bug issues`, over the window between the two tags' commit times in UTC (`git log -1 --format=%cI <tag>`): `issues?q=is%3Aissue+is%3Aclosed+reason%3Acompleted+closed%3A<a>..<b>`, and the same with `label%3Abug`. The query is the full list; the section enumerates no issues.
-5. **Check.** `uv run --no-sync bash docs/build_docs.sh` passes (a bare `bash` call exits 127 and leaves stale HTML), and the first `<dt>` of `docs/build/html/changes.html` is the new version.
-6. **Commit.** Straight to `master`, titled `docs: release notes for <version>`. Deploy docs publishes it to `iossifovlab.com/gaindocs/changes.html`.
-7. **Release.** The pushed tag starts `gain-release` at once, and its `Pre-flight: release notes` stage aborts while the first section of `changes.rst` on `master` is not the tag. After step 6 lands on `master`, re-run `gain-release` for the tag by hand.
+Read `docs/agents/changelog-and-release.md`.
 </important>
 
 <important if="you are changing or extending an area that has an ADR, or naming a concept in an issue or docstring">
 
-- `docs/adr/` records what was chosen, why it was scoped that way, and what it cost. **Read the relevant ADR before changing the area it covers**; `docs/adr/README.md` has the convention, including how ADRs divide labour with the module-header "ledger" docstrings some `__init__.py` files carry. ADRs are internal and sit outside `docs/source/`.
-- `GLOSSARY.md` fixes what the words mean: the terms this project uses and the ambiguities that have caused bugs (which of two things "searching by label" means; what "the label is not present in this GRR" can each be). It is grown a term at a time. **Check it before naming a concept.**
+Read `docs/agents/docs-writing.md`.
 </important>
 
 <important if="you are writing or editing a class or method docstring">
 
-A docstring says what the code does *now*; it does not narrate how it got that way: no "renamed from X", no "used to be a generator", no benchmark numbers from the change, no "#239 rejected this". Where each thing goes:
-
-| Content | Home |
-| --- | --- |
-| What it does, requires, returns, how to call it | the docstring |
-| Why the code has this shape; a rejected alternative | an ADR (`docs/adr/`) |
-| A name that changed or vanished on a package's public surface | that package's `__init__.py` ledger |
-| What changed in this commit and why | the commit message |
-| The measurement that justified a change | the ADR, or the PR body |
-
-Test: read it as someone who never saw the old code; a sentence that only makes sense if you knew the previous version is history, cut it. Applies to new and edited docstrings; do not rewrite untouched ones in an unrelated PR.
+Read `docs/agents/docs-writing.md`.
 </important>
 
 <important if="you are adding an annotator, a resource type, a genomic-context provider, or a track kind">
 
-Extensibility is by Python entry points declared in `core/pyproject.toml`:
-
-1. `gain.genomic_resources.plugins` — genomic context providers (DefaultRepository, CLI, CLIAnnotation)
-2. `gain.genomic_resources.implementations` — position/allele scores, liftover chain, genome, gene models, fragment score (config type `fragment_score`, legacy `cnv_collection` also accepted), annotation pipeline, gene score, gene set collection
-3. `gain.annotation.annotators` — all built-in annotator types (score, effect, gene set, liftover, normalize allele, fragment score with the same two config names, chrom mapping, gene score, simple effect, debug)
-4. `gain.binning.track_kinds` — the track kinds of the binning tool (ADR 0044)
-
-Annotator plugins in this repo register additional annotators through their own entry points.
+Read `docs/agents/extension-points.md`.
 </important>

@@ -99,6 +99,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --package ${PACKAGE} --group dev --frozen \
         --python ${PYTHON_VERSION}
 
+# tests/small/test_claude_md_size.py reads CLAUDE.md and the files of
+# docs/agents/ that it points to, and fails, not skips, when they are
+# absent (#2745). Copied after the sync: neither is an input to it.
+COPY CLAUDE.md ./
+COPY docs/agents/ ./docs/agents/
+
 ENV PATH="/workspace/.venv/bin:$PATH"
 
 # Fail the image build rather than emit a misleading all-green probe

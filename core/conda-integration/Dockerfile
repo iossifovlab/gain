@@ -154,6 +154,11 @@ COPY --chown=mambauser:mambauser scripts/check_pure_move.py \
 # and fails, not skips, when a script is absent (#2602).
 COPY --chown=mambauser:mambauser scripts/conda_dev_channel_update.sh \
     scripts/conda_dev_channel_publish.sh /testbed/scripts/
+# tests/small/test_claude_md_size.py reads CLAUDE.md and the files of
+# docs/agents/ that it points to, and fails, not skips, when they are
+# absent (#2745).
+COPY --chown=mambauser:mambauser CLAUDE.md /testbed/
+COPY --chown=mambauser:mambauser docs/agents /testbed/docs/agents
 RUN chmod -R a+rwX /testbed
 COPY --chown=mambauser:mambauser core/conda-integration/run.sh \
     core/conda-integration/assert_installed.py /opt/conda-integration/

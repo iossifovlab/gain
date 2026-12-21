@@ -16,7 +16,8 @@
 // tests read: docs/source/development/resources (#1895),
 // docs/source/running_in_parallel.rst, docs/source/development/task_graph,
 // docs/source/development/binning, docs/source/development/annotators
-// and docs/build_docs.sh -- never core/gain -- and
+// and docs/build_docs.sh, plus CLAUDE.md and docs/agents (#2745) --
+// never core/gain -- and
 // the run asserts `gain` imports from the conda prefix at the artefact's
 // version before pytest starts. One JUnit file per tier; a red in either
 // makes the build red. See core/conda-integration/.
@@ -433,7 +434,8 @@ pipeline {
                 // docs/source/running_in_parallel.rst,
                 // docs/source/development/task_graph,
                 // docs/source/development/binning,
-                // docs/source/development/annotators, docs/build_docs.sh);
+                // docs/source/development/annotators, docs/build_docs.sh,
+                // CLAUDE.md, docs/agents);
                 // the .conda, the GRR tree and the
                 // reports dir are mounted at run time, so this is cheap and
                 // the solve is always fresh.
