@@ -330,7 +330,97 @@ class MissingBlockTableError(Exception):
         self.resource_id = resource_id
 
 
-class _DuckDBHTTPFileSystem(HTTPFileSystem):  # pylint: disable=abstract-method
+class _PositionedFile:
+    """A file that keeps a read position for each thread.
+
+    DuckDB 2 reads several row groups at the same time, and its threads
+    share one file object. Each of its reads is a ``seek`` and then a
+    ``read``, and an fsspec file keeps one position for all threads, so
+    a ``seek`` of another thread can come between the two calls
+    (#2750). Here ``seek``, ``read`` and ``tell`` work on the position
+    of the calling thread, and a ``read`` seeks the underlying file and
+    reads it under one lock. The other attributes are the attributes of
+    the underlying file.
+    """
+
+    def __init__(self, file: IO[bytes]) -> None:
+        self._file = file
+        self._lock = threading.Lock()
+        self._local = threading.local()
+
+    def _position(self) -> int:
+        position: int = getattr(self._local, "position", 0)
+        return position
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        """Move the position of the calling thread only."""
+        if whence == 0:
+            position = offset
+        elif whence == 1:
+            position = self._position() + offset
+        elif whence == 2:
+            with self._lock:
+                position = self._file.seek(offset, 2)
+        else:
+            raise ValueError(f"invalid whence: {whence}")
+        if position < 0:
+            raise ValueError(f"negative seek position: {position}")
+        self._local.position = position
+        return position
+
+    def tell(self) -> int:
+        """Return the position of the calling thread."""
+        return self._position()
+
+    def read(self, size: int = -1) -> bytes:
+        """Read at the position of the calling thread, then move it."""
+        position = self._position()
+        with self._lock:
+            self._file.seek(position)
+            data = self._file.read(size)
+        self._local.position = position + len(data)
+        return data
+
+    def readinto(self, buffer: Any) -> int:
+        """Read into ``buffer`` at the position of the calling thread."""
+        view = memoryview(buffer).cast("B")
+        data = self.read(len(view))
+        view[:len(data)] = data
+        return len(data)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._file, name)
+
+    def __enter__(self) -> _PositionedFile:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._file.close()
+
+
+class _PositionedReads(fsspec.AbstractFileSystem):  # pylint: disable=abstract-method
+    """Open each file for binary reads as a `_PositionedFile`.
+
+    The mixin goes first in the bases of a filesystem class, and the
+    filesystem serves only the DuckDB registration: the GRR keeps its
+    own filesystem, and its files keep the stock fsspec behavior.
+    """
+
+    def _open(
+        self, path: str, mode: str = "rb", block_size: int | None = None,
+        autocommit: bool = True,  # ruff: ignore[boolean-type-hint-positional-argument, boolean-default-value-positional-argument]
+        cache_options: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        file = super()._open(
+            path, mode, block_size=block_size, autocommit=autocommit,
+            cache_options=cache_options, **kwargs)
+        if mode == "rb":
+            return _PositionedFile(file)
+        return file
+
+
+class _DuckDBHTTPFileSystem(_PositionedReads, HTTPFileSystem):  # pylint: disable=abstract-method
     """The fsspec HTTP filesystem, with the ``modified`` that DuckDB calls.
 
     ``HTTPFileSystem`` inherits the abstract ``modified``, which raises
@@ -430,12 +520,34 @@ def _connect() -> duckdb.DuckDBPyConnection:
         if name in known})
 
 
+#: The DuckDB class of each GRR filesystem class. fsspec caches the
+#: instances of each class, so the module makes one class for each.
+_POSITIONED_CLASSES: dict[type, type[fsspec.AbstractFileSystem]] = {}
+
+
+def _positioned_class(
+    cls: type[fsspec.AbstractFileSystem],
+) -> type[fsspec.AbstractFileSystem]:
+    if issubclass(cls, HTTPFileSystem):
+        return _DuckDBHTTPFileSystem
+    positioned = _POSITIONED_CLASSES.get(cls)
+    if positioned is None:
+        positioned = _POSITIONED_CLASSES.setdefault(
+            cls, type(f"_DuckDB{cls.__name__}", (_PositionedReads, cls), {}))
+    return positioned
+
+
 def _duckdb_filesystem(
     filesystem: fsspec.AbstractFileSystem,
 ) -> fsspec.AbstractFileSystem:
-    if isinstance(filesystem, HTTPFileSystem):
-        return _DuckDBHTTPFileSystem(**filesystem.storage_options)
-    return filesystem
+    """Return a filesystem for DuckDB, like ``filesystem``.
+
+    The new filesystem has the class and the constructor arguments of
+    ``filesystem``, and it opens files with a read position for each
+    thread. ``filesystem`` itself does not change.
+    """
+    return _positioned_class(type(filesystem))(
+        *filesystem.storage_args, **filesystem.storage_options)
 
 
 Hit = tuple[str, int, str, int]
@@ -446,8 +558,9 @@ class BlockTableReader:
 
     The reader opens one DuckDB connection, at the first lookup, and each
     lookup runs on a cursor of its own, so the lookups are safe to call
-    from several threads. DuckDB reads the table through the fsspec
-    filesystem of the GRR. A cached GRR reads the cached local copy.
+    from several threads. DuckDB reads the table through a copy of the
+    fsspec filesystem of the GRR, whose files keep a read position for
+    each thread. A cached GRR reads the cached local copy.
 
     The positions are 0-based, and so are the target positions of a hit.
     """
