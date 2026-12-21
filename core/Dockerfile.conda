@@ -78,6 +78,11 @@ COPY docs/source/development/task_graph/ ./docs/source/development/task_graph/
 COPY docs/source/development/binning/ ./docs/source/development/binning/
 COPY docs/source/development/annotators/ ./docs/source/development/annotators/
 COPY docs/build_docs.sh ./docs/
+# tests/small/test_claude_md_size.py reads CLAUDE.md and the files of
+# docs/agents/ that it points to, and fails, not skips, when they are
+# absent (#2745).
+COPY CLAUDE.md ./
+COPY docs/agents/ ./docs/agents/
 COPY scripts/ ./scripts/
 COPY environment.yml dev-environment.yml ./
 COPY spliceai_annotator/spliceai-environment.yml ./spliceai_annotator/
