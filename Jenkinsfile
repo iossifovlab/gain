@@ -597,9 +597,15 @@ pipeline {
                                     changedFiles.addAll(item.affectedPaths)
                                 }
                             }
+                            // docs/agents/ does not count as docs: the
+                            // small test test_claude_md_size.py reads it
+                            // (#2745), so a change there runs the core stage.
                             boolean isDocsOnly =
                                 !changedFiles.isEmpty() &&
-                                changedFiles.every { it.startsWith('docs/') }
+                                changedFiles.every {
+                                    it.startsWith('docs/') &&
+                                        !it.startsWith('docs/agents/')
+                                }
                             env.DOCS_ONLY = isDocsOnly ? 'true' : 'false'
                             env.BUILD_COMMIT_SHA = env.GIT_COMMIT ?: ''
                             echo "Changeset: ${changedFiles.size()} file(s); " +
