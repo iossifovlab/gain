@@ -1052,22 +1052,21 @@ def test_a_duckdb_connection_fits_in_half_of_the_memory_guard_budget(
 def test_the_connection_of_a_block_table_reader_runs_four_threads(
     tmp_path: pathlib.Path,
 ) -> None:
+    with duckdb.connect() as default:
+        if default.execute(
+                "SELECT current_setting('threads')").fetchone() == (4,):
+            pytest.skip("DuckDB runs 4 threads by default on this host")
     root = tmp_path / "grr"
     a_grr().with_resource("chain", a_chain_with_gaps_strands_and_renames()) \
         .build_repo(root)
     repo = chain_repo(root, tmp_path / "cache", cached=False)
     reader = liftover_block_table.BlockTableReader(repo.get_resource("chain"))
-    with duckdb.connect() as default:
-        default_threads = default.execute(
-            "SELECT current_setting('threads')").fetchone()
 
     cursor = reader._cursor()  # pylint: disable=protected-access
     with cursor:
         threads = cursor.execute(
             "SELECT current_setting('threads')").fetchone()
 
-    if default_threads == (4,):
-        pytest.skip("DuckDB runs 4 threads by default on this host")
     assert threads == (4,)
 
 
