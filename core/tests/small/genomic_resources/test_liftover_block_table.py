@@ -619,6 +619,98 @@ def test_a_duckdb_file_refuses_a_bad_seek_and_keeps_the_position(
     assert file.tell() == 10
 
 
+class SizedFile(io.BytesIO):
+    """A fake http file: the bytes, and the ``size`` of an fsspec file."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.size = len(data)
+
+
+def test_two_threads_read_one_http_duckdb_file_at_the_same_time() -> None:
+    data = bytes(range(256))
+    started = {"a": threading.Event(), "b": threading.Event()}
+    overlapped: dict[str, bool] = {}
+    reads: dict[str, bytes] = {}
+
+    class WaitingFile(SizedFile):
+        """Wait in each ``read`` until the other thread reads too."""
+
+        def read(self, size: int | None = -1) -> bytes:
+            name = threading.current_thread().name
+            other = "b" if name == "a" else "a"
+            started[name].set()
+            overlapped[name] = started[other].wait(5)
+            return super().read(size)
+
+    file = liftover_block_table._PositionedFile(  # pylint: disable=protected-access
+        SizedFile(data), lambda: WaitingFile(data))
+
+    def read(name: str, position: int) -> None:
+        file.seek(position)
+        reads[name] = file.read(4)
+
+    threads = [
+        threading.Thread(target=read, args=("a", 0), name="a"),
+        threading.Thread(target=read, args=("b", 100), name="b")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+
+    assert reads == {"a": bytes(range(4)), "b": bytes(range(100, 104))}
+    assert overlapped == {"a": True, "b": True}
+
+
+def test_an_http_duckdb_file_opens_one_file_for_each_reading_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = "http://grr.example/blocks.parquet"
+    calls: list[tuple[str, str, dict]] = []
+    opened: list[SizedFile] = []
+
+    def open_a_fake(
+        _filesystem: HTTPFileSystem, path: str, mode: str = "rb",
+        **kwargs: object,
+    ) -> SizedFile:
+        calls.append((path, mode, kwargs))
+        opened.append(SizedFile(bytes(range(256))))
+        return opened[-1]
+
+    monkeypatch.setattr(HTTPFileSystem, "_open", open_a_fake)
+    filesystem = liftover_block_table._DuckDBHTTPFileSystem()  # pylint: disable=protected-access
+    file = filesystem._open(  # pylint: disable=protected-access
+        url, "rb", block_size=1024, cache_options={"maxblocks": 2},
+        cache_type="bytes", headers={"X-Probe": "1"})
+    first_kwargs = calls.pop()[2]
+    file.tell()
+    calls_after_tell = len(calls)
+    reads: list[bytes] = []
+
+    def read_twice(position: int) -> None:
+        file.seek(position)
+        reads.append(file.read(2) + file.read(2))
+
+    threads = [
+        threading.Thread(target=read_twice, args=(position,))
+        for position in (10, 200)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    file.close()
+
+    assert calls_after_tell == 0
+    assert sorted(reads) == [bytes(range(10, 14)), bytes(range(200, 204))]
+    assert calls == [(url, "rb", {**first_kwargs, "size": 256})] * 2
+    assert first_kwargs == {
+        "block_size": 1024, "autocommit": True,
+        "cache_options": {"maxblocks": 2}, "cache_type": "bytes",
+        "headers": {"X-Probe": "1"}}
+    assert opened[1] is not opened[2]
+    assert all(fake.closed for fake in opened)
+
+
 def a_chain_of_many_blocks(contig: int, blocks: int) -> str:
     """Chain ``blocks`` blocks of 10 bases, with gaps of 5, onto ``+3``."""
     size = 15 * blocks
@@ -771,6 +863,16 @@ def test_a_duckdb_connection_fits_in_half_of_the_memory_guard_budget(
     assert count == 1000
     assert headroom >= _MIN_HEADROOM, (
         f"{headroom >> 20} MiB left under the bound")
+
+
+def test_a_duckdb_connection_runs_four_threads() -> None:
+    connection = liftover_block_table._connect()  # pylint: disable=protected-access
+
+    with connection:
+        settings = dict(connection.execute(
+            "SELECT name, value FROM duckdb_settings()").fetchall())
+
+    assert settings["threads"] == "4"
 
 
 def test_importing_the_grr_facade_loads_no_duckdb() -> None:
