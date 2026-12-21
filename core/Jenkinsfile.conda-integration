@@ -28,15 +28,19 @@
 // same items as the root's run of the same commit -- the protocol
 // plumbing (fsspec http, s3fs, htslib over http) is exactly where a
 // conda-forge build can differ from the PyPI wheel. The compose project
-// is scoped to this build: the nightly's pinned fan-out (#1430) runs
-// three builds of this job at once, possibly on one agent, next to the
+// is scoped to this build: the nightly's fan-out (#1430, #2738) runs
+// four builds of this job at once, possibly on one agent, next to the
 // root pipeline's own `gain-ci-*` projects.
 //
 // Advisory per push: a red posts the Zulip alert and blocks nothing
 // there, and PYTHON_VERSION is left empty so the solve tests what a
 // user's `mamba create` resolves to today. Jenkinsfile.nightly runs this
-// job three more times against the master rebuild, pinned to each Python
-// of its `pinnedPythons` list (#1430) -- a red there gates the nightly's
+// job four more times against the master rebuild: once pinned to each
+// Python of its `pinnedPythons` list (#1430), on the label `builder`,
+// and once unpinned on dory, with AGENT_LABEL=dory (#2738). dory has no
+// AVX2, and the conda-forge builds of DuckDB 2 need AVX2: on such a CPU
+// run.sh adds `python-duckdb<2` to the solve (ADR 0049), and the run
+// proves that path. A red in any of the four gates the nightly's
 // staging deploy like every other nightly downstream. gain-release
 // requires the most recent completed run for the commit it tags to be
 // SUCCESS, and triggers one itself when none exists (#1431) -- so a
@@ -48,9 +52,9 @@
 //     'gain-conda-integration'), seeded by gain-seed.
 //   - Triggered downstream from iossifovlab/gain/<branch> on every branch
 //     (see the 'Trigger conda integration' stage in the root Jenkinsfile)
-//     and from Jenkinsfile.nightly's pinned fan-out; safe to run manually
+//     and from Jenkinsfile.nightly's fan-out; safe to run manually
 //     (defaults: master, artefact from the last successful build of
-//     iossifovlab/gain/<BRANCH_NAME>, unpinned).
+//     iossifovlab/gain/<BRANCH_NAME>, unpinned, AGENT_LABEL=builder).
 
 // Zulip failure alert (seqpipe/infra#105). Builds that pass say nothing.
 //
@@ -96,7 +100,12 @@ pipeline {
     // #799 this job was pinned to `pooh`, whose persistent http-GRR cache
     // was the only warm copy of the ~787MB genome — a single point of
     // failure the node-local trees remove.
-    agent { label 'builder' }
+    //
+    // AGENT_LABEL overrides the label (#2738). Jenkinsfile.nightly sets
+    // it to `dory`, an agent without AVX2, for its fourth, unpinned run.
+    // A null parameter (a run before the parameters exist) keeps
+    // `builder`.
+    agent { label "${params.AGENT_LABEL ?: 'builder'}" }
 
     options {
         timeout(time: 2, unit: 'HOURS')
@@ -152,6 +161,13 @@ pipeline {
                 '= unpinned, what a user\'s `mamba create` sees; the ' +
                 'nightly matrix (#1430) sets it.',
         )
+        string(
+            name: 'AGENT_LABEL',
+            defaultValue: 'builder',
+            description: 'Label of the agent to run on. The nightly ' +
+                'sets it to dory, an agent without AVX2, where the ' +
+                'solve pins python-duckdb<2 (#2738).',
+        )
     }
 
     environment {
@@ -166,7 +182,7 @@ pipeline {
         // docker-compose.yaml) is namespaced per build, like the root
         // pipeline's `gain-ci-<tag>`: the job name keeps it apart from the
         // root's projects on a shared agent, the build number from the
-        // nightly's three concurrent pinned runs of this job (#1430). The
+        // nightly's four concurrent runs of this job (#1430, #2738). The
         // network name is what compose derives from the project name; the
         // test container joins it to reach the services by name.
         COMPOSE_PROJECT = "gain-conda-integration-${env.BUILD_NUMBER}"

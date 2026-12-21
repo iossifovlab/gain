@@ -71,6 +71,13 @@ pipelineJob('gain-conda-integration') {
             'what a user\'s `mamba create` sees; the nightly matrix (#1430) ' +
             'sets it.',
         )
+        stringParam(
+            'AGENT_LABEL',
+            'builder',
+            'Label of the agent to run on. The nightly sets it to dory, ' +
+            'an agent without AVX2, where the solve pins python-duckdb<2 ' +
+            '(#2738).',
+        )
     }
 
     definition {

@@ -1147,19 +1147,36 @@ EOF
             // the same file rattler-build embeds in the package's
             // tests; it is mounted alone at /smoke so nothing but the
             // installed package is on the walk's sys.path. Exit codes
-            // from the driver: 2 = never resolved, 3 = walk failed.
+            // from the driver: 2 = never resolved, 3 = walk failed,
+            // 4 = the DuckDB check failed.
+            //
+            // The conda-forge builds of DuckDB 2 need AVX2 (#2738), and
+            // this stage can land on an agent without it, for example
+            // dory. core/conda-integration/duckdb_avx2.sh is mounted
+            // read-only at /duckdb-avx2, because the conda-builder image
+            // does not hold it. Before the solve, its `extra-specs` adds
+            // `python-duckdb<2` on a CPU without AVX2, the pin that the
+            // getting-started docs give such a user (ADR 0049). After
+            // the solve, its `check-version` prints the DuckDB version,
+            // and fails without AVX2 when the major version is not 1.
+            // Its output goes to install-smoke/duckdb.txt, for the note.
             when { expression { !params.DRY_RUN } }
             steps {
                 script {
                     int rc = sh(
                         returnStatus: true,
                         script: '''
+                            echo "install smoke on agent ${NODE_NAME}"
+                            rm -rf install-smoke
+                            mkdir -p install-smoke
                             DOCKER_USER="$(id -u):$(id -g)"
                             docker run --rm -i \
                                 --user "$DOCKER_USER" \
                                 -e HOME=/tmp \
                                 -e TAG_NAME \
                                 -v "$PWD/core/conda-recipe/tests:/smoke:ro" \
+                                -v "$PWD/core/conda-integration/duckdb_avx2.sh:/duckdb-avx2/duckdb_avx2.sh:ro" \
+                                -v "$PWD/install-smoke:/smoke-out" \
                                 -w /tmp \
                                 "${CONDA_BUILDER}" \
                                 bash -s <<'EOF'
@@ -1170,15 +1187,20 @@ set -u
 export MAMBA_ROOT_PREFIX=/tmp/mamba
 prefix=/tmp/smoke-env
 spec="gain-core==${TAG_NAME}"
+cpu_specs="$(bash /duckdb-avx2/duckdb_avx2.sh extra-specs < /dev/null)"
+cpu_spec_list=()
+if [ -n "$cpu_specs" ]; then
+    mapfile -t cpu_spec_list <<< "$cpu_specs"
+fi
 deadline=$(( $(date +%s) + 600 ))
 attempt=0
 while :; do
     attempt=$((attempt + 1))
     rm -rf "$prefix"
-    echo "attempt $attempt: micromamba create -p $prefix -c conda-forge -c bioconda -c iossifovlab $spec"
+    echo "attempt $attempt: micromamba create -p $prefix -c conda-forge -c bioconda -c iossifovlab $spec ${cpu_spec_list[*]}"
     if micromamba create -y -p "$prefix" \
             -c conda-forge -c bioconda -c iossifovlab \
-            "$spec" > /tmp/solve.log 2>&1; then
+            "$spec" "${cpu_spec_list[@]}" > /tmp/solve.log 2>&1; then
         break
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
@@ -1191,6 +1213,14 @@ while :; do
     sleep 30
 done
 micromamba list -p "$prefix" | grep -i -E '^\\s*(gain-core|python)\\s'
+bash /duckdb-avx2/duckdb_avx2.sh check-version /proc/cpuinfo \
+    <(micromamba list -p "$prefix") < /dev/null > /smoke-out/duckdb.txt 2>&1
+duckdb_rc=$?
+cat /smoke-out/duckdb.txt
+if [ "$duckdb_rc" -ne 0 ]; then
+    echo "SMOKE: $spec installed, but the DuckDB check failed"
+    exit 4
+fi
 "$prefix/bin/python" /smoke/entry_point_walk.py gain-core || {
     echo "SMOKE: $spec installed, but the entry-point walk failed"
     exit 3
@@ -1206,6 +1236,16 @@ EOF
                             "gain-core==${env.TAG_NAME} did not " +
                             'resolve from anaconda.org/iossifovlab ' +
                             'within 10 min'
+                    } else if (rc == 4) {
+                        // The output of `check-version` names the
+                        // version that the solve installed.
+                        String found = fileExists('install-smoke/duckdb.txt')
+                            ? readFile('install-smoke/duckdb.txt').trim()
+                            : 'no output of the DuckDB check'
+                        note = 'install smoke: UNSTABLE — installed, ' +
+                            'but the DuckDB check failed: expected ' +
+                            'python-duckdb 1.x on an agent without ' +
+                            "AVX2 (${env.NODE_NAME}), found: ${found}"
                     } else {
                         note = 'install smoke: UNSTABLE — installed, ' +
                             'but the entry-point walk failed ' +

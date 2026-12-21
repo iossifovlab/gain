@@ -29,7 +29,13 @@
 //                                      unpinned (what a user's `mamba
 //                                      create` resolves to today);
 //                                      the nightly adds the pinned
-//                                      view (#1430)
+//                                      view (#1430), plus a fourth,
+//                                      unpinned run on dory
+//                                      (AGENT_LABEL=dory, #2738). dory
+//                                      has no AVX2, which the
+//                                      conda-forge builds of DuckDB 2
+//                                      need, so that solve pins
+//                                      python-duckdb<2 (ADR 0049)
 //   - /gain-staging-deploy           — deploys gainweb to pooh
 //                                      (gain.seqpipe.org) pinned to
 //                                      the master rebuild's
@@ -363,7 +369,11 @@ pipeline {
             // `Deploy on pooh` from running, exactly as a python-matrix
             // red does. The job also posts its own alert on its own topic
             // for each red, as every nightly-triggered downstream does;
-            // the nightly alert is the one that ties the three together.
+            // the nightly alert is the one that ties the runs together.
+            //
+            // The same parallel block also holds a fourth, unpinned run
+            // on dory (#2738), the agent without AVX2; see the comment
+            // above `pins['conda-integration dory']`.
             steps {
                 script {
                     // The pin list. Meant to be the same versions as the
@@ -421,6 +431,84 @@ pipeline {
                                         ),
                                     ],
                                 )
+                            }
+                        }
+                    }
+
+                    // The fourth run (#2738): unpinned, on dory. The
+                    // conda-forge builds of DuckDB 2 need AVX2, and dory
+                    // has none, so the solve of the job adds
+                    // `python-duckdb<2` there (ADR 0049) and checks the
+                    // version after the solve. It gates `Deploy on pooh`
+                    // like the pinned runs. The same commit and build pin
+                    // as the pinned runs: without them, the commit guard
+                    // of the job fails whenever master is ahead of the last
+                    // good package.
+                    //
+                    // The timeout covers the wait in the queue and the
+                    // run: when dory is down, the branch fails by name
+                    // and the nightly does not wait for its own 6 hours.
+                    // An expired timeout ends as ABORTED, so the branch
+                    // turns it into error(...), and the nightly ends
+                    // FAILURE and alerts. Any other interruption, for
+                    // example a red run of the job, goes on unchanged.
+                    pins['conda-integration dory'] = {
+                        catchError(buildResult: 'FAILURE',
+                                   stageResult: 'FAILURE') {
+                            try {
+                                timeout(time: 90, unit: 'MINUTES') {
+                                    build(
+                                        job: '/gain-conda-integration',
+                                        wait: true,
+                                        propagate: true,
+                                        parameters: [
+                                            string(
+                                                name: 'BRANCH_NAME',
+                                                value: 'master',
+                                            ),
+                                            string(
+                                                name: 'COMMIT_SHA',
+                                                value: upstreamSha,
+                                            ),
+                                            string(
+                                                name: 'UPSTREAM_PROJECT',
+                                                value: 'iossifovlab/gain/master',
+                                            ),
+                                            string(
+                                                name: 'UPSTREAM_BUILD',
+                                                value: upstreamBuild,
+                                            ),
+                                            string(
+                                                name: 'PYTHON_VERSION',
+                                                value: '',
+                                            ),
+                                            string(
+                                                name: 'AGENT_LABEL',
+                                                value: 'dory',
+                                            ),
+                                        ],
+                                    )
+                                }
+                            } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
+                                // The cause that the `timeout` step
+                                // attaches is TimeoutStepExecution's
+                                // ExceededTimeout. Matched by name, so a
+                                // move of the class cannot break the
+                                // compile of the whole nightly.
+                                boolean expired = false
+                                for (def cause in e.causes) {
+                                    if (cause.getClass().getSimpleName() ==
+                                            'ExceededTimeout') {
+                                        expired = true
+                                    }
+                                }
+                                if (!expired) {
+                                    throw e
+                                }
+                                error('conda-integration dory: the run of ' +
+                                      'gain-conda-integration on dory did ' +
+                                      'not finish within 90 minutes, the ' +
+                                      'wait in the queue included')
                             }
                         }
                     }
