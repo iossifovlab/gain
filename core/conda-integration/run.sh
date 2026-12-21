@@ -18,6 +18,12 @@
 # overrides only PYTHON_VERSION (empty = unpinned, what a user's
 # `mamba create` sees; the nightly matrix of #1430 pins it).
 #
+# One exception to the unpinned solve (#2738, ADR 0049): on a CPU without
+# AVX2, duckdb_avx2.sh adds `python-duckdb<2`, because the conda-forge
+# builds of DuckDB 2 need AVX2. The getting-started docs tell a user on
+# such a CPU to add the same pin. After the solve, the same script checks
+# the DuckDB version that the solve picked.
+#
 # The package cache, $MAMBA_ROOT_PREFIX/pkgs, is the agent's
 # ${HOME}/conda_pkgs_cache, bind-mounted by the job and shared with the
 # root pipeline's `Conda packages` stage and the spliceai/vep integration
@@ -125,6 +131,16 @@ specs=("gain-core==$VERSION" "pytest==9.2.0" "pytest-mock" "pytest-xdist"
 if [ -n "$PYTHON_VERSION" ]; then
     specs+=("python=$PYTHON_VERSION")
 fi
+# The conda-forge builds of DuckDB 2 need AVX2, and `import duckdb` of
+# DuckDB 2 stops with SIGILL on a CPU without it (#2738). On such an
+# agent the script prints `python-duckdb<2`, the pin that the docs tell a
+# user on such a CPU to add (ADR 0049). It reads the CPU flags, never the
+# host name: the container sees the flags of the host.
+cpu_specs="$(bash /opt/conda-integration/duckdb_avx2.sh extra-specs)"
+mapfile -t cpu_spec_list <<< "$cpu_specs"
+if [ -n "$cpu_specs" ]; then
+    specs+=("${cpu_spec_list[@]}")
+fi
 echo "solving: ${specs[*]}"
 # Printed with the flags spelled out so the console log is the evidence
 # that no other channel took part (acceptance criterion of #1429).
@@ -150,6 +166,13 @@ if [ "$installed_sha" != "$artefact_sha" ]; then
     exit 1
 fi
 echo "installed = artefact: $(basename "$artefact") ($artefact_sha)"
+
+# The DuckDB that the solve picked. On a CPU without AVX2 the run stops
+# here, by name, when the solve took DuckDB 2 anyway: the tests would
+# each die of SIGILL on `import duckdb`. The version comes from the
+# package list, never from an import.
+bash /opt/conda-integration/duckdb_avx2.sh check-version /proc/cpuinfo \
+    <(micromamba list -p "$ENV_PREFIX")
 
 # Explicit lockfile of what the solve picked, archived by the job so a
 # red caused by conda-forge/bioconda moving is a one-diff diagnosis

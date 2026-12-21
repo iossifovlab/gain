@@ -13,10 +13,17 @@ a base output and the ``gain-spliceai-annotator-tensorflow`` metapackage
 (ADR 0047): its tests read both outputs, and two text guards hold the
 Jenkinsfiles that build and check them. The remaining tests pin the
 first two sets of rules on a throwaway workspace.
+
+The last group covers the pin of DuckDB 1.x on a CPU without AVX2
+(#2738, ADR 0049). It runs ``core/conda-integration/duckdb_avx2.sh``
+against cpuinfo fixtures, and its text guards hold the callers of that
+script: ``run.sh``, the install smoke of ``Jenkinsfile.release``, and
+the dory run of ``Jenkinsfile.nightly``.
 """
 import importlib.util
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -1038,3 +1045,341 @@ def test_script_does_not_import_yaml_until_a_recipe_is_read() -> None:
         capture_output=True, text=True, check=True)
 
     assert result.stdout == "False\n"
+
+
+# The conda-forge builds of DuckDB 2 need AVX2 (#2738). The script reads
+# the CPU flags, never the host name, and needs no Python: run.sh calls
+# it before the solve, in an image with only micromamba and rattler-index.
+DUCKDB_AVX2 = REPO_ROOT / "core" / "conda-integration" / "duckdb_avx2.sh"
+
+CPUINFO_FLAGS = (
+    "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov "
+    "pat pse36 clflush mmx fxsr sse sse2 ht syscall nx lm "
+    "pni ssse3 cx16 sse4_1 sse4_2 popcnt aes xsave avx")
+
+
+def _cpuinfo(
+    tmp_path: pathlib.Path, *, avx2: bool, cpus: int = 2,
+) -> pathlib.Path:
+    flags = f"{CPUINFO_FLAGS} f16c avx2 bmi2" if avx2 else CPUINFO_FLAGS
+    path = tmp_path / ("cpuinfo-avx2" if avx2 else "cpuinfo-no-avx2")
+    path.write_text("".join(
+        f"processor\t: {cpu}\n"
+        "vendor_id\t: GenuineIntel\n"
+        "model name\t: Intel(R) Xeon(R) CPU\n"
+        f"flags\t\t: {flags}\n"
+        "\n"
+        for cpu in range(cpus)))
+    return path
+
+
+def _duckdb_avx2(*args: str | pathlib.Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [shutil.which("bash") or "/bin/bash", str(DUCKDB_AVX2),
+         *map(str, args)],
+        capture_output=True, text=True, check=False)
+
+
+def test_cpu_check_pins_duckdb_1_without_avx2(
+    tmp_path: pathlib.Path,
+) -> None:
+    cpuinfo = _cpuinfo(tmp_path, avx2=False)
+
+    result = _duckdb_avx2("extra-specs", cpuinfo)
+
+    assert (result.returncode, result.stdout) == (0, "python-duckdb<2\n")
+
+
+def test_cpu_check_adds_no_spec_with_avx2(tmp_path: pathlib.Path) -> None:
+    cpuinfo = _cpuinfo(tmp_path, avx2=True)
+
+    result = _duckdb_avx2("extra-specs", cpuinfo)
+
+    assert (result.returncode, result.stdout) == (0, "")
+
+
+def test_cpu_check_reads_avx2_from_a_cpuinfo_of_many_cpus(
+    tmp_path: pathlib.Path,
+) -> None:
+    # A real /proc/cpuinfo is larger than a pipe buffer. A reader that
+    # stops at the first match must not turn into "no avx2".
+    cpuinfo = _cpuinfo(tmp_path, avx2=True, cpus=512)
+
+    result = _duckdb_avx2("extra-specs", cpuinfo)
+
+    assert (result.returncode, result.stdout) == (0, "")
+
+
+def test_cpu_check_reads_proc_cpuinfo_without_an_argument() -> None:
+    # run.sh and the install smoke both call the bare form.
+    proc_cpuinfo = pathlib.Path("/proc/cpuinfo")
+    if not proc_cpuinfo.exists():
+        pytest.skip("/proc/cpuinfo is not on this host")
+    host_has_avx2 = any(
+        "avx2" in line.split(":", 1)[1].split()
+        for line in proc_cpuinfo.read_text().splitlines()
+        if line.startswith("flags") and ":" in line)
+
+    result = _duckdb_avx2("extra-specs")
+
+    expected = "" if host_has_avx2 else "python-duckdb<2\n"
+    assert (result.returncode, result.stdout) == (0, expected)
+
+
+def _package_list(tmp_path: pathlib.Path, duckdb: str) -> pathlib.Path:
+    # The layout of `micromamba list -p <env>`.
+    path = tmp_path / f"packages-{duckdb}.txt"
+    path.write_text(textwrap.dedent(f"""\
+        List of packages in environment: "/tmp/env"
+
+          Name           Version  Build               Channel
+        ────────────────────────────────────────────────────────
+          duckdb         {duckdb}  hd8ed1ab_0          conda-forge
+          python         3.13.5   h4724d56_2_cp313    conda-forge
+          python-duckdb  {duckdb}  py313h7033f15_0     conda-forge
+        """))
+    return path
+
+
+def test_version_check_fails_for_duckdb_2_without_avx2(
+    tmp_path: pathlib.Path,
+) -> None:
+    cpuinfo = _cpuinfo(tmp_path, avx2=False)
+    packages = _package_list(tmp_path, "2.0.1")
+
+    result = _duckdb_avx2("check-version", cpuinfo, packages)
+
+    assert result.returncode == 1
+    assert "python-duckdb 1.x" in result.stderr
+    assert "python-duckdb 2.0.1" in result.stderr
+
+
+def test_version_check_passes_duckdb_1_without_avx2(
+    tmp_path: pathlib.Path,
+) -> None:
+    cpuinfo = _cpuinfo(tmp_path, avx2=False)
+    packages = _package_list(tmp_path, "1.5.0")
+
+    result = _duckdb_avx2("check-version", cpuinfo, packages)
+
+    assert (result.returncode, result.stdout) == (
+        0, "python-duckdb 1.5.0\n")
+
+
+@pytest.mark.parametrize("duckdb", ["1.5.0", "2.0.1"])
+def test_version_check_passes_each_duckdb_with_avx2(
+    tmp_path: pathlib.Path, duckdb: str,
+) -> None:
+    cpuinfo = _cpuinfo(tmp_path, avx2=True)
+    packages = _package_list(tmp_path, duckdb)
+
+    result = _duckdb_avx2("check-version", cpuinfo, packages)
+
+    assert (result.returncode, result.stdout) == (
+        0, f"python-duckdb {duckdb}\n")
+
+
+def _read_or_skip(path: pathlib.Path) -> str:
+    # The CI image copies neither the Dockerfile nor the Jenkinsfiles.
+    if not path.exists():
+        pytest.skip(f"{path} is not in this checkout")
+    return path.read_text()
+
+
+DUCKDB_AVX2_IN_IMAGE = "/opt/conda-integration/duckdb_avx2.sh"
+
+
+def test_conda_integration_image_copies_the_duckdb_script() -> None:
+    dockerfile = _read_or_skip(
+        REPO_ROOT / "core" / "conda-integration" / "Dockerfile")
+    instructions = re.sub(r"\\\n\s*", " ", dockerfile).splitlines()
+    copies = [
+        line.split() for line in instructions
+        if line.startswith("COPY ")
+        and "core/conda-integration/run.sh" in line]
+
+    assert len(copies) == 1
+    assert "core/conda-integration/duckdb_avx2.sh" in copies[0]
+    assert copies[0][-1] == "/opt/conda-integration/"
+
+
+def test_run_sh_adds_the_cpu_specs_to_its_solve() -> None:
+    run_sh = CONDA_INTEGRATION_RUN.read_text()
+    call = run_sh.index(
+        f'cpu_specs="$(bash {DUCKDB_AVX2_IN_IMAGE} extra-specs)"')
+    added = run_sh.index('specs+=("${cpu_spec_list[@]}")')
+    create = run_sh.index('flock "$LOCK" micromamba create')
+
+    assert call < added < create
+    assert '"${specs[@]}"' in run_sh[create:]
+
+
+def test_run_sh_checks_the_duckdb_version_after_its_solve() -> None:
+    run_sh = CONDA_INTEGRATION_RUN.read_text()
+    create = run_sh.index('flock "$LOCK" micromamba create')
+    check = run_sh.index(
+        f"bash {DUCKDB_AVX2_IN_IMAGE} check-version /proc/cpuinfo")
+    tests = run_sh.index('"$ENV_PREFIX/bin/python" -m pytest')
+
+    assert create < check < tests
+    assert 'micromamba list -p "$ENV_PREFIX"' in run_sh[check:tests]
+
+
+DUCKDB_AVX2_IN_SMOKE = "/duckdb-avx2/duckdb_avx2.sh"
+
+
+def _install_smoke_stage() -> str:
+    return _jenkinsfile_stage(
+        REPO_ROOT / "Jenkinsfile.release", "Post-publish: install smoke")
+
+
+def test_install_smoke_mounts_the_duckdb_script_read_only() -> None:
+    stage = _install_smoke_stage()
+
+    assert (
+        '-v "$PWD/.duckdb-avx2/duckdb_avx2.sh:'
+        f'{DUCKDB_AVX2_IN_SMOKE}:ro"') in stage
+
+
+def test_install_smoke_reads_the_duckdb_script_from_master() -> None:
+    # The stage runs in the checkout of the tag. A tag cut before
+    # #2738 has no duckdb_avx2.sh, and Docker then mounts an empty
+    # directory in its place.
+    stage = _install_smoke_stage()
+    fetch = stage.index(
+        "git fetch --no-tags origin +master:refs/remotes/origin/master")
+    show = stage.index(
+        "git show origin/master:core/conda-integration/duckdb_avx2.sh"
+        " > .duckdb-avx2/duckdb_avx2.sh")
+    run = stage.index("docker run")
+
+    assert fetch < show < run
+    assert "$PWD/core/conda-integration/duckdb_avx2.sh" not in stage
+    # A failed read exits 5, not git's own rc, so the note does not
+    # claim an install that never ran.
+    for start in (fetch, show):
+        line = stage[start:stage.index("\n", start)]
+        assert line.endswith("|| exit 5")
+    note = stage[stage.index("rc == 5)"):]
+    assert "duckdb_avx2.sh" in note[:note.index("} else")]
+
+
+def test_install_smoke_adds_the_cpu_specs_to_its_solve() -> None:
+    stage = _install_smoke_stage()
+    call = stage.index(
+        f'cpu_specs="$(bash {DUCKDB_AVX2_IN_SMOKE} extra-specs')
+    create = stage.index('if micromamba create -y -p "$prefix"')
+
+    assert call < create
+    assert '"$spec" "${cpu_spec_list[@]}"' in stage[create:]
+
+
+def test_install_smoke_checks_the_duckdb_version_with_its_own_rc() -> None:
+    stage = _install_smoke_stage()
+    create = stage.index('if micromamba create -y -p "$prefix"')
+    check = stage.index(
+        f"bash {DUCKDB_AVX2_IN_SMOKE} check-version /proc/cpuinfo")
+    walk = stage.index("/smoke/entry_point_walk.py")
+    exit_code = re.search(r"exit (\d+)", stage[check:walk])
+    assert exit_code is not None
+    rc = int(exit_code.group(1))
+    note = stage[stage.index(f"rc == {rc})"):]
+    catch_error = stage.index("catchError(")
+
+    assert create < check < walk
+    assert rc not in (0, 2, 3)
+    assert "python-duckdb 1.x" in note[:note.index("} else")]
+    # The message of the check names the actual version. It goes to
+    # stderr, then through the mount of install-smoke into the note.
+    check_line = stage[check:stage.index("\n", stage.index("\n", check) + 1)]
+    assert "> /smoke-out/duckdb.txt 2>&1" in check_line
+    assert '-v "$PWD/install-smoke:/smoke-out"' in stage
+    assert "readFile('install-smoke/duckdb.txt')" in note
+    assert "${found}" in note[:note.index("} else")]
+    # Each non-zero rc takes the one advisory path.
+    assert stage.count("catchError(") == 1
+    assert stage.rindex("if (rc != 0) {", 0, catch_error) > stage.index(
+        f"rc == {rc})")
+    assert "buildResult: 'UNSTABLE'" in stage[catch_error:]
+
+
+def test_conda_integration_jenkinsfile_takes_its_agent_label() -> None:
+    text = _read_or_skip(REPO_ROOT / "core" / "Jenkinsfile.conda-integration")
+    parameter = text[text.index("name: 'AGENT_LABEL'"):]
+
+    assert parameter.index("defaultValue: 'builder'") < parameter.index(")")
+    assert (
+        """agent { label "${params.AGENT_LABEL ?: 'builder'}" }""" in text)
+
+
+def test_conda_integration_job_dsl_declares_the_agent_label() -> None:
+    text = _read_or_skip(
+        REPO_ROOT / "core" / "jenkins-jobs" / "conda_integration.groovy")
+    parameter = text[text.index("stringParam("):]
+
+    assert re.search(
+        r"stringParam\(\s*'AGENT_LABEL',\s*'builder',", parameter)
+
+
+def _nightly_dory_branch() -> str:
+    stage = _jenkinsfile_stage(
+        REPO_ROOT / "Jenkinsfile.nightly",
+        "Run gain-conda-integration (pinned)")
+    start = stage.index("pins['conda-integration dory'] = {")
+    return stage[start:stage.index("parallel(pins)", start)]
+
+
+def test_nightly_runs_conda_integration_on_dory_with_the_pinned_runs() -> None:
+    stage = _jenkinsfile_stage(
+        REPO_ROOT / "Jenkinsfile.nightly",
+        "Run gain-conda-integration (pinned)")
+    branch = _nightly_dory_branch()
+    build = branch[branch.index("build("):]
+
+    assert stage.index("parallel(pins)") > stage.index(
+        "pins['conda-integration dory']")
+    assert "job: '/gain-conda-integration'" in build
+    assert "propagate: true" in build
+    for name, value in (
+            ("AGENT_LABEL", "'dory'"),
+            ("PYTHON_VERSION", "''"),
+            ("COMMIT_SHA", "upstreamSha"),
+            ("UPSTREAM_BUILD", "upstreamBuild"),
+            ("UPSTREAM_PROJECT", "'iossifovlab/gain/master'"),
+            ("BRANCH_NAME", "'master'")):
+        assert re.search(
+            rf"name: '{name}',\s*value: {re.escape(value)},", build), name
+
+
+def test_nightly_dory_run_fails_by_name_when_its_timeout_expires() -> None:
+    branch = _nightly_dory_branch()
+    catch_error = branch.index("catchError(buildResult: 'FAILURE'")
+    started = branch.index("System.currentTimeMillis()")
+    timeout = branch.index("timeout(time: 90, unit: 'MINUTES')")
+    build = branch.index("build(")
+    catch = branch.index("} catch (Exception e) {")
+    expired = branch.index("System.currentTimeMillis()", catch)
+    error = branch.index("error(", expired)
+
+    message = branch[error:branch.index("')", error)]
+
+    assert catch_error < started < timeout < build < catch < expired < error
+    assert "on dory" in message
+    assert "90 minutes" in message
+    # A failure below the limit, for example a red run, is rethrown
+    # before the error(...) of the timeout.
+    assert re.search(
+        r"if \(elapsed < limitMillis\) \{\s*throw e\s*\}",
+        branch[expired:error])
+    # The limit of the check equals the limit of the timeout step.
+    assert "long limitMillis = 90L * 60L * 1000L" in branch[:started]
+
+
+def test_nightly_dory_run_reads_no_cause_of_the_interruption() -> None:
+    # The script sandbox rejects FlowInterruptedException.getCauses.
+    # A cancelled `build` step also throws an AbortException, or an
+    # interruption with DownstreamFailureCause, never ExceededTimeout.
+    branch = _nightly_dory_branch()
+
+    for call in ("causes", "getCauses", "getClass", "ExceededTimeout"):
+        assert call not in branch, call

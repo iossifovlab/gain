@@ -36,6 +36,15 @@ These parts exist on master before this decision:
 1. The per-commit builds install a committed `conda-lock.yml`.
    `gain-conda-integration` stays the unpinned solve. That job shows what a
    user gets from a fresh install.
+   Amendment (#2738): on an agent without AVX2, the unpinned solve of
+   `gain-conda-integration` adds `python-duckdb<2`. The conda-forge builds
+   of DuckDB 2 need AVX2, and on a CPU without AVX2 `import duckdb` stops
+   the process with an illegal instruction. The job reads the CPU flags,
+   not the host name, so each agent without AVX2 gets the pin. The
+   getting-started page of the gain CLI tells a user on such a CPU to add
+   the same pin. So the job still shows what a user gets when the user
+   follows the docs. The nightly runs the job once on dory, an agent
+   without AVX2, to prove that path.
 2. `conda-lock` writes the lock for `linux-64` and `osx-arm64`. The input of
    `conda-lock` is the env files that `scripts/conda_env.py` generates.
    micromamba installs the lock.

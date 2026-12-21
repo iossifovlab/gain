@@ -37,6 +37,19 @@ Then install the ``gain_core`` conda package:
 
     mamba install -c conda-forge -c bioconda gain-core
 
+.. note::
+
+    The conda-forge builds of DuckDB 2 need a CPU with AVX2. On a CPU
+    without AVX2, ``import duckdb`` stops with an illegal instruction.
+    On such a CPU, add ``python-duckdb<2`` to the install:
+
+    .. code-block:: bash
+
+        mamba install -c conda-forge -c bioconda gain-core "python-duckdb<2"
+
+    To see if your CPU has AVX2 on Linux, run ``grep -w avx2 /proc/cpuinfo``.
+    The command prints nothing when the CPU has no AVX2.
+
 ``gain-core`` is also on PyPI: ``pip install gain-core``.
 
 The ``mamba`` command installs GAIn and all of its dependencies. A simple test to confirm that GAIn is installed correctly is to run

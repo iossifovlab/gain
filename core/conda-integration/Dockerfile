@@ -160,8 +160,11 @@ COPY --chown=mambauser:mambauser scripts/conda_dev_channel_update.sh \
 COPY --chown=mambauser:mambauser CLAUDE.md /testbed/
 COPY --chown=mambauser:mambauser docs/agents /testbed/docs/agents
 RUN chmod -R a+rwX /testbed
+# duckdb_avx2.sh pins DuckDB 1.x on a CPU without AVX2 (#2738); run.sh
+# calls it before and after the solve.
 COPY --chown=mambauser:mambauser core/conda-integration/run.sh \
-    core/conda-integration/assert_installed.py /opt/conda-integration/
+    core/conda-integration/assert_installed.py \
+    core/conda-integration/duckdb_avx2.sh /opt/conda-integration/
 
 WORKDIR /testbed/core
 ENTRYPOINT ["/bin/bash", "/opt/conda-integration/run.sh"]
