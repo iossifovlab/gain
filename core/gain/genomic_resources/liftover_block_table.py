@@ -360,7 +360,10 @@ class _PositionedFile:
         self._read_lock = threading.Lock()
         self._local = threading.local()
         self._files_lock = threading.Lock()
-        self._files: list[IO[bytes]] = []
+        # Keyed by thread ident, not in ``self._local``: a DuckDB worker
+        # thread gets a new Python thread state at each call into the
+        # filesystem, and that empties its ``threading.local`` data.
+        self._files: dict[int, IO[bytes]] = {}
 
     def _position(self) -> int:
         position: int = getattr(self._local, "position", 0)
@@ -370,12 +373,13 @@ class _PositionedFile:
         """Return the file that the calling thread reads, and its lock."""
         if self._open_file is None:
             return self._file, self._read_lock
-        file: IO[bytes] | None = getattr(self._local, "file", None)
+        ident = threading.get_ident()
+        with self._files_lock:
+            file = self._files.get(ident)
         if file is None:
             file = self._open_file()
-            self._local.file = file
             with self._files_lock:
-                self._files.append(file)
+                self._files[ident] = file
         return file, nullcontext()
 
     def seek(self, offset: int, whence: int = 0) -> int:
@@ -419,8 +423,8 @@ class _PositionedFile:
     def close(self) -> None:
         """Close the first file and each file that a thread opened."""
         with self._files_lock:
-            files, self._files = self._files, []
-        for file in files:
+            files, self._files = self._files, {}
+        for file in files.values():
             file.close()
         self._file.close()
 

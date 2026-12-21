@@ -13,12 +13,15 @@ import tomllib
 from collections.abc import Callable, Generator
 from datetime import UTC, datetime, timedelta
 from itertools import starmap
+from typing import Any, ClassVar
 
 import duckdb
 import fsspec.implementations.http as fsspec_http
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from fsspec.implementations.http import HTTPFileSystem
+from fsspec.implementations.http import HTTPFileSystem, HTTPStreamFile
+from fsspec.implementations.local import LocalFileSystem
 from gain.genomic_resources import liftover_block_table
 from gain.genomic_resources.cached_repository import GenomicResourceCachedRepo
 from gain.genomic_resources.cli import cli_manage
@@ -565,13 +568,40 @@ def test_a_duckdb_file_keeps_a_read_position_for_each_thread(
     assert stock_class.__module__.startswith(("fsspec.", "s3fs."))
 
 
-def a_positioned_file() -> liftover_block_table._PositionedFile:  # pylint: disable=protected-access
+class SizedFile(io.BytesIO):
+    """A fake http file: the bytes, and the ``size`` of an fsspec file."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.size = len(data)
+
+
+class UnreadFile(SizedFile):
+    """A first file that a file for each thread must never read."""
+
+    def seek(self, *_args: object) -> int:
+        raise AssertionError("the first file was seeked")
+
+    def read(self, *_args: object) -> bytes:
+        raise AssertionError("the first file was read")
+
+
+@pytest.fixture(params=["locked", "per-thread"])
+def positioned_file(
+    request: pytest.FixtureRequest,
+) -> liftover_block_table._PositionedFile:  # pylint: disable=protected-access
+    """A file of the bytes 0 to 255, in each mode of `_PositionedFile`."""
+    data = bytes(range(256))
+    if request.param == "locked":
+        return liftover_block_table._PositionedFile(io.BytesIO(data))  # pylint: disable=protected-access
     return liftover_block_table._PositionedFile(  # pylint: disable=protected-access
-        io.BytesIO(bytes(range(256))))
+        UnreadFile(data), lambda: SizedFile(data))
 
 
-def test_a_duckdb_file_seeks_from_its_position_and_from_the_end() -> None:
-    file = a_positioned_file()
+def test_a_duckdb_file_seeks_from_its_position_and_from_the_end(
+    positioned_file: liftover_block_table._PositionedFile,  # pylint: disable=protected-access
+) -> None:
+    file = positioned_file
     other_positions: list[int] = []
 
     file.seek(100)
@@ -592,8 +622,10 @@ def test_a_duckdb_file_seeks_from_its_position_and_from_the_end() -> None:
     assert file.tell() == 256
 
 
-def test_a_duckdb_file_reads_into_a_buffer_at_the_thread_position() -> None:
-    file = a_positioned_file()
+def test_a_duckdb_file_reads_into_a_buffer_at_the_thread_position(
+    positioned_file: liftover_block_table._PositionedFile,  # pylint: disable=protected-access
+) -> None:
+    file = positioned_file
     buffer = bytearray(10)
 
     file.seek(250)
@@ -609,22 +641,15 @@ def test_a_duckdb_file_reads_into_a_buffer_at_the_thread_position() -> None:
 ])
 def test_a_duckdb_file_refuses_a_bad_seek_and_keeps_the_position(
     offset: int, whence: int,
+    positioned_file: liftover_block_table._PositionedFile,  # pylint: disable=protected-access
 ) -> None:
-    file = a_positioned_file()
+    file = positioned_file
     file.seek(10)
 
     with pytest.raises(ValueError, match=r"whence|negative"):
         file.seek(offset, whence)
 
     assert file.tell() == 10
-
-
-class SizedFile(io.BytesIO):
-    """A fake http file: the bytes, and the ``size`` of an fsspec file."""
-
-    def __init__(self, data: bytes) -> None:
-        super().__init__(data)
-        self.size = len(data)
 
 
 def test_two_threads_read_one_http_duckdb_file_at_the_same_time() -> None:
@@ -686,10 +711,14 @@ def test_an_http_duckdb_file_opens_one_file_for_each_reading_thread(
     file.tell()
     calls_after_tell = len(calls)
     reads: list[bytes] = []
+    # Both threads live until both read: a later thread can reuse the
+    # ident of a thread that ended, and with it the file of that thread.
+    both_read = threading.Barrier(2, timeout=5)
 
     def read_twice(position: int) -> None:
         file.seek(position)
         reads.append(file.read(2) + file.read(2))
+        both_read.wait()
 
     threads = [
         threading.Thread(target=read_twice, args=(position,))
@@ -709,6 +738,129 @@ def test_an_http_duckdb_file_opens_one_file_for_each_reading_thread(
         "headers": {"X-Probe": "1"}}
     assert opened[1] is not opened[2]
     assert all(fake.closed for fake in opened)
+
+
+def test_a_duckdb_file_closes_the_file_of_each_thread_on_exit() -> None:
+    data = bytes(range(256))
+    opened: list[SizedFile] = []
+
+    def open_file() -> SizedFile:
+        opened.append(SizedFile(data))
+        return opened[-1]
+
+    first = SizedFile(data)
+    with liftover_block_table._PositionedFile(first, open_file) as file:  # pylint: disable=protected-access
+        file.read(4)
+        worker = threading.Thread(target=lambda: file.read(4))
+        worker.start()
+        worker.join(10)
+
+    assert len(opened) == 2
+    assert all(fake.closed for fake in [first, *opened])
+
+
+class FakeStreamFile(HTTPStreamFile):
+    """A fake http file of a server without range reads."""
+
+    def __init__(self, data: bytes) -> None:  # pylint: disable=super-init-not-called
+        self._data = io.BytesIO(data)
+
+    def seek(self, loc: int, whence: int = 0) -> int:
+        return self._data.seek(loc, whence)
+
+    def read(self, length: int = -1) -> bytes:
+        return self._data.read(length)
+
+    def close(self) -> None:
+        self._data.close()
+
+
+def test_an_http_duckdb_file_of_a_stream_reads_one_file_under_a_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def open_a_stream(
+        _filesystem: HTTPFileSystem, path: str, *_args: object,
+        **_kwargs: object,
+    ) -> FakeStreamFile:
+        calls.append(path)
+        return FakeStreamFile(bytes(range(256)))
+
+    monkeypatch.setattr(HTTPFileSystem, "_open", open_a_stream)
+    filesystem = liftover_block_table._DuckDBHTTPFileSystem()  # pylint: disable=protected-access
+    file = filesystem._open("http://grr.example/blocks.parquet", "rb")  # pylint: disable=protected-access
+    reads: list[bytes] = []
+    worker = threading.Thread(target=lambda: reads.append(file.read(4)))
+
+    file.seek(10)
+    reads.append(file.read(4))
+    worker.start()
+    worker.join(10)
+
+    assert reads == [bytes(range(10, 14)), bytes(range(4))]
+    assert calls == ["http://grr.example/blocks.parquet"]
+
+
+class _PerThreadLocalFileSystem(  # pylint: disable=abstract-method
+        liftover_block_table._PositionedReads,  # pylint: disable=protected-access
+        LocalFileSystem):
+    """A local filesystem that opens a file for each reading thread.
+
+    It records the handle and the OS thread of each per-thread open, and
+    it keeps each handle, so that no two handles share an ``id``.
+    """
+
+    protocol = "perthread"
+    _file_for_each_thread = True
+    opens: ClassVar[list[tuple[int, int]]] = []
+    handles: ClassVar[list[Any]] = []
+
+    @classmethod
+    def _strip_protocol(cls, path: str) -> str:
+        return str(path).removeprefix("perthread://")
+
+    def _open(
+        self, path: str, mode: str = "rb", block_size: int | None = None,
+        autocommit: bool = True,
+        cache_options: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        file = super()._open(
+            path, mode, block_size=block_size, autocommit=autocommit,
+            cache_options=cache_options, **kwargs)
+        self.handles.append(file)
+        open_file = file._open_file  # pylint: disable=protected-access
+
+        def counted() -> Any:
+            self.opens.append((id(file), threading.get_ident()))
+            return open_file()
+
+        file._open_file = counted  # pylint: disable=protected-access
+        return file
+
+
+def test_a_duckdb_query_opens_one_file_for_each_handle_and_thread(
+    tmp_path: pathlib.Path,
+) -> None:
+    path = tmp_path / "rows.parquet"
+    pq.write_table(
+        pa.table({"a": list(range(40_000))}), path, row_group_size=1_000)
+    _PerThreadLocalFileSystem.opens = []
+    _PerThreadLocalFileSystem.handles = []
+    _PerThreadLocalFileSystem.clear_instance_cache()
+    connection = liftover_block_table._connect()  # pylint: disable=protected-access
+
+    with connection:
+        connection.register_filesystem(_PerThreadLocalFileSystem())
+        total = connection.execute(
+            "SELECT sum(a) FROM read_parquet($url)",
+            {"url": f"perthread://{path}"}).fetchone()
+    opens = _PerThreadLocalFileSystem.opens
+
+    assert total == (sum(range(40_000)),)
+    assert opens
+    assert len(opens) == len(set(opens))
 
 
 def a_chain_of_many_blocks(contig: int, blocks: int) -> str:
@@ -865,14 +1017,26 @@ def test_a_duckdb_connection_fits_in_half_of_the_memory_guard_budget(
         f"{headroom >> 20} MiB left under the bound")
 
 
-def test_a_duckdb_connection_runs_four_threads() -> None:
-    connection = liftover_block_table._connect()  # pylint: disable=protected-access
+def test_the_connection_of_a_block_table_reader_runs_four_threads(
+    tmp_path: pathlib.Path,
+) -> None:
+    root = tmp_path / "grr"
+    a_grr().with_resource("chain", a_chain_with_gaps_strands_and_renames()) \
+        .build_repo(root)
+    repo = chain_repo(root, tmp_path / "cache", cached=False)
+    reader = liftover_block_table.BlockTableReader(repo.get_resource("chain"))
+    with duckdb.connect() as default:
+        default_threads = default.execute(
+            "SELECT current_setting('threads')").fetchone()
 
-    with connection:
-        settings = dict(connection.execute(
-            "SELECT name, value FROM duckdb_settings()").fetchall())
+    cursor = reader._cursor()  # pylint: disable=protected-access
+    with cursor:
+        threads = cursor.execute(
+            "SELECT current_setting('threads')").fetchone()
 
-    assert settings["threads"] == "4"
+    if default_threads == (4,):
+        pytest.skip("DuckDB runs 4 threads by default on this host")
+    assert threads == (4,)
 
 
 def test_importing_the_grr_facade_loads_no_duckdb() -> None:
