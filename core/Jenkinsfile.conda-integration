@@ -239,6 +239,13 @@ pipeline {
                     if (params.PYTHON_VERSION?.trim()) {
                         label += " py${params.PYTHON_VERSION.trim()}"
                     }
+                    // Name the agent of a run off the default pool, for
+                    // example the nightly's dory run (#2738), so its
+                    // alert shows that the failure is specific to dory.
+                    String agentLabel = params.AGENT_LABEL?.trim()
+                    if (agentLabel && agentLabel != 'builder') {
+                        label += " on ${agentLabel}"
+                    }
                     currentBuild.displayName = \
                         "#${env.BUILD_NUMBER} ${label}"
                 }

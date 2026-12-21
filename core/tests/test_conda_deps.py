@@ -1110,6 +1110,22 @@ def test_cpu_check_reads_avx2_from_a_cpuinfo_of_many_cpus(
     assert (result.returncode, result.stdout) == (0, "")
 
 
+def test_cpu_check_reads_proc_cpuinfo_without_an_argument() -> None:
+    # run.sh and the install smoke both call the bare form.
+    proc_cpuinfo = pathlib.Path("/proc/cpuinfo")
+    if not proc_cpuinfo.exists():
+        pytest.skip("/proc/cpuinfo is not on this host")
+    host_has_avx2 = any(
+        "avx2" in line.split(":", 1)[1].split()
+        for line in proc_cpuinfo.read_text().splitlines()
+        if line.startswith("flags") and ":" in line)
+
+    result = _duckdb_avx2("extra-specs")
+
+    expected = "" if host_has_avx2 else "python-duckdb<2\n"
+    assert (result.returncode, result.stdout) == (0, expected)
+
+
 def _package_list(tmp_path: pathlib.Path, duckdb: str) -> pathlib.Path:
     # The layout of `micromamba list -p <env>`.
     path = tmp_path / f"packages-{duckdb}.txt"
@@ -1239,6 +1255,13 @@ def test_install_smoke_reads_the_duckdb_script_from_master() -> None:
 
     assert fetch < show < run
     assert "$PWD/core/conda-integration/duckdb_avx2.sh" not in stage
+    # A failed read exits 5, not git's own rc, so the note does not
+    # claim an install that never ran.
+    for start in (fetch, show):
+        line = stage[start:stage.index("\n", start)]
+        assert line.endswith("|| exit 5")
+    note = stage[stage.index("rc == 5)"):]
+    assert "duckdb_avx2.sh" in note[:note.index("} else")]
 
 
 def test_install_smoke_adds_the_cpu_specs_to_its_solve() -> None:
