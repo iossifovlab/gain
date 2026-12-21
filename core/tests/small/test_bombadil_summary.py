@@ -183,6 +183,8 @@ def test_an_entry_of_another_form_gives_no_server_error_key(
         "500 http://127.0.0.1:8080/api/x?a=2",
         "500 /api/y",
         "500 file:///api/w",
+        "500 //127.0.0.1:8080/api/q",
+        "500 http://[::1/api",
         "50 http://127.0.0.1:8080/api/z",
         7,
     ]))]
