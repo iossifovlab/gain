@@ -2987,6 +2987,22 @@ describe('AnnotationPipelineComponent', () => {
       expect(errorMessageText()).not.toContain(tooLong);
     });
 
+    it('does not show the late refusal of a save after the user selects another pipeline', () => {
+      startOnLoadedList('id3');
+      component.currentPipelineText = 'edited';
+      const answer = new Subject<string>();
+      vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(answer);
+      component.save();
+      component.onPipelineClick(component.pipelines[0]);
+
+      answer.error(new HttpErrorResponse({
+        status: 400, error: {reason: tooLong}, url: '/api/pipelines/user',
+      }));
+
+      expect(errorMessageText()).not.toContain(tooLong);
+      expect(component.disableActions).toBe(false);
+    });
+
     it('clears the save error after a successful save', () => {
       showRefusedSave();
       vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(of('id3'));

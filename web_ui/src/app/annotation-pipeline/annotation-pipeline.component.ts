@@ -172,6 +172,9 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
   // The cause of the last refused save, save-as or autosave. It is shown in
   // the .error-message div with configError and loadError.
   public saveError = '';
+  // Bumped when a save starts and when another pipeline is selected. A
+  // refusal shows only if no newer save or selection came after its save.
+  private saveGeneration = 0;
   public currentTemporaryPipelineError: string | undefined;
   public filteredPipelines: Pipeline[] = null;
   public dropdownControl = new FormControl<string>('');
@@ -728,7 +731,7 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
     }
     this.configError = '';
     this.validationUnavailable = '';
-    this.saveError = '';
+    this.clearSaveError();
     // The text a pending validation was for is being replaced.
     this.validationPendingOnLoad = false;
     this.pipelineStateService.isConfigValid.set(true);
@@ -991,12 +994,13 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
 
     let savedName = '';
     let savedContent = '';
+    let generation = 0;
     newNameModalRef.afterClosed().pipe(
       switchMap((name: string) => {
         if (name) {
           savedName = name;
           savedContent = this.currentPipelineText;
-          this.saveError = '';
+          generation = this.clearSaveError();
           return this.annotationPipelineService.savePipeline('', name, savedContent);
         }
         this.disableActions = false;
@@ -1012,18 +1016,35 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
         this.saveAsFrames = frames;
         this.getPipelines(pipelineId, false, savedPipelinePatch(saved, id => frames.get(id)));
       },
-      error: (err: unknown) => this.onSaveRefused(err),
+      error: (err: unknown) => this.onSaveRefused(err, generation),
     });
   }
 
+  /** Clear the shown save error, and return the new save generation. */
+  private clearSaveError(): number {
+    this.saveError = '';
+    this.saveGeneration += 1;
+    return this.saveGeneration;
+  }
+
+  /**
+   * Show why the backend refused the save of `generation`. A newer save or
+   * a newer pipeline selection hides the refusal of an older save.
+   */
+  private showSaveError(err: unknown, generation: number): void {
+    if (generation === this.saveGeneration) {
+      this.saveError = saveErrorOf(err);
+    }
+  }
+
   /** Show why the backend refused a save, and enable the actions again. */
-  private onSaveRefused(err: unknown): void {
-    this.saveError = saveErrorOf(err);
+  private onSaveRefused(err: unknown, generation: number): void {
+    this.showSaveError(err, generation);
     this.disableActions = false;
   }
 
   public autoSave(): Observable<string> {
-    this.saveError = '';
+    const generation = this.clearSaveError();
     return this.annotationPipelineService.savePipeline(
       this.currentTemporaryPipelineId,
       '',
@@ -1045,7 +1066,7 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
       // The editor shows the cause, and the callers get no id: a wrapper
       // must not annotate or create a job on a pipeline that is not saved.
       catchError((err: unknown) => {
-        this.saveError = saveErrorOf(err);
+        this.showSaveError(err, generation);
         return EMPTY;
       }),
     );
@@ -1057,7 +1078,7 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
     }
 
     this.disableActions = true;
-    this.saveError = '';
+    const generation = this.clearSaveError();
 
     const target = this.selectedPipeline;
     const savedContent = this.currentPipelineText;
@@ -1075,7 +1096,7 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
         );
         this.getPipelines(pipelineId, false, savedPipelinePatch(saved));
       },
-      error: (err: unknown) => this.onSaveRefused(err),
+      error: (err: unknown) => this.onSaveRefused(err, generation),
     });
   }
 
