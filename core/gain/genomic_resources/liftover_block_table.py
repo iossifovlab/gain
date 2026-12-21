@@ -14,9 +14,11 @@ forward strand of the target. The rows are sorted by ``chrom, start``.
 
 from __future__ import annotations
 
+import functools
 import threading
 from array import array
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -28,7 +30,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
-from fsspec.implementations.http import HTTPFileSystem
+from fsspec.implementations.http import HTTPFileSystem, HTTPStreamFile
 
 from gain import logging
 from gain.genomic_resources.cached_repository import CachingProtocol
@@ -338,31 +340,60 @@ class _PositionedFile:
     ``read``, and an fsspec file keeps one position for all threads, so
     a ``seek`` of another thread can come between the two calls
     (#2750). Here ``seek``, ``read`` and ``tell`` work on the position
-    of the calling thread, and a ``read`` seeks the underlying file and
-    reads it under one lock. The other attributes are the attributes of
-    the underlying file.
+    of the calling thread. The other attributes are the attributes of
+    the first file, ``file``.
+
+    Without ``open_file``, a ``read`` seeks ``file`` and reads it under
+    one lock, so the reads of all threads run one at a time. With
+    ``open_file``, each thread reads a file of its own, which
+    ``open_file`` opens at the first ``read``, ``readinto`` or ``seek``
+    of the thread. The reads of different threads then run at the same
+    time, and no thread evicts the block cache of another (#2754).
     """
 
-    def __init__(self, file: IO[bytes]) -> None:
+    def __init__(
+        self, file: IO[bytes],
+        open_file: Callable[[], IO[bytes]] | None = None,
+    ) -> None:
         self._file = file
-        self._lock = threading.Lock()
+        self._open_file = open_file
+        self._read_lock = threading.Lock()
         self._local = threading.local()
+        self._files_lock = threading.Lock()
+        # Keyed by thread ident, not in ``self._local``: a DuckDB worker
+        # thread gets a new Python thread state at each call into the
+        # filesystem, and that empties its ``threading.local`` data.
+        self._files: dict[int, IO[bytes]] = {}
 
     def _position(self) -> int:
         position: int = getattr(self._local, "position", 0)
         return position
 
+    def _thread_file(self) -> tuple[IO[bytes], AbstractContextManager]:
+        """Return the file that the calling thread reads, and its lock."""
+        if self._open_file is None:
+            return self._file, self._read_lock
+        ident = threading.get_ident()
+        with self._files_lock:
+            file = self._files.get(ident)
+        if file is None:
+            file = self._open_file()
+            with self._files_lock:
+                self._files[ident] = file
+        return file, nullcontext()
+
     def seek(self, offset: int, whence: int = 0) -> int:
         """Move the position of the calling thread only."""
+        if whence not in (0, 1, 2):
+            raise ValueError(f"invalid whence: {whence}")
+        file, lock = self._thread_file()
         if whence == 0:
             position = offset
         elif whence == 1:
             position = self._position() + offset
-        elif whence == 2:
-            with self._lock:
-                position = self._file.seek(offset, 2)
         else:
-            raise ValueError(f"invalid whence: {whence}")
+            with lock:
+                position = file.seek(offset, 2)
         if position < 0:
             raise ValueError(f"negative seek position: {position}")
         self._local.position = position
@@ -375,9 +406,10 @@ class _PositionedFile:
     def read(self, size: int = -1) -> bytes:
         """Read at the position of the calling thread, then move it."""
         position = self._position()
-        with self._lock:
-            self._file.seek(position)
-            data = self._file.read(size)
+        file, lock = self._thread_file()
+        with lock:
+            file.seek(position)
+            data = file.read(size)
         self._local.position = position + len(data)
         return data
 
@@ -388,6 +420,14 @@ class _PositionedFile:
         view[:len(data)] = data
         return len(data)
 
+    def close(self) -> None:
+        """Close the first file and each file that a thread opened."""
+        with self._files_lock:
+            files, self._files = self._files, {}
+        for file in files.values():
+            file.close()
+        self._file.close()
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._file, name)
 
@@ -395,7 +435,7 @@ class _PositionedFile:
         return self
 
     def __exit__(self, *_exc: object) -> None:
-        self._file.close()
+        self.close()
 
 
 class _PositionedReads(fsspec.AbstractFileSystem):  # pylint: disable=abstract-method
@@ -404,7 +444,14 @@ class _PositionedReads(fsspec.AbstractFileSystem):  # pylint: disable=abstract-m
     The mixin goes first in the bases of a filesystem class, and the
     filesystem serves only the DuckDB registration: the GRR keeps its
     own filesystem, and its files keep the stock fsspec behavior.
+
+    A class with ``_file_for_each_thread`` set gives each reading thread
+    a file of its own. The other classes read one file under a lock:
+    the ``_open`` of the memory filesystem returns the one stored file
+    for each open, so a second open gives no second file.
     """
+
+    _file_for_each_thread = False
 
     def _open(
         self, path: str, mode: str = "rb", block_size: int | None = None,
@@ -412,12 +459,20 @@ class _PositionedReads(fsspec.AbstractFileSystem):  # pylint: disable=abstract-m
         cache_options: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> Any:
-        file = super()._open(
-            path, mode, block_size=block_size, autocommit=autocommit,
-            cache_options=cache_options, **kwargs)
-        if mode == "rb":
+        open_file = functools.partial(
+            super()._open, path, mode, block_size=block_size,
+            autocommit=autocommit, cache_options=cache_options)
+        file = open_file(**kwargs)
+        if mode != "rb":
+            return file
+        # A server without range reads gives a stream file, and an open
+        # with a known size would give a ranged file that fails.
+        if not self._file_for_each_thread or \
+                isinstance(file, HTTPStreamFile):
             return _PositionedFile(file)
-        return file
+        # The size of the first file spares each open a HEAD request.
+        return _PositionedFile(
+            file, functools.partial(open_file, **{**kwargs, "size": file.size}))
 
 
 class _DuckDBHTTPFileSystem(_PositionedReads, HTTPFileSystem):  # pylint: disable=abstract-method
@@ -426,7 +481,12 @@ class _DuckDBHTTPFileSystem(_PositionedReads, HTTPFileSystem):  # pylint: disabl
     ``HTTPFileSystem`` inherits the abstract ``modified``, which raises
     ``NotImplementedError``. The class serves only the DuckDB
     registration: the GRR keeps its own filesystem.
+
+    Each DuckDB thread reads a file of its own, with its own block cache,
+    so the reads of the threads run at the same time (#2754).
     """
+
+    _file_for_each_thread = True
 
     def modified(self, path: str) -> datetime:
         """Return the ``Last-Modified`` time of a file, or the epoch."""
@@ -478,9 +538,12 @@ _QUERY_SCHEMA = pa.schema([
 #: The I/O threads of a DuckDB 2 connection. Each thread maps a stack of
 #: 8 MiB, and the default of 128 threads adds about 1 GiB to ``VmData``
 #: (#2724). The reader reads one Parquet file through fsspec, so it needs
-#: few I/O threads.
+#: few I/O threads. The worker threads default to the core count, and
+#: each worker that reads an http table holds a file with a block cache
+#: of its own (#2754), so ``threads`` bounds those caches too.
 _DUCKDB_THREAD_CONFIG: dict[str, str | bool | int | float | list[str]] = {
     "async_threads": 4,
+    "threads": 4,
 }
 
 _DUCKDB_CONFIG = {
