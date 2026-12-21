@@ -2,6 +2,7 @@
 import ast
 import contextlib
 import importlib.metadata
+import io
 import logging
 import pathlib
 import random
@@ -562,6 +563,60 @@ def test_a_duckdb_file_keeps_a_read_position_for_each_thread(
         "b": [100, bytes(range(100, 110))],
     }
     assert stock_class.__module__.startswith(("fsspec.", "s3fs."))
+
+
+def a_positioned_file() -> liftover_block_table._PositionedFile:  # pylint: disable=protected-access
+    return liftover_block_table._PositionedFile(  # pylint: disable=protected-access
+        io.BytesIO(bytes(range(256))))
+
+
+def test_a_duckdb_file_seeks_from_its_position_and_from_the_end() -> None:
+    file = a_positioned_file()
+    other_positions: list[int] = []
+
+    file.seek(100)
+    relative = file.seek(5, 1)
+    relative_data = file.read(2)
+    from_end = file.seek(-6, 2)
+    worker = threading.Thread(
+        target=lambda: other_positions.append(file.tell()))
+    worker.start()
+    worker.join(10)
+    end_data = file.read()
+
+    assert relative == 105
+    assert relative_data == bytes([105, 106])
+    assert from_end == 250
+    assert other_positions == [0]
+    assert end_data == bytes(range(250, 256))
+    assert file.tell() == 256
+
+
+def test_a_duckdb_file_reads_into_a_buffer_at_the_thread_position() -> None:
+    file = a_positioned_file()
+    buffer = bytearray(10)
+
+    file.seek(250)
+    count = file.readinto(buffer)
+
+    assert count == 6
+    assert buffer == bytes(range(250, 256)) + bytes(4)
+    assert file.tell() == 256
+
+
+@pytest.mark.parametrize(("offset", "whence"), [
+    (0, 3), (-1, 0), (-11, 1),
+])
+def test_a_duckdb_file_refuses_a_bad_seek_and_keeps_the_position(
+    offset: int, whence: int,
+) -> None:
+    file = a_positioned_file()
+    file.seek(10)
+
+    with pytest.raises(ValueError, match=r"whence|negative"):
+        file.seek(offset, whence)
+
+    assert file.tell() == 10
 
 
 def a_chain_of_many_blocks(contig: int, blocks: int) -> str:
