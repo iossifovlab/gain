@@ -1221,8 +1221,24 @@ def test_install_smoke_mounts_the_duckdb_script_read_only() -> None:
     stage = _install_smoke_stage()
 
     assert (
-        '-v "$PWD/core/conda-integration/duckdb_avx2.sh:'
+        '-v "$PWD/.duckdb-avx2/duckdb_avx2.sh:'
         f'{DUCKDB_AVX2_IN_SMOKE}:ro"') in stage
+
+
+def test_install_smoke_reads_the_duckdb_script_from_master() -> None:
+    # The stage runs in the checkout of the tag. A tag cut before
+    # #2738 has no duckdb_avx2.sh, and Docker then mounts an empty
+    # directory in its place.
+    stage = _install_smoke_stage()
+    fetch = stage.index(
+        "git fetch --no-tags origin +master:refs/remotes/origin/master")
+    show = stage.index(
+        "git show origin/master:core/conda-integration/duckdb_avx2.sh"
+        " > .duckdb-avx2/duckdb_avx2.sh")
+    run = stage.index("docker run")
+
+    assert fetch < show < run
+    assert "$PWD/core/conda-integration/duckdb_avx2.sh" not in stage
 
 
 def test_install_smoke_adds_the_cpu_specs_to_its_solve() -> None:
@@ -1250,6 +1266,13 @@ def test_install_smoke_checks_the_duckdb_version_with_its_own_rc() -> None:
     assert create < check < walk
     assert rc not in (0, 2, 3)
     assert "python-duckdb 1.x" in note[:note.index("} else")]
+    # The message of the check names the actual version. It goes to
+    # stderr, then through the mount of install-smoke into the note.
+    check_line = stage[check:stage.index("\n", stage.index("\n", check) + 1)]
+    assert "> /smoke-out/duckdb.txt 2>&1" in check_line
+    assert '-v "$PWD/install-smoke:/smoke-out"' in stage
+    assert "readFile('install-smoke/duckdb.txt')" in note
+    assert "${found}" in note[:note.index("} else")]
     # Each non-zero rc takes the one advisory path.
     assert stage.count("catchError(") == 1
     assert stage.rindex("if (rc != 0) {", 0, catch_error) > stage.index(
@@ -1308,13 +1331,25 @@ def test_nightly_runs_conda_integration_on_dory_with_the_pinned_runs() -> None:
 def test_nightly_dory_run_fails_by_name_when_its_timeout_expires() -> None:
     branch = _nightly_dory_branch()
     catch_error = branch.index("catchError(buildResult: 'FAILURE'")
+    started = branch.index("System.currentTimeMillis()")
     timeout = branch.index("timeout(time: 90, unit: 'MINUTES')")
     build = branch.index("build(")
-    expired = branch.index("ExceededTimeout")
+    catch = branch.index("} catch (Exception e) {")
+    expired = branch.index("System.currentTimeMillis()", catch)
     error = branch.index("error(", expired)
 
     message = branch[error:branch.index("')", error)]
 
-    assert catch_error < timeout < build < expired < error
+    assert catch_error < started < timeout < build < catch < expired < error
     assert "on dory" in message
     assert "90 minutes" in message
+
+
+def test_nightly_dory_run_reads_no_cause_of_the_interruption() -> None:
+    # The script sandbox rejects FlowInterruptedException.getCauses.
+    # A cancelled `build` step also throws an AbortException, or an
+    # interruption with DownstreamFailureCause, never ExceededTimeout.
+    branch = _nightly_dory_branch()
+
+    for call in ("causes", "getCauses", "getClass", "ExceededTimeout"):
+        assert call not in branch, call

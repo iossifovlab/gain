@@ -462,6 +462,11 @@ pipeline {
             // a manual green re-run clears a flaky red without the
             // override, a genuinely red package still blocks.
             //
+            // The run `conda-integration dory` of the nightly (#2738)
+            // counts here too. A dory run that ends red, or ABORTED
+            // by its 90-minute limit, blocks the release of its
+            // commit until a green re-run or SKIP_CONDA_GATE.
+            //
             // No completed run but one in progress: abort naming
             // it rather than wait or trigger a duplicate; the
             // release is re-runnable. No run at all — never
@@ -1152,9 +1157,12 @@ EOF
             //
             // The conda-forge builds of DuckDB 2 need AVX2 (#2738), and
             // this stage can land on an agent without it, for example
-            // dory. core/conda-integration/duckdb_avx2.sh is mounted
-            // read-only at /duckdb-avx2, because the conda-builder image
-            // does not hold it. Before the solve, its `extra-specs` adds
+            // dory. The stage reads core/conda-integration/duckdb_avx2.sh
+            // from origin/master, as `Pre-flight: release notes` does,
+            // because a tag cut before #2738 has no such file. It mounts
+            // the copy read-only at /duckdb-avx2, because the
+            // conda-builder image does not hold it. Before the solve,
+            // the command `extra-specs` of the script adds
             // `python-duckdb<2` on a CPU without AVX2, the pin that the
             // getting-started docs give such a user (ADR 0049). After
             // the solve, its `check-version` prints the DuckDB version,
@@ -1167,15 +1175,17 @@ EOF
                         returnStatus: true,
                         script: '''
                             echo "install smoke on agent ${NODE_NAME}"
-                            rm -rf install-smoke
-                            mkdir -p install-smoke
+                            rm -rf install-smoke .duckdb-avx2
+                            mkdir -p install-smoke .duckdb-avx2
+                            git fetch --no-tags origin +master:refs/remotes/origin/master
+                            git show origin/master:core/conda-integration/duckdb_avx2.sh > .duckdb-avx2/duckdb_avx2.sh
                             DOCKER_USER="$(id -u):$(id -g)"
                             docker run --rm -i \
                                 --user "$DOCKER_USER" \
                                 -e HOME=/tmp \
                                 -e TAG_NAME \
                                 -v "$PWD/core/conda-recipe/tests:/smoke:ro" \
-                                -v "$PWD/core/conda-integration/duckdb_avx2.sh:/duckdb-avx2/duckdb_avx2.sh:ro" \
+                                -v "$PWD/.duckdb-avx2/duckdb_avx2.sh:/duckdb-avx2/duckdb_avx2.sh:ro" \
                                 -v "$PWD/install-smoke:/smoke-out" \
                                 -w /tmp \
                                 "${CONDA_BUILDER}" \
@@ -1242,10 +1252,15 @@ EOF
                         String found = fileExists('install-smoke/duckdb.txt')
                             ? readFile('install-smoke/duckdb.txt').trim()
                             : 'no output of the DuckDB check'
+                        // The check also fails when the package list
+                        // has no python-duckdb or an input is
+                        // unreadable, so the note does not claim that
+                        // the agent has no AVX2.
                         note = 'install smoke: UNSTABLE — installed, ' +
-                            'but the DuckDB check failed: expected ' +
-                            'python-duckdb 1.x on an agent without ' +
-                            "AVX2 (${env.NODE_NAME}), found: ${found}"
+                            'but the DuckDB check failed on agent ' +
+                            "${env.NODE_NAME} (an agent without AVX2 " +
+                            'needs python-duckdb 1.x): ' +
+                            "found: ${found}"
                     } else {
                         note = 'install smoke: UNSTABLE — installed, ' +
                             'but the entry-point walk failed ' +

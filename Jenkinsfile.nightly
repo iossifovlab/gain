@@ -450,11 +450,25 @@ pipeline {
                     // and the nightly does not wait for its own 6 hours.
                     // An expired timeout ends as ABORTED, so the branch
                     // turns it into error(...), and the nightly ends
-                    // FAILURE and alerts. Any other interruption, for
-                    // example a red run of the job, goes on unchanged.
+                    // FAILURE and alerts. The branch tells an expired
+                    // timeout by the time it took, not by the cause of
+                    // the exception: the script sandbox rejects
+                    // FlowInterruptedException.getCauses, and a
+                    // cancelled `build` step throws an AbortException or
+                    // an interruption with DownstreamFailureCause, never
+                    // ExceededTimeout. Any other failure, for example a
+                    // red run of the job, goes on unchanged.
+                    //
+                    // The run also feeds `Pre-flight: conda integration
+                    // gate` of gain-release, which reads the newest
+                    // completed run for the tagged commit. A red or
+                    // ABORTED dory run of that commit therefore blocks a
+                    // release until a green re-run or SKIP_CONDA_GATE.
                     pins['conda-integration dory'] = {
                         catchError(buildResult: 'FAILURE',
                                    stageResult: 'FAILURE') {
+                            long limitMillis = 90L * 60L * 1000L
+                            long started = System.currentTimeMillis()
                             try {
                                 timeout(time: 90, unit: 'MINUTES') {
                                     build(
@@ -489,20 +503,10 @@ pipeline {
                                         ],
                                     )
                                 }
-                            } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
-                                // The cause that the `timeout` step
-                                // attaches is TimeoutStepExecution's
-                                // ExceededTimeout. Matched by name, so a
-                                // move of the class cannot break the
-                                // compile of the whole nightly.
-                                boolean expired = false
-                                for (def cause in e.causes) {
-                                    if (cause.getClass().getSimpleName() ==
-                                            'ExceededTimeout') {
-                                        expired = true
-                                    }
-                                }
-                                if (!expired) {
+                            } catch (Exception e) {
+                                long elapsed =
+                                    System.currentTimeMillis() - started
+                                if (elapsed < limitMillis) {
                                     throw e
                                 }
                                 error('conda-integration dory: the run of ' +
