@@ -3,6 +3,7 @@ import ast
 import contextlib
 import importlib.metadata
 import io
+import itertools
 import logging
 import pathlib
 import random
@@ -16,12 +17,14 @@ from itertools import starmap
 from typing import Any, ClassVar
 
 import duckdb
+import fsspec
 import fsspec.implementations.http as fsspec_http
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from fsspec.implementations.http import HTTPFileSystem, HTTPStreamFile
 from fsspec.implementations.local import LocalFileSystem
+from fsspec.implementations.memory import MemoryFileSystem
 from gain.genomic_resources import liftover_block_table
 from gain.genomic_resources.cached_repository import GenomicResourceCachedRepo
 from gain.genomic_resources.cli import cli_manage
@@ -709,6 +712,8 @@ def test_an_http_duckdb_file_opens_one_file_for_each_reading_thread(
         cache_type="bytes", headers={"X-Probe": "1"})
     first_kwargs = calls.pop()[2]
     file.tell()
+    with pytest.raises(ValueError, match="whence"):
+        file.seek(0, 7)
     calls_after_tell = len(calls)
     reads: list[bytes] = []
     # Both threads live until both read: a later thread can reuse the
@@ -759,6 +764,20 @@ def test_a_duckdb_file_closes_the_file_of_each_thread_on_exit() -> None:
     assert all(fake.closed for fake in [first, *opened])
 
 
+@pytest.mark.parametrize("filesystem_class", [
+    MemoryFileSystem, LocalFileSystem,
+])
+def test_the_other_duckdb_filesystems_read_one_file_under_a_lock(
+    filesystem_class: type[fsspec.AbstractFileSystem],
+) -> None:
+    # The memory filesystem gives the one stored file for each open, so
+    # a file for each thread would bring back the race of #2750.
+    positioned = liftover_block_table._positioned_class(  # pylint: disable=protected-access
+        filesystem_class)
+
+    assert positioned._file_for_each_thread is False  # pylint: disable=protected-access
+
+
 class FakeStreamFile(HTTPStreamFile):
     """A fake http file of a server without range reads."""
 
@@ -802,19 +821,41 @@ def test_an_http_duckdb_file_of_a_stream_reads_one_file_under_a_lock(
     assert calls == ["http://grr.example/blocks.parquet"]
 
 
+class _CountingLocalFileSystem(LocalFileSystem):  # pylint: disable=abstract-method
+    """A local filesystem that records the handle and the OS thread of
+    each per-thread open.
+
+    A per-thread open passes the keyword arguments of the first open,
+    the ``handle`` tag too, plus the ``size`` of the first file.
+    """
+
+    opens: ClassVar[list[tuple[int, int]]] = []
+
+    def _open(
+        self, path: str, mode: str = "rb", block_size: int | None = None,
+        autocommit: bool = True,
+        cache_options: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        handle = kwargs.pop("handle")
+        if kwargs.pop("size", None) is not None:
+            self.opens.append((handle, threading.get_ident()))
+        return super()._open(
+            path, mode, block_size=block_size, autocommit=autocommit,
+            cache_options=cache_options, **kwargs)
+
+
 class _PerThreadLocalFileSystem(  # pylint: disable=abstract-method
         liftover_block_table._PositionedReads,  # pylint: disable=protected-access
-        LocalFileSystem):
+        _CountingLocalFileSystem):
     """A local filesystem that opens a file for each reading thread.
 
-    It records the handle and the OS thread of each per-thread open, and
-    it keeps each handle, so that no two handles share an ``id``.
+    It tags each open with a new ``handle`` number.
     """
 
     protocol = "perthread"
     _file_for_each_thread = True
-    opens: ClassVar[list[tuple[int, int]]] = []
-    handles: ClassVar[list[Any]] = []
+    handles: ClassVar[itertools.count] = itertools.count()
 
     @classmethod
     def _strip_protocol(cls, path: str) -> str:
@@ -826,18 +867,10 @@ class _PerThreadLocalFileSystem(  # pylint: disable=abstract-method
         cache_options: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> Any:
-        file = super()._open(
+        return super()._open(
             path, mode, block_size=block_size, autocommit=autocommit,
-            cache_options=cache_options, **kwargs)
-        self.handles.append(file)
-        open_file = file._open_file  # pylint: disable=protected-access
-
-        def counted() -> Any:
-            self.opens.append((id(file), threading.get_ident()))
-            return open_file()
-
-        file._open_file = counted  # pylint: disable=protected-access
-        return file
+            cache_options=cache_options, handle=next(self.handles),
+            **kwargs)
 
 
 def test_a_duckdb_query_opens_one_file_for_each_handle_and_thread(
@@ -846,8 +879,7 @@ def test_a_duckdb_query_opens_one_file_for_each_handle_and_thread(
     path = tmp_path / "rows.parquet"
     pq.write_table(
         pa.table({"a": list(range(40_000))}), path, row_group_size=1_000)
-    _PerThreadLocalFileSystem.opens = []
-    _PerThreadLocalFileSystem.handles = []
+    _CountingLocalFileSystem.opens = []
     _PerThreadLocalFileSystem.clear_instance_cache()
     connection = liftover_block_table._connect()  # pylint: disable=protected-access
 
@@ -856,7 +888,7 @@ def test_a_duckdb_query_opens_one_file_for_each_handle_and_thread(
         total = connection.execute(
             "SELECT sum(a) FROM read_parquet($url)",
             {"url": f"perthread://{path}"}).fetchone()
-    opens = _PerThreadLocalFileSystem.opens
+    opens = _CountingLocalFileSystem.opens
 
     assert total == (sum(range(40_000)),)
     assert opens

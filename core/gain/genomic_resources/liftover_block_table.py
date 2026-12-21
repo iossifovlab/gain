@@ -384,16 +384,16 @@ class _PositionedFile:
 
     def seek(self, offset: int, whence: int = 0) -> int:
         """Move the position of the calling thread only."""
+        if whence not in (0, 1, 2):
+            raise ValueError(f"invalid whence: {whence}")
         file, lock = self._thread_file()
         if whence == 0:
             position = offset
         elif whence == 1:
             position = self._position() + offset
-        elif whence == 2:
+        else:
             with lock:
                 position = file.seek(offset, 2)
-        else:
-            raise ValueError(f"invalid whence: {whence}")
         if position < 0:
             raise ValueError(f"negative seek position: {position}")
         self._local.position = position
