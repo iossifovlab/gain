@@ -7,14 +7,17 @@ import pathlib
 import random
 import subprocess
 import sys
+import threading
 import tomllib
 from collections.abc import Callable, Generator
 from datetime import UTC, datetime, timedelta
 from itertools import starmap
 
 import duckdb
+import fsspec.implementations.http as fsspec_http
 import pyarrow.parquet as pq
 import pytest
+from fsspec.implementations.http import HTTPFileSystem
 from gain.genomic_resources import liftover_block_table
 from gain.genomic_resources.cached_repository import GenomicResourceCachedRepo
 from gain.genomic_resources.cli import cli_manage
@@ -41,7 +44,7 @@ from gain.genomic_resources.testing import (
     copy_proto_genomic_resources,
     s3_test_protocol,
 )
-from gain.genomic_resources.testing.builders import a_grr
+from gain.genomic_resources.testing.builders import a_basic_resource, a_grr
 from gain.genomic_resources.testing.liftover_chain_builder import (
     LiftoverChainBuilder,
     a_liftover_chain,
@@ -504,6 +507,126 @@ def test_the_lookups_are_safe_from_several_threads(
 
     assert errors == []
     assert results == [expected] * 8
+
+
+def test_a_duckdb_file_keeps_a_read_position_for_each_thread(
+    tmp_path: pathlib.Path, grr_scheme: str,
+) -> None:
+    root = tmp_path / "grr"
+    a_grr().with_resource(
+        "res", a_basic_resource().with_file("data.bin", bytes(range(256))),
+    ).build_repo(root)
+    a_seeked, b_seeked, a_read, b_read = (
+        threading.Event() for _ in range(4))
+    reads: dict[str, list] = {"a": [], "b": []}
+
+    with served_repo(root, grr_scheme) as repo:
+        resource = repo.get_resource("res")
+        proto = resource.proto
+        assert isinstance(proto, FsspecReadOnlyProtocol)
+        url = proto.get_resource_file_url(resource, "data.bin")
+        duckdb_fs = liftover_block_table._duckdb_filesystem(  # pylint: disable=protected-access
+            proto.filesystem)
+
+        with duckdb_fs.open(url, "rb") as shared:
+
+            def thread_a() -> None:
+                shared.seek(0)
+                a_seeked.set()
+                b_seeked.wait(10)
+                reads["a"] += [shared.read(10), shared.tell()]
+                a_read.set()
+                b_read.wait(10)
+                reads["a"].append(shared.read(10))
+
+            def thread_b() -> None:
+                a_seeked.wait(10)
+                shared.seek(100)
+                b_seeked.set()
+                a_read.wait(10)
+                reads["b"] += [shared.tell(), shared.read(10)]
+                b_read.set()
+
+            threads = [
+                threading.Thread(target=thread_a),
+                threading.Thread(target=thread_b)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+        with proto.filesystem.open(url, "rb") as stock:
+            stock_class = type(stock)
+
+    assert reads == {
+        "a": [bytes(range(10)), 10, bytes(range(10, 20))],
+        "b": [100, bytes(range(100, 110))],
+    }
+    assert stock_class.__module__.startswith(("fsspec.", "s3fs."))
+
+
+def a_chain_of_many_blocks(contig: int, blocks: int) -> str:
+    """Chain ``blocks`` blocks of 10 bases, with gaps of 5, onto ``+3``."""
+    size = 15 * blocks
+    end = 15 * (blocks - 1) + 10
+    return "\n".join([
+        (f"chain 1000 chr{contig} {size} + 0 {end} "
+         f"chr{contig} {size} + 3 {end + 3} {contig}"),
+        *(["10 5 5"] * (blocks - 1)),
+        "10",
+    ])
+
+
+@pytest.fixture
+def small_http_blocks(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
+    """Make fsspec read http files in blocks of 16 KiB.
+
+    fsspec caches a filesystem instance by its constructor arguments, so
+    the fixture clears the cache: a cached instance keeps 5 MiB blocks.
+    """
+    filesystems = (HTTPFileSystem, liftover_block_table._DuckDBHTTPFileSystem)  # pylint: disable=protected-access
+    monkeypatch.setattr(fsspec_http, "DEFAULT_BLOCK_SIZE", 16 * 1024)
+    for filesystem in filesystems:
+        filesystem.clear_instance_cache()
+    yield
+    for filesystem in filesystems:
+        filesystem.clear_instance_cache()
+
+
+@pytest.mark.grr_http
+@pytest.mark.usefixtures("small_http_blocks")
+def test_the_http_lookups_agree_with_the_file_lookups_over_many_row_groups(
+    tmp_path: pathlib.Path, grr_scheme: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        liftover_block_table, "BLOCK_TABLE_ROW_GROUP_SIZE", 100)
+    builder = a_liftover_chain()
+    for contig in range(1, 21):
+        builder = builder.with_chain(a_chain_of_many_blocks(contig, 1000))
+    root = tmp_path / "grr"
+    a_grr().with_resource("chain", builder).build_repo(root)
+    repair(root)
+    rng = random.Random(2750)  # ruff: ignore[suspicious-non-cryptographic-random-usage]
+    queries = [
+        (f"chr{rng.randint(1, 20)}", rng.randrange(15_000))
+        for _ in range(2000)]
+
+    with served_repo(root, "file") as local:
+        expected = build_liftover_chain_from_resource(
+            local.get_resource("chain")).lookup_coordinates(queries)
+    with served_repo(root, grr_scheme) as served:
+        resource = served.get_resource("chain")
+        proto = resource.proto
+        assert isinstance(proto, FsspecReadOnlyProtocol)
+        block_size = liftover_block_table._duckdb_filesystem(  # pylint: disable=protected-access
+            proto.filesystem).block_size
+        chain = build_liftover_chain_from_resource(resource)
+        lifted = [chain.lookup_coordinates(queries) for _ in range(3)]
+
+    assert block_size == 16 * 1024
+    assert pq.ParquetFile(
+        root / "chain" / BLOCK_TABLE).num_row_groups == 200
+    assert any(hit is not None for hit in expected)
+    assert lifted == [expected] * 3
 
 
 @pytest.mark.parametrize(("info", "expected"), [
