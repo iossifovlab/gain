@@ -1343,6 +1343,13 @@ def test_nightly_dory_run_fails_by_name_when_its_timeout_expires() -> None:
     assert catch_error < started < timeout < build < catch < expired < error
     assert "on dory" in message
     assert "90 minutes" in message
+    # A failure below the limit, for example a red run, is rethrown
+    # before the error(...) of the timeout.
+    assert re.search(
+        r"if \(elapsed < limitMillis\) \{\s*throw e\s*\}",
+        branch[expired:error])
+    # The limit of the check equals the limit of the timeout step.
+    assert "long limitMillis = 90L * 60L * 1000L" in branch[:started]
 
 
 def test_nightly_dory_run_reads_no_cause_of_the_interruption() -> None:

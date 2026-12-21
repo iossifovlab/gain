@@ -460,10 +460,10 @@ pipeline {
                     // red run of the job, goes on unchanged.
                     //
                     // The run also feeds `Pre-flight: conda integration
-                    // gate` of gain-release, which reads the newest
+                    // gate` of gain-release, which reads only the newest
                     // completed run for the tagged commit. A red or
-                    // ABORTED dory run of that commit therefore blocks a
-                    // release until a green re-run or SKIP_CONDA_GATE.
+                    // ABORTED dory run blocks a release only when it
+                    // completes after the pinned runs.
                     pins['conda-integration dory'] = {
                         catchError(buildResult: 'FAILURE',
                                    stageResult: 'FAILURE') {

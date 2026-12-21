@@ -463,9 +463,12 @@ pipeline {
             // override, a genuinely red package still blocks.
             //
             // The run `conda-integration dory` of the nightly (#2738)
-            // counts here too. A dory run that ends red, or ABORTED
-            // by its 90-minute limit, blocks the release of its
-            // commit until a green re-run or SKIP_CONDA_GATE.
+            // counts here too, as one more run of the commit. The gate
+            // reads only the newest completed run, so a red or ABORTED
+            // dory run blocks only when it completes after the pinned
+            // runs, and a green dory run that completes last hides a
+            // red pinned run. The nightly itself turns FAILURE on any
+            // red branch.
             //
             // No completed run but one in progress: abort naming
             // it rather than wait or trigger a duplicate; the
@@ -1153,7 +1156,8 @@ EOF
             // tests; it is mounted alone at /smoke so nothing but the
             // installed package is on the walk's sys.path. Exit codes
             // from the driver: 2 = never resolved, 3 = walk failed,
-            // 4 = the DuckDB check failed.
+            // 4 = the DuckDB check failed, 5 = the fetch of
+            // duckdb_avx2.sh from origin/master failed, before the solve.
             //
             // The conda-forge builds of DuckDB 2 need AVX2 (#2738), and
             // this stage can land on an agent without it, for example
@@ -1177,8 +1181,8 @@ EOF
                             echo "install smoke on agent ${NODE_NAME}"
                             rm -rf install-smoke .duckdb-avx2
                             mkdir -p install-smoke .duckdb-avx2
-                            git fetch --no-tags origin +master:refs/remotes/origin/master
-                            git show origin/master:core/conda-integration/duckdb_avx2.sh > .duckdb-avx2/duckdb_avx2.sh
+                            git fetch --no-tags origin +master:refs/remotes/origin/master || exit 5
+                            git show origin/master:core/conda-integration/duckdb_avx2.sh > .duckdb-avx2/duckdb_avx2.sh || exit 5
                             DOCKER_USER="$(id -u):$(id -g)"
                             docker run --rm -i \
                                 --user "$DOCKER_USER" \
@@ -1261,6 +1265,11 @@ EOF
                             "${env.NODE_NAME} (an agent without AVX2 " +
                             'needs python-duckdb 1.x): ' +
                             "found: ${found}"
+                    } else if (rc == 5) {
+                        note = 'install smoke: UNSTABLE — could not ' +
+                            'read core/conda-integration/duckdb_avx2.sh ' +
+                            'from origin/master, so nothing was solved ' +
+                            'or installed'
                     } else {
                         note = 'install smoke: UNSTABLE — installed, ' +
                             'but the entry-point walk failed ' +
