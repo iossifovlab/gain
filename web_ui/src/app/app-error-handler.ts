@@ -91,10 +91,13 @@ function clientErrorOf(error: unknown): ClientError {
  * Cuts the text from the end to its cap and makes it valid for the backend.
  *
  * The backend refuses a NUL and a lone surrogate. The cut can split a
- * surrogate pair, so it comes first.
+ * surrogate pair, so it comes first. A library can give an Error a field that
+ * is not a string, so the value becomes a string before the cut.
  */
-function clientText(text: string | undefined, cap: number): string {
-  return (text ?? '')
+function clientText(value: unknown, cap: number): string {
+  // A plain object reports as `[object Object]` on purpose.
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string
+  return String(value ?? '')
     .slice(0, cap)
     .replaceAll('\0', '')
     .replace(/\p{Surrogate}/gu, '\uFFFD');

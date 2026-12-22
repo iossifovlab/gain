@@ -1,4 +1,6 @@
-import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import {
+  HttpErrorResponse, HttpHandlerFn, HttpRequest, provideHttpClient, withInterceptors,
+} from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { CookieService } from 'ngx-cookie-service';
@@ -152,6 +154,14 @@ describe('AppErrorHandler', () => {
     expect([report.name, report.message, report.stack]).toStrictEqual(['Error', message, '']);
   });
 
+  it('reports an error whose fields are not strings', () => {
+    const error = Object.assign(new Error(), { name: 7, message: { code: 1 }, stack: null });
+
+    const [report] = reportsFor(error);
+
+    expect([report.name, report.message, report.stack]).toStrictEqual(['7', '[object Object]', '']);
+  });
+
   it('reports the same error once', () => {
     const reports = reportsFor(new TypeError('a is undefined'), new TypeError('a is undefined'));
 
@@ -216,6 +226,18 @@ describe('AppErrorHandler', () => {
 
     expect(request.withCredentials).toBe(true);
     expect(request.headers.get('X-CSRFToken')).toBe('cookie csrftoken');
+  });
+
+  it('sends the report past the HTTP interceptors', () => {
+    const interceptor = vi.fn((request: HttpRequest<unknown>, next: HttpHandlerFn) => next(request));
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(withInterceptors([interceptor])), provideHttpClientTesting()],
+    });
+
+    const requests = requestsFor(new Error('boom'));
+
+    expect(requests).toHaveLength(1);
+    expect(interceptor).not.toHaveBeenCalled();
   });
 
   it.each([

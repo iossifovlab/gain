@@ -192,6 +192,22 @@ def test_the_record_holds_no_query_fragment_or_credentials(
     assert "alice" not in message
 
 
+@pytest.mark.parametrize("field", ["name", "message", "userAgent"])
+def test_each_other_field_loses_the_credentials_of_a_url(
+    anonymous_client: Client,
+    caplog: pytest.LogCaptureFixture,
+    field: str,
+) -> None:
+    text = "at https://alice:p-secret@cdn.example.org/main.js?sig=s-secret"
+
+    anonymous_client.post(
+        CLIENT_ERRORS, _report(**{field: text}),
+        content_type="application/json")
+
+    [message] = _web_ui_messages(caplog)
+    assert f"{field}: at https://cdn.example.org/main.js\n" in message
+
+
 def test_a_relative_url_loses_its_query_and_fragment(
     anonymous_client: Client,
     caplog: pytest.LogCaptureFixture,
