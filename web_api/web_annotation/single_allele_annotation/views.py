@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Any, ClassVar, cast
 
 from asgiref.sync import sync_to_async
-from django.db.models import QuerySet
+from django.db.models import CharField, QuerySet
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.http import last_modified
@@ -572,6 +572,15 @@ class AlleleHistory(generics.ListAPIView):
         return Response(status=views.status.HTTP_204_NO_CONTENT)
 
 
+def _note_max_length() -> int:
+    """Return the longest note, in characters, that a row can store."""
+    meta = AlleleQuery._meta  # ruff: ignore[private-member-access] -- Django documents Model._meta as its public Options API; get_field() is the only way to read the max_length of the field
+    field = meta.get_field("note")
+    assert isinstance(field, CharField)
+    assert field.max_length is not None
+    return field.max_length
+
+
 class UpdateAlleleNote(views.APIView):
     """View for updating a user's note on an allele query."""
 
@@ -594,6 +603,19 @@ class UpdateAlleleNote(views.APIView):
         if note is None:
             return Response(
                 {"reason": "Note must be provided!"},
+                status=views.status.HTTP_400_BAD_REQUEST,
+            )
+        if not isinstance(note, str):
+            return Response(
+                {"reason": "Note must be a string!"},
+                status=views.status.HTTP_400_BAD_REQUEST,
+            )
+        max_length = _note_max_length()
+        if len(note) > max_length:
+            return Response(
+                {"reason": (
+                    f"Note is too long! The limit is {max_length} characters."
+                )},
                 status=views.status.HTTP_400_BAD_REQUEST,
             )
 
