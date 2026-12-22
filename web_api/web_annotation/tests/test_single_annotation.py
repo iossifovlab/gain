@@ -699,6 +699,80 @@ def test_update_note_with_an_empty_string_clears_the_note(
     assert not allele_query.note
 
 
+def test_update_note_returns_400_when_note_too_long(
+    user_client: Client,
+    allele_query: AlleleQuery,
+) -> None:
+    allele_query.note = "old note"
+    allele_query.save()
+
+    response = user_client.post(
+        "/api/single_allele/note",
+        {"allele": "chr1:100:A:T", "note": "x" * 1025},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert isinstance(response.json()["reason"], str)
+    allele_query.refresh_from_db()
+    assert allele_query.note == "old note"
+
+
+def test_update_note_stores_a_note_of_the_maximum_length(
+    user_client: Client,
+    allele_query: AlleleQuery,
+) -> None:
+    note = "x" * 1024
+
+    response = user_client.post(
+        "/api/single_allele/note",
+        {"allele": "chr1:100:A:T", "note": note},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 200
+    allele_query.refresh_from_db()
+    assert allele_query.note == note
+
+
+@pytest.mark.parametrize(
+    "note", [5, 0, True, False, [], {}, {"a": 1}, ["x" * 2000]],
+)
+def test_update_note_returns_400_when_note_is_not_a_string(
+    user_client: Client,
+    allele_query: AlleleQuery,
+    note: Any,
+) -> None:
+    allele_query.note = "old note"
+    allele_query.save()
+
+    response = user_client.post(
+        "/api/single_allele/note",
+        {"allele": "chr1:100:A:T", "note": note},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert isinstance(response.json()["reason"], str)
+    allele_query.refresh_from_db()
+    assert allele_query.note == "old note"
+
+
+@pytest.mark.parametrize("note", ["x" * 1025, 5], ids=["too_long", "number"])
+def test_update_note_with_an_invalid_note_is_a_400_for_unknown_allele(
+    user_client: Client,
+    note: Any,
+) -> None:
+    response = user_client.post(
+        "/api/single_allele/note",
+        {"allele": "chr99:1 X:Y", "note": note},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert isinstance(response.json()["reason"], str)
+
+
 def test_update_note_requires_authentication(
     anonymous_client: Client,
     allele_query: AlleleQuery,

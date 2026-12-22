@@ -572,6 +572,13 @@ class AlleleHistory(generics.ListAPIView):
         return Response(status=views.status.HTTP_204_NO_CONTENT)
 
 
+def _note_max_length() -> int:
+    """Return the longest note, in characters, that a row can store."""
+    max_length = AlleleQuery.note.field.max_length
+    assert max_length is not None
+    return max_length
+
+
 class UpdateAlleleNote(views.APIView):
     """View for updating a user's note on an allele query."""
 
@@ -594,6 +601,19 @@ class UpdateAlleleNote(views.APIView):
         if note is None:
             return Response(
                 {"reason": "Note must be provided!"},
+                status=views.status.HTTP_400_BAD_REQUEST,
+            )
+        if not isinstance(note, str):
+            return Response(
+                {"reason": "Note must be a string!"},
+                status=views.status.HTTP_400_BAD_REQUEST,
+            )
+        max_length = _note_max_length()
+        if len(note) > max_length:
+            return Response(
+                {"reason": (
+                    f"Note is too long! The limit is {max_length} characters."
+                )},
                 status=views.status.HTTP_400_BAD_REQUEST,
             )
 
