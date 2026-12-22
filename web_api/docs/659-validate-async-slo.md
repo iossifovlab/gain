@@ -173,6 +173,25 @@ else. #676 made that unnecessary by refusing on the declared `Content-Length`
 bounded parse is not a long pole, so it runs inline on the coroutine and the
 request makes one fewer trip through the queue.
 
+#2764 added a second inline cost to the JSON parse. `BoundedDepthJSONParser`
+refuses a body with more than 100 levels, and it finds the depth with a
+pure-Python walk over the parsed value. The cost of the walk follows the number
+of values, not the number of bytes. Measured on bodies of 512 KiB, the most that
+`MAX_BODY_LENGTH` lets through (best of 25 runs, on a busy host):
+
+| body | parse | depth check |
+|---|---:|---:|
+| one long string, the shape of a real request | 0.4 ms | < 0.01 ms |
+| `1`, repeated in an array | 13 ms | 12 ms |
+| `{}`, repeated in an array | 14 ms | 18 ms |
+| `[[]]`, repeated in an array | 28 ms | 21 ms |
+| arrays of 99 levels, repeated in an array | 52 ms | 49 ms |
+
+The check takes about as long as the parse of the same body. The rate of
+~3 ms/MB above holds for a body that is mostly one string. A body of many small
+values costs far more for each byte, in the parse and in the check. The bound on
+the body also bounds both, so the check stays inline with the parse.
+
 This is why the ordering question resolved the way it did. `MAX_CONFIG_LENGTH`
 cannot be the first thing that runs -- the string it bounds does not exist
 until the body is parsed -- but a *raw-bytes* bound can, and that is what #676
