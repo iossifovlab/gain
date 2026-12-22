@@ -137,6 +137,7 @@ describe('Pipeline state after a login', () => {
     const button = (loginFixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('#login-button');
     button.click();
     loginFixture.detectChanges();
+    expect(button.disabled).toBe(true);
 
     httpMock.expectOne(`${environment.apiPath}/login`)
       .flush({ error: 'Invalid login credentials' }, { status: 400, statusText: 'Bad Request' });
@@ -154,5 +155,20 @@ describe('Pipeline state after a login', () => {
     loginFixture.destroy();
 
     expect(loginRequest.cancelled).toBe(true);
+  });
+
+  it('should show the logged-in user when the user leaves the login page after the login succeeded', () => {
+    const loginFixture = TestBed.createComponent(LoginComponent);
+    loginFixture.detectChanges();
+    loginFixture.componentInstance.login();
+    httpMock.expectOne(`${environment.apiPath}/login`).flush({});
+    const userInfoRequest = httpMock.expectOne(`${environment.apiPath}/user_info`);
+    const user = { email: 'user@example.com', loggedIn: true, isAdmin: false };
+
+    loginFixture.destroy();
+
+    expect(userInfoRequest.cancelled).toBe(false);
+    userInfoRequest.flush(user);
+    expect(TestBed.inject(UsersService).userData.value).toStrictEqual(user);
   });
 });

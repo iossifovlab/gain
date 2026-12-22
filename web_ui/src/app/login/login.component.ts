@@ -45,6 +45,9 @@ export class LoginComponent implements OnInit {
   }
 
   public login(): void {
+    if (this.isLoginPending) {
+      return;
+    }
     this.responseMessage = '';
     this.isLoginPending = true;
     const email = (this.email.nativeElement as HTMLInputElement).value;
@@ -54,7 +57,8 @@ export class LoginComponent implements OnInit {
         this.isLoginPending = false;
       }),
       // A login that ends after the user left the page would reset the pipeline
-      // state under a mounted editor, which does not read the state again.
+      // state under a mounted editor, which does not read the state again. After
+      // POST /login succeeds, loginUser() still completes the user_info request.
       takeUntilDestroyed(this.destroyRef)
     ).subscribe({
       next: () => {

@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { CookieService } from 'ngx-cookie-service';
-import { BehaviorSubject, Observable, map, switchMap, take, tap } from 'rxjs';
+import { BehaviorSubject, Observable, map, shareReplay, switchMap, take, tap } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { AnnotationPipelineStateService } from './annotation-pipeline/annotation-pipeline-state.service';
 import { RateLimits, UserData } from './users';
@@ -72,10 +72,14 @@ export class UsersService {
       // The login has replaced the backend session, also when the user_info
       // request below fails.
       tap(() => this.pipelineStateService.resetSessionState()),
-      switchMap(() => this.getUserData()),
-      map((userData: UserData) => {
-        this.userData.next(userData);
-      })
+      switchMap(() => this.getUserData().pipe(
+        map((userData: UserData) => {
+          this.userData.next(userData);
+        }),
+        // Keeps the request alive when the caller unsubscribes: the session is
+        // already the one of the logged-in user, so userData must follow it.
+        shareReplay(1)
+      ))
     );
   }
 
