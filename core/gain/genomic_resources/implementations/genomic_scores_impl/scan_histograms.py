@@ -40,6 +40,8 @@ from gain.genomic_resources.score_implementation import (
     save_and_plot_histograms,
 )
 from gain.genomic_resources.statistics.alleles import (
+    ALLELE_STATISTIC,
+    AlleleStatistics,
     RegionAlleles,
     merge_region_alleles,
     region_alleles_for,
@@ -47,6 +49,8 @@ from gain.genomic_resources.statistics.alleles import (
     serves_allele_arrays,
 )
 from gain.genomic_resources.statistics.coverage import (
+    COVERAGE_STATISTIC,
+    CoverageStatistics,
     RegionCoverage,
     accumulate_coverage,
     merge_region_coverage,
@@ -55,6 +59,8 @@ from gain.genomic_resources.statistics.coverage import (
     save_and_plot_coverage,
 )
 from gain.genomic_resources.statistics.fragments import (
+    FRAGMENT_STATISTIC,
+    FragmentStatistics,
     RegionFragments,
     accumulate_fragments,
     merge_region_fragments,
@@ -75,6 +81,7 @@ from .scan import (
     bulk_region_scan,
     can_bulk_histogram,
     scan_region,
+    unpack_score_defs,
 )
 
 logger = logging.getLogger(__name__)
@@ -487,6 +494,40 @@ def _save_histograms(
     return merged_histograms
 
 
+def _save_empty_statistics(resource: GenomicResource) -> dict[str, Histogram]:
+    """Save what a build that scanned no region found: nothing, per file.
+
+    Every file the kind declares is written with no chromosomes, and
+    every score the build attempts gets a histogram: an empty categorical
+    one, or a null one for a number histogram.  A number histogram with no
+    values has NaN extremes, which JSON cannot carry.
+    """
+    score = build_score_from_resource(resource)
+    save_and_plot_coverage(
+        resource,
+        CoverageStatistics() if COVERAGE_STATISTIC.writes_for(score)
+        else None)
+    save_and_plot_fragments(
+        resource,
+        FragmentStatistics() if FRAGMENT_STATISTIC.writes_for(score)
+        else None)
+    save_allele_statistics(
+        resource,
+        AlleleStatistics() if ALLELE_STATISTIC.writes_for(score)
+        else None)
+
+    min_max_score_ids, all_hist_confs = unpack_score_defs(resource)
+    all_hist_confs = update_hist_confs(all_hist_confs, {
+        score_id: MinMaxValue(score_id) for score_id in min_max_score_ids})
+    for score_id, hist_conf in all_hist_confs.items():
+        if isinstance(hist_conf, NumberHistogramConfig):
+            all_hist_confs[score_id] = NullHistogramConfig(
+                f"no values for {score_id}")
+    return _save_histograms(resource, {
+        score_id: build_empty_histogram(hist_conf)
+        for score_id, hist_conf in all_hist_confs.items()})
+
+
 def merge_and_save_histograms(
     resource: GenomicResource,
     *results: RegionScanResult,
@@ -499,7 +540,14 @@ def merge_and_save_histograms(
     can refresh one of them and leave the others stale.  Within this
     one the writes are sequential and there is no rollback, so a raise
     partway does leave a mixture.
+
+    A score with no contigs has no regions, and so no ``results``.  Its
+    statistics are written empty rather than skipped: the build's hash is
+    stored either way, and an earlier build's files would then be served
+    as current (gain#2740).
     """
+    if not results:
+        return _save_empty_statistics(resource)
     merged_histograms = merge_histograms(
         resource, *(result.histograms for result in results))
     save_and_plot_coverage(resource, merge_region_coverage(

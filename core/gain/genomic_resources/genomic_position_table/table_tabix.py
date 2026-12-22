@@ -130,7 +130,8 @@ class TabixGenomicPositionTable(GenomicPositionTable):
                 self.definition.filename, compression="gzip") as infile:
             while True:
                 line = infile.readline()
-                if line[0] != "#":
+                # readline() answers "" at the end of the file.
+                if not line or line[0] != "#":
                     break
                 header_lines.append(line)
         if not header_lines:

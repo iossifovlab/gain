@@ -1,7 +1,9 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613
 
 import pathlib
+from collections.abc import Generator
 
+import pytest
 from gain.genomic_resources import GenomicResource
 from gain.genomic_resources.genomic_scores import (
     PositionScore,
@@ -240,3 +242,44 @@ def test_a_walk_of_point_reads_leaves_the_tabix_buffer_pruned(
     for pos in range(1, 201):
         assert score.get_scores_at_position("chr1", pos) == (0.1,)
         assert table.buffered_record_count() <= 64
+
+
+@pytest.fixture
+def header_only_tabix_score(
+    tmp_path: pathlib.Path,
+) -> Generator[PositionScore, None, None]:
+    """An open tabix position score: a ``#`` header line and no rows."""
+    resource = (
+        a_grr()
+        .with_resource(
+            "score",
+            a_position_score()
+            .with_score("score", "float")
+            .with_tabix()
+            .with_data("chrom  pos_begin  score"))
+        .build_repo(tmp_path)
+        .get_resource("score")
+    )
+    with PositionScore(resource).open() as score:
+        yield score
+
+
+def test_a_header_only_tabix_score_opens_with_no_chromosomes(
+    header_only_tabix_score: PositionScore,
+) -> None:
+    assert header_only_tabix_score.get_all_chromosomes() == []
+
+
+def test_a_header_only_tabix_score_has_no_records(
+    header_only_tabix_score: PositionScore,
+) -> None:
+    assert list(header_only_tabix_score.table.get_all_records()) == []
+
+
+def test_a_region_read_of_a_header_only_tabix_score_names_the_contig(
+    header_only_tabix_score: PositionScore,
+) -> None:
+    with pytest.raises(
+        ValueError, match="chromosome chr1 is not part of the table",
+    ):
+        list(header_only_tabix_score.fetch_records("chr1", 1, 10))
