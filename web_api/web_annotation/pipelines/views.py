@@ -1092,6 +1092,11 @@ class LoadPipeline(AnnotationBaseView):
                 {"reason": "Pipeline ID not provided!"},
                 status=views.status.HTTP_400_BAD_REQUEST,
             )
+        if not isinstance(pipeline_id, str):
+            return Response(
+                {"reason": "Invalid pipeline provided!"},
+                status=views.status.HTTP_400_BAD_REQUEST,
+            )
 
         self._put_pipeline_or_404(pipeline_id, request.user)
 
