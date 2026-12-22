@@ -1,4 +1,5 @@
-# pylint: disable=C0114,C0116
+# The test names state the behavior, so the tests have no docstrings (C0116).
+# pylint: disable=C0116
 """The statistics of a score with a header line and no data rows.
 
 Such a score opens with no contigs (gain#2740), so its statistics build
@@ -22,6 +23,8 @@ from gain.genomic_resources.testing.table_score_builder import (
 )
 
 from .conftest import captured_warnings
+
+KIND_STATISTICS_FILES = {"coverage.json", "fragments.json", "alleles.json"}
 
 A_RANGED_HISTOGRAM: dict[str, Any] = {
     "type": "number", "number_of_bins": 4,
@@ -70,6 +73,8 @@ def test_a_repair_replaces_the_statistics_of_a_score_that_lost_its_rows(
     repair(tmp_path, region_size)
 
     assert stored(tmp_path, statistics_file)["chromosomes"] == {}
+    written = {path.name for path in (tmp_path / "statistics").iterdir()}
+    assert written & KIND_STATISTICS_FILES == {statistics_file}
 
 
 @pytest.mark.parametrize("region_size", [0, 1_000])
