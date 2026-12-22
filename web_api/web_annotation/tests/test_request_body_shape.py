@@ -24,6 +24,9 @@ from web_annotation.single_allele_annotation import (
 )
 
 SINGLE_ALLELE_URL = "/api/single_allele/annotate"
+ALLELE_NOTE_URL = "/api/single_allele/note"
+LOAD_PIPELINE_URL = "/api/pipelines/load"
+VALIDATE_COLUMNS_URL = "/api/jobs/validate_columns"
 
 #: (url, error key the view's module uses for its 400s)
 JSON_OBJECT_ENDPOINTS = [
@@ -31,7 +34,8 @@ JSON_OBJECT_ENDPOINTS = [
     ("/api/editor/annotator_attributes", "error"),
     ("/api/editor/annotator_yaml", "error"),
     ("/api/editor/annotator_aggregators", "error"),
-    ("/api/pipelines/load", "reason"),
+    (LOAD_PIPELINE_URL, "reason"),
+    (VALIDATE_COLUMNS_URL, "reason"),
     (SINGLE_ALLELE_URL, "reason"),
     ("/api/login", "error"),
     ("/api/register", "error"),
@@ -53,6 +57,119 @@ def test_non_object_json_body_is_a_400(
 
     assert response.status_code == 400
     assert response.json() == {key: "Request body must be a JSON object"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("body", NON_OBJECT_BODIES)
+def test_non_object_json_body_on_the_note_endpoint_is_a_400(
+    user_client: Client, body: str,
+) -> None:
+    response = user_client.post(
+        ALLELE_NOTE_URL, body, content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"reason": "Request body must be a JSON object"}
+
+
+#: ``validate_columns`` bodies with a field of the wrong type
+#: (iossifovlab/gain#2763).
+WRONG_TYPE_COLUMN_BODIES: list[dict[str, Any]] = [
+    {"file_columns": 1, "column_mapping": {}},
+    {"file_columns": "chrom", "column_mapping": {}},
+    {"file_columns": {"a": 1}, "column_mapping": {}},
+    {"file_columns": ["chrom", "pos"], "column_mapping": 1},
+    {"file_columns": ["chrom", "pos"], "column_mapping": None},
+    {"file_columns": ["chrom", "pos"],
+     "column_mapping": {"col_chrom": ["a"]}},
+    {"file_columns": ["chrom", "pos"],
+     "column_mapping": {"col_chrom": {"a": 1}}},
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("body", WRONG_TYPE_COLUMN_BODIES)
+def test_validate_columns_with_a_wrong_type_is_a_400(
+    anonymous_client: Client, body: dict[str, Any],
+) -> None:
+    response = anonymous_client.post(
+        VALIDATE_COLUMNS_URL, body, content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert isinstance(response.json()["reason"], str)
+
+
+NO_FILE_HEADER = "File header must be provided for column validation!"
+
+#: ``validate_columns`` bodies that an earlier check answers with a 200, so
+#: a later field of the wrong type is not reached.
+EARLIER_CHECK_BODIES: list[tuple[dict[str, Any], str]] = [
+    ({"column_mapping": 1}, NO_FILE_HEADER),
+    ({"file_columns": [], "column_mapping": 1}, NO_FILE_HEADER),
+    ({"file_columns": None, "column_mapping": 1}, NO_FILE_HEADER),
+    ({"file_columns": 0, "column_mapping": 1}, NO_FILE_HEADER),
+    ({"file_columns": ["chrom", "pos"],
+      "column_mapping": {"col_special": ["a"]}},
+     "Invalid column specification!"),
+    ({"file_columns": ["chrom", "pos"],
+      "column_mapping": {"col_chrom": ["a"], "col_special": "pos"}},
+     "Invalid column specification!"),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("body", "errors"), EARLIER_CHECK_BODIES)
+def test_validate_columns_answers_the_earlier_check_first(
+    anonymous_client: Client, body: dict[str, Any], errors: str,
+) -> None:
+    response = anonymous_client.post(
+        VALIDATE_COLUMNS_URL, body, content_type="application/json",
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"annotatable": "", "errors": errors}
+
+
+@pytest.mark.django_db
+def test_validate_columns_without_a_mapping_uses_the_file_columns(
+    anonymous_client: Client,
+) -> None:
+    response = anonymous_client.post(
+        VALIDATE_COLUMNS_URL, {"file_columns": ["chrom", "pos"]},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"annotatable": "Position", "errors": ""}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("pipeline_id", [["a"], {"a": 1}, 5, True])
+def test_load_pipeline_with_a_non_string_id_is_a_400(
+    anonymous_client: Client, pipeline_id: object,
+) -> None:
+    response = anonymous_client.post(
+        LOAD_PIPELINE_URL, {"id": pipeline_id},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"reason": "Invalid pipeline provided!"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "body", [{}, {"id": None}, {"id": 0}, {"id": []}, {"id": {}}])
+def test_load_pipeline_with_a_falsy_id_reports_it_as_not_provided(
+    anonymous_client: Client, body: dict[str, Any],
+) -> None:
+    response = anonymous_client.post(
+        LOAD_PIPELINE_URL, body, content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"reason": "Pipeline ID not provided!"}
 
 
 #: A JSON value of each non-string kind (iossifovlab/gain#2200).

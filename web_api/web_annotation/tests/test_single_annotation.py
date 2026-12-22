@@ -645,6 +645,60 @@ def test_update_note_returns_404_for_unknown_allele(
     assert response.status_code == 404
 
 
+@pytest.mark.parametrize("note_field", [{}, {"note": None}])
+def test_update_note_without_a_note_is_a_400_and_keeps_the_note(
+    user_client: Client,
+    allele_query: AlleleQuery,
+    note_field: dict[str, None],
+) -> None:
+    allele_query.note = "old note"
+    allele_query.save()
+
+    response = user_client.post(
+        "/api/single_allele/note",
+        {"allele": "chr1:100:A:T", **note_field},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert isinstance(response.json()["reason"], str)
+    allele_query.refresh_from_db()
+    assert allele_query.note == "old note"
+
+
+@pytest.mark.parametrize("note_field", [{}, {"note": None}])
+def test_update_note_without_a_note_is_a_400_for_unknown_allele(
+    user_client: Client,
+    note_field: dict[str, None],
+) -> None:
+    response = user_client.post(
+        "/api/single_allele/note",
+        {"allele": "chr99:1 X:Y", **note_field},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert isinstance(response.json()["reason"], str)
+
+
+def test_update_note_with_an_empty_string_clears_the_note(
+    user_client: Client,
+    allele_query: AlleleQuery,
+) -> None:
+    allele_query.note = "old note"
+    allele_query.save()
+
+    response = user_client.post(
+        "/api/single_allele/note",
+        {"allele": "chr1:100:A:T", "note": ""},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 200
+    allele_query.refresh_from_db()
+    assert not allele_query.note
+
+
 def test_update_note_requires_authentication(
     anonymous_client: Client,
     allele_query: AlleleQuery,

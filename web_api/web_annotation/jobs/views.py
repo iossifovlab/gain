@@ -49,6 +49,7 @@ from web_annotation.utils import (
     bytes_to_readable,
     invalid_content_type_response,
     missing_upload_response,
+    non_object_body_response,
     validate_vcf,
 )
 
@@ -432,7 +433,8 @@ class ColumnValidation(AnnotationBaseView):
     def post(self, request: Request) -> Response:
         """Validate columns selection."""
         data = request.data
-        assert isinstance(data, dict)
+        if not isinstance(data, dict):
+            return non_object_body_response(key="reason")
 
         all_columns = data.get("file_columns")
         if not all_columns or all_columns == []:
@@ -444,16 +446,28 @@ class ColumnValidation(AnnotationBaseView):
                     ),
                 },
                 status=views.status.HTTP_200_OK)
-        assert isinstance(all_columns, list)
+        if not isinstance(all_columns, list):
+            return Response(
+                {"reason": "File columns must be a list!"},
+                status=views.status.HTTP_400_BAD_REQUEST)
         all_columns = [str(col) for col in all_columns]
 
         column_mapping = data.get("column_mapping", {})
-        assert isinstance(column_mapping, dict)
+        if not isinstance(column_mapping, dict):
+            return Response(
+                {"reason": "Column mapping must be a JSON object!"},
+                status=views.status.HTTP_400_BAD_REQUEST)
 
         if any(param not in self.tool_columns for param in column_mapping):
             return Response(
                 {"annotatable": "", "errors": "Invalid column specification!"},
                 status=views.status.HTTP_200_OK)
+
+        if any(isinstance(col, (list, dict))
+               for col in column_mapping.values()):
+            return Response(
+                {"reason": "Column mapping values must be column names!"},
+                status=views.status.HTTP_400_BAD_REQUEST)
 
         try:
             annotatable_name = type(

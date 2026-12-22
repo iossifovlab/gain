@@ -580,12 +580,20 @@ class UpdateAlleleNote(views.APIView):
 
     def post(self, request: Request) -> Response:
         """Update the note for an allele query."""
+        if not isinstance(request.data, dict):
+            return non_object_body_response(key="reason")
+
         allele = request.data.get("allele")
         note = request.data.get("note")
 
         if not allele:
             return Response(
                 {"reason": "Allele must be provided!"},
+                status=views.status.HTTP_400_BAD_REQUEST,
+            )
+        if note is None:
+            return Response(
+                {"reason": "Note must be provided!"},
                 status=views.status.HTTP_400_BAD_REQUEST,
             )
 
