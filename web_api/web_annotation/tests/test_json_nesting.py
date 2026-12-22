@@ -1,4 +1,3 @@
-# pylint: disable=W0621,C0114,C0116
 """A JSON body that nests too deep is a 400 on every view."""
 import io
 import json
@@ -54,6 +53,7 @@ def _assert_refused_without_a_traceback(
 def test_a_deep_body_is_a_400(
     anonymous_client: Client, caplog: pytest.LogCaptureFixture, url: str,
 ) -> None:
+    """A body that the JSON decoder cannot parse is a 400 with no login."""
     caplog.set_level(logging.DEBUG)
 
     response = anonymous_client.post(
@@ -71,6 +71,7 @@ def test_a_deep_body_of_a_user_is_a_400(
     user_client: Client, caplog: pytest.LogCaptureFixture,
     method: str, url: str,
 ) -> None:
+    """The endpoints that need a login refuse the same body."""
     caplog.set_level(logging.DEBUG)
 
     response = user_client.generic(
@@ -91,6 +92,7 @@ def _nested_value(levels: int) -> list[Any]:
 def test_a_config_value_that_the_renderer_cannot_write_is_a_400(
     anonymous_client: Client, caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """A value that parses, but breaks the indented renderer, is a 400."""
     caplog.set_level(logging.DEBUG)
 
     response = anonymous_client.post(
@@ -115,6 +117,7 @@ def test_a_config_value_that_the_renderer_cannot_write_is_a_400(
 def test_a_deep_note_is_a_400(
     user_client: Client, caplog: pytest.LogCaptureFixture, allele: object,
 ) -> None:
+    """A deep note is a 400, also when the allele itself is valid."""
     caplog.set_level(logging.DEBUG)
     AlleleQuery.objects.create(
         allele="chr1:100:A:T",
@@ -186,6 +189,7 @@ def _post_form(
 def test_forgotten_password_takes_both_form_encodings(
     anonymous_client: Client,
 ) -> None:
+    """The HTML form posts urlencoded fields, which need FormParser."""
     fields = {"email": "user@example.com"}
 
     multipart, urlencoded = (
@@ -221,6 +225,7 @@ def _reset_password(
 def test_reset_password_takes_both_form_encodings(
     anonymous_client: Client,
 ) -> None:
+    """The reset form changes the password in either encoding."""
     multipart = _reset_password(
         anonymous_client, "newsecret", MULTIPART_CONTENT)
     urlencoded = _reset_password(
