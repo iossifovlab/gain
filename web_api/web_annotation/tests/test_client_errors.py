@@ -132,7 +132,7 @@ def test_client_text_stays_out_of_the_heading_and_inside_the_fence(
     settings: SettingsWrapper,
 ) -> None:
     settings.PUBLIC_NAME = "gain.example.org"
-    report = _report(message="@**all**", stack="a\n````\n@**all**")
+    report = _report(message="@**all**", stack="a\n```\n````\n@**all**")
 
     anonymous_client.post(
         CLIENT_ERRORS, report, content_type="application/json")
@@ -142,18 +142,26 @@ def test_client_text_stays_out_of_the_heading_and_inside_the_fence(
         f"**ERROR gain.example.org web_ui {WEB_UI_LOGGER}: web_ui error**"
     )
     assert re.findall(r"`{3,}", content) == ["````", "````"]
+    assert "stack: a\n  '''\n  '''\n  @**all**\n" in content
     assert content.splitlines()[2] == "````"
     assert content.splitlines()[-1] == "````"
 
 
+@pytest.mark.parametrize("stack", [
+    pytest.param("`" * 5120, id="backticks"),
+    pytest.param("```a" * 1280, id="many-backtick-runs"),
+    pytest.param("x" * 5120, id="text"),
+    pytest.param("x\n" * 2560, id="many-lines"),
+])
 def test_a_report_at_the_caps_fits_in_one_message(
     zulip_server: _CaptureServer,
     live_zulip_handler: ZulipHandler,
     anonymous_client: Client,
+    stack: str,
 ) -> None:
     report = {
         **{field: field.ljust(cap, "x") for field, cap in CAPS.items()},
-        "stack": "`" * CAPS["stack"],
+        "stack": stack,
     }
 
     anonymous_client.post(
@@ -196,6 +204,43 @@ def test_a_relative_url_loses_its_query_and_fragment(
     [message] = _web_ui_messages(caplog)
     assert "url: /jobs\n" in message
     assert "secret" not in message
+
+
+def test_client_text_forges_no_line_of_the_log(
+    anonymous_client: Client,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    forged = "x\r\nERROR forged\x1b[2J\x85\u2028stack: forged"
+    report = dict.fromkeys(CAPS, forged)
+
+    anonymous_client.post(
+        CLIENT_ERRORS, report, content_type="application/json")
+
+    [message] = _web_ui_messages(caplog)
+    one_line = "x\u240d\u240aERROR forged\u241b[2J\ufffd\ufffdstack: forged"
+    assert message.split("\n")[2:] == [
+        f"name: {one_line}",
+        f"message: {one_line}",
+        f"url: {one_line}",
+        f"userAgent: {one_line}",
+        "stack: x\u240d",
+        "  ERROR forged\u241b[2J\ufffd\ufffdstack: forged",
+    ]
+
+
+@pytest.mark.parametrize("length", ["", "many"])
+def test_a_report_with_no_declared_length_is_refused(
+    anonymous_client: Client,
+    caplog: pytest.LogCaptureFixture,
+    length: str,
+) -> None:
+    response = anonymous_client.post(
+        CLIENT_ERRORS, _report(), content_type="application/json",
+        CONTENT_LENGTH=length)
+
+    assert response.status_code == 400
+    assert "must declare a length" in response.json()["error"]
+    assert _web_ui_messages(caplog) == []
 
 
 def _web_ui_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -242,6 +287,11 @@ def test_a_report_within_the_limits_is_accepted(
     ),
     pytest.param(json.dumps(_report()) + " " * 65536, id="padded-body"),
     pytest.param("[]", id="no-object"),
+    pytest.param("[" * 60000, id="deep-nesting"),
+    pytest.param(
+        json.dumps(_report())[:-1]
+        + ', "extra": ' + "[" * 30000 + "]" * 30000 + "}",
+        id="deep-unknown-field"),
 ])
 def test_a_refused_report_logs_nothing(
     anonymous_client: Client,

@@ -158,6 +158,12 @@ describe('AppErrorHandler', () => {
     expect(reports).toHaveLength(1);
   });
 
+  it('reports two errors with the same message and different names', () => {
+    const reports = reportsFor(new TypeError('x'), new RangeError('x'));
+
+    expect(reports.map(({ name }) => name)).toStrictEqual(['TypeError', 'RangeError']);
+  });
+
   it('reports at most ten errors', () => {
     const errors = Array.from({ length: 11 }, (_, index) => new Error(`error ${index}`));
 

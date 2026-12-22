@@ -49,9 +49,11 @@ class ClientErrorSerializer(serializers.Serializer):
     """
     # pylint: disable=abstract-method
 
+    MAX_STACK_LENGTH = 5120
+
     name = _ClientTextField(max_length=128)
     message = _ClientTextField(max_length=1024)
-    stack = _ClientTextField(max_length=5120)
+    stack = _ClientTextField(max_length=MAX_STACK_LENGTH)
     url = _ClientTextField(max_length=2048)
     userAgent = _ClientTextField(  # pylint: disable=invalid-name
         max_length=512)

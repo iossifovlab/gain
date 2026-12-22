@@ -24,6 +24,7 @@ from gain.utils.url_redaction import strip_url_credentials
 from gain.utils.zulip_logging import zulip_logger
 from rest_framework import generics, permissions, views
 from rest_framework.authentication import SessionAuthentication
+from rest_framework.exceptions import ParseError
 from rest_framework.parsers import JSONParser
 from rest_framework.request import QueryDict, Request
 from rest_framework.response import Response
@@ -557,6 +558,20 @@ class Version(views.APIView):
         )
 
 
+# One visible character for each control character and line separator, so
+# that client text cannot forge a log line or drive a terminal, and does not
+# grow over the limit of a Zulip message.
+_VISIBLE_CONTROLS = {
+    **{code: 0x2400 + code for code in range(0x20)},
+    0x7F: 0x2421,
+    **dict.fromkeys((*range(0x80, 0xA0), 0x2028, 0x2029), 0xFFFD),
+}
+_VISIBLE_STACK_CONTROLS = {
+    code: visible for code, visible in _VISIBLE_CONTROLS.items()
+    if code not in {ord("\t"), ord("\n")}
+}
+
+
 def _loggable_client_text(text: str) -> str:
     """Return ``text`` with no url credentials and no backtick fence.
 
@@ -565,6 +580,18 @@ def _loggable_client_text(text: str) -> str:
     render as markup.
     """
     return re.sub(r"`{3,}", "'''", strip_url_credentials(text))
+
+
+def _loggable_client_stack(text: str) -> str:
+    """Return a loggable ``text`` that keeps its lines.
+
+    Each line after the first one starts with whitespace, so none looks
+    like a record of the log. The indent can push the end of the stack over
+    the cap, and that end is cut.
+    """
+    stack = _loggable_client_text(text).translate(_VISIBLE_STACK_CONTROLS)
+    return re.sub(r"\n(?=\S)", "\n  ", stack)[
+        :ClientErrorSerializer.MAX_STACK_LENGTH]
 
 
 class ClientErrors(views.APIView):
@@ -598,11 +625,18 @@ class ClientErrors(views.APIView):
                 status=views.status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = ClientErrorSerializer(data=request.data)
+        try:
+            data = request.data
+        except RecursionError as error:
+            # ``JSONParser`` turns only a ``ValueError`` into a 400, and
+            # deep nesting fits in the limit of the body.
+            raise ParseError("the request body is nested too deep") from error
+        serializer = ClientErrorSerializer(data=data)
         serializer.is_valid(raise_exception=True)
         report = {
-            field: _loggable_client_text(text)
+            field: _loggable_client_text(text).translate(_VISIBLE_CONTROLS)
             for field, text in serializer.validated_data.items()
+            if field != "stack"
         }
         # The cut comes after the credentials are gone: a password can
         # hold a ``?`` or a ``#``.
@@ -620,7 +654,7 @@ class ClientErrors(views.APIView):
             report["message"],
             report["url"],
             report["userAgent"],
-            report["stack"],
+            _loggable_client_stack(serializer.validated_data["stack"]),
             extra={"zulip_topic": f"{settings.PUBLIC_NAME} web_ui"},
         )
         return Response(status=views.status.HTTP_204_NO_CONTENT)
