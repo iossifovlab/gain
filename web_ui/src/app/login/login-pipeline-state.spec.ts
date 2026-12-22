@@ -15,17 +15,15 @@ import { SingleAnnotationService } from '../single-annotation.service';
 import { UsersService } from '../users.service';
 import { LoginComponent } from './login.component';
 
-// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any
-(global as any).ResizeObserver = class {
-  public observe(): void {}
-  public unobserve(): void {}
-  public disconnect(): void {}
-};
-
 describe('Pipeline state after a login', () => {
   let httpMock: HttpTestingController;
 
   beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class {
+      public observe(): void {}
+      public unobserve(): void {}
+      public disconnect(): void {}
+    });
     TestBed.configureTestingModule({
       imports: [LoginComponent, SingleAnnotationWrapperComponent],
       providers: [
@@ -41,6 +39,10 @@ describe('Pipeline state after a login', () => {
     });
     httpMock = TestBed.inject(HttpTestingController);
     vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   function takeLoadedPipelineIds(): string[] {
