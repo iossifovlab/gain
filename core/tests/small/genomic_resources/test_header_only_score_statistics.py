@@ -97,7 +97,7 @@ def test_a_header_only_score_with_no_view_range_stores_a_null_histogram(
     assert config["reason"] == "min/max for v not found"
 
 
-def test_a_header_only_score_with_a_view_range_stores_an_empty_histogram(
+def test_a_header_only_score_with_a_view_range_stores_a_null_histogram(
     tmp_path: pathlib.Path,
 ) -> None:
     (
@@ -111,9 +111,10 @@ def test_a_header_only_score_with_a_view_range_stores_an_empty_histogram(
 
     repair(tmp_path)
 
-    histogram = stored(tmp_path, "histogram_v.json")
-    assert histogram["config"]["type"] == "number"
-    assert histogram["bars"] == [0, 0, 0, 0]
+    # An empty number histogram has NaN extremes, which JSON cannot carry.
+    config = stored(tmp_path, "histogram_v.json")["config"]
+    assert config["type"] == "null"
+    assert config["reason"] == "no values for v"
 
 
 def test_a_header_only_categorical_score_stores_an_empty_histogram(

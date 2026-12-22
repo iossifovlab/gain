@@ -498,9 +498,9 @@ def _save_empty_statistics(resource: GenomicResource) -> dict[str, Histogram]:
     """Save what a build that scanned no region found: nothing, per file.
 
     Every file the kind declares is written with no chromosomes, and
-    every score the build attempts gets the histogram a scan of an empty
-    contig gives it: an empty one, or a null one where the view range had
-    to come from the values.
+    every score the build attempts gets a histogram: an empty categorical
+    one, or a null one for a number histogram.  A number histogram with no
+    values has NaN extremes, which JSON cannot carry.
     """
     score = build_score_from_resource(resource)
     save_and_plot_coverage(
@@ -519,6 +519,10 @@ def _save_empty_statistics(resource: GenomicResource) -> dict[str, Histogram]:
     min_max_score_ids, all_hist_confs = unpack_score_defs(resource)
     all_hist_confs = update_hist_confs(all_hist_confs, {
         score_id: MinMaxValue(score_id) for score_id in min_max_score_ids})
+    for score_id, hist_conf in all_hist_confs.items():
+        if isinstance(hist_conf, NumberHistogramConfig):
+            all_hist_confs[score_id] = NullHistogramConfig(
+                f"no values for {score_id}")
     return _save_histograms(resource, {
         score_id: build_empty_histogram(hist_conf)
         for score_id, hist_conf in all_hist_confs.items()})
