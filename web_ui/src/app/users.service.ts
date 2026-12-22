@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { CookieService } from 'ngx-cookie-service';
 import { BehaviorSubject, Observable, map, switchMap, take, tap } from 'rxjs';
 import { environment } from '../../environments/environment';
+import { AnnotationPipelineStateService } from './annotation-pipeline/annotation-pipeline-state.service';
 import { RateLimits, UserData } from './users';
 
 @Injectable()
@@ -18,6 +19,7 @@ export class UsersService {
   private readonly http = inject(HttpClient);
   private readonly cookieService = inject(CookieService);
   private readonly router = inject(Router);
+  private readonly pipelineStateService = inject(AnnotationPipelineStateService);
 
   public logout(): Observable<object> {
     const csrfToken = this.cookieService.get('csrftoken');
@@ -67,6 +69,9 @@ export class UsersService {
       },
       options,
     ).pipe(
+      // The login has replaced the backend session, also when the user_info
+      // request below fails.
+      tap(() => this.pipelineStateService.resetSessionState()),
       switchMap(() => this.getUserData()),
       map((userData: UserData) => {
         this.userData.next(userData);
