@@ -158,6 +158,20 @@ def test_load_pipeline_with_a_non_string_id_is_a_400(
     assert response.json() == {"reason": "Invalid pipeline provided!"}
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "body", [{}, {"id": None}, {"id": 0}, {"id": []}, {"id": {}}])
+def test_load_pipeline_with_a_falsy_id_reports_it_as_not_provided(
+    anonymous_client: Client, body: dict[str, Any],
+) -> None:
+    response = anonymous_client.post(
+        LOAD_PIPELINE_URL, body, content_type="application/json",
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"reason": "Pipeline ID not provided!"}
+
+
 #: A JSON value of each non-string kind (iossifovlab/gain#2200).
 NON_STRING_VALUES = [None, 3, ["user@example.com"], {"a": "b"}]
 
