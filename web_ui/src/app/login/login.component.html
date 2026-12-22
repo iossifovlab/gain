@@ -30,7 +30,7 @@
         <input #passwordInput type="password" id="password" name="password" required autocomplete="current-password" />
       </div>
 
-      <button id="login-button" type="submit">Login</button>
+      <button id="login-button" type="submit" [disabled]="isLoginPending">Login</button>
     </form>
 
     <div id="login-options">

@@ -30,4 +30,20 @@ export class AnnotationPipelineStateService {
   public clearPipelineInfoCache(id: string): void {
     this.pipelineInfoRequestCache.delete(id);
   }
+
+  /**
+   * Return the state that belongs to the backend session to its initial
+   * values. The layout, `editorWidth` and `hideComponents`, stays.
+   */
+  public resetSessionState(): void {
+    this.pipelines.set([]);
+    this.selectedPipelineId.set('');
+    this.currentPipelineText.set('');
+    this.currentTemporaryPipelineId.set('');
+    this.currentTemporaryPipelineStatus.set(null);
+    this.pipelineInfo.set(null);
+    this.isConfigValid.set(false);
+    this.loadedWhileLoggedIn.set(false);
+    this.pipelineInfoRequestCache.clear();
+  }
 }

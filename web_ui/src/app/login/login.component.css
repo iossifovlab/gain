@@ -114,6 +114,14 @@ button:hover {
   box-shadow: 0 0 0 0.2rem #b9d3e7;
 }
 
+#login-button:disabled {
+  opacity: 30%;
+}
+
+#login-button:disabled:hover {
+  cursor: auto;
+}
+
 #login-options {
   display: flex;
   flex-direction: column;
