@@ -1,11 +1,12 @@
-import { Component, ElementRef, inject, OnInit, ViewChild, ChangeDetectionStrategy } from '@angular/core';
+import { Component, DestroyRef, ElementRef, inject, OnInit, ViewChild, ChangeDetectionStrategy } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { UsersService } from '../users.service';
 import { FormsModule } from '@angular/forms';
 
 import { RouterModule, Router, ActivatedRoute } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { environment } from '../../../environments/environment';
-import { map, take } from 'rxjs';
+import { finalize, map, take } from 'rxjs';
 
 @Component({
   selector: 'app-login',
@@ -20,11 +21,13 @@ export class LoginComponent implements OnInit {
   public responseMessage: string = '';
   public readonly environment = environment;
   public readonly resetPasswordUrl = `${environment.apiPath}/forgotten_password`;
+  public isLoginPending = false;
   public activationStatus: '' | 'successful' | 'failed';
 
   private readonly usersService = inject(UsersService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  private readonly destroyRef = inject(DestroyRef);
 
   public ngOnInit(): void {
     this.route.queryParamMap.pipe(
@@ -43,9 +46,17 @@ export class LoginComponent implements OnInit {
 
   public login(): void {
     this.responseMessage = '';
+    this.isLoginPending = true;
     const email = (this.email.nativeElement as HTMLInputElement).value;
     const password = (this.password.nativeElement as HTMLInputElement).value;
-    this.usersService.loginUser(email, password).subscribe({
+    this.usersService.loginUser(email, password).pipe(
+      finalize(() => {
+        this.isLoginPending = false;
+      }),
+      // A login that ends after the user left the page would reset the pipeline
+      // state under a mounted editor, which does not read the state again.
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe({
       next: () => {
         this.cleanInputs();
         this.router.navigate(['/single-annotation']);

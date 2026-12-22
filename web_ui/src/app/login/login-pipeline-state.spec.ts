@@ -118,4 +118,41 @@ describe('Pipeline state after a login', () => {
     expect(onError).toHaveBeenCalledTimes(1);
     expect(state.currentTemporaryPipelineId()).toBe('');
   });
+
+  it('should send one login request when the user clicks the button again during the login', () => {
+    const loginFixture = TestBed.createComponent(LoginComponent);
+    loginFixture.detectChanges();
+    const button = (loginFixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('#login-button');
+
+    button.click();
+    loginFixture.detectChanges();
+    button.click();
+
+    expect(httpMock.match(`${environment.apiPath}/login`)).toHaveLength(1);
+  });
+
+  it('should enable the login button again when the backend refuses the login', () => {
+    const loginFixture = TestBed.createComponent(LoginComponent);
+    loginFixture.detectChanges();
+    const button = (loginFixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('#login-button');
+    button.click();
+    loginFixture.detectChanges();
+
+    httpMock.expectOne(`${environment.apiPath}/login`)
+      .flush({ error: 'Invalid login credentials' }, { status: 400, statusText: 'Bad Request' });
+    loginFixture.detectChanges();
+
+    expect(button.disabled).toBe(false);
+  });
+
+  it('should cancel the pending login request when the user leaves the login page', () => {
+    const loginFixture = TestBed.createComponent(LoginComponent);
+    loginFixture.detectChanges();
+    loginFixture.componentInstance.login();
+    const loginRequest = httpMock.expectOne(`${environment.apiPath}/login`);
+
+    loginFixture.destroy();
+
+    expect(loginRequest.cancelled).toBe(true);
+  });
 });
