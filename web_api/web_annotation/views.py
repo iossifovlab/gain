@@ -24,8 +24,6 @@ from gain.utils.url_redaction import strip_url_credentials
 from gain.utils.zulip_logging import zulip_logger
 from rest_framework import generics, permissions, views
 from rest_framework.authentication import SessionAuthentication
-from rest_framework.exceptions import ParseError
-from rest_framework.parsers import JSONParser
 from rest_framework.request import QueryDict, Request
 from rest_framework.response import Response
 
@@ -35,6 +33,7 @@ from web_annotation.messages import (
     INVALID_LOGIN_CREDENTIALS,
     RESET_LINK_EMAIL_SENT,
 )
+from web_annotation.parsers import BoundedDepthJSONParser
 from web_annotation.serializers import ClientErrorSerializer, UserSerializer
 from web_annotation.storage_paths import account_email_error
 from web_annotation.throttling import (
@@ -105,7 +104,7 @@ class UserInfo(views.APIView):
     """View that returns the request session's user information."""
 
     authentication_classes: ClassVar = [WebAnnotationAuthentication]
-    parser_classes: ClassVar = [JSONParser]
+    parser_classes: ClassVar = [BoundedDepthJSONParser]
 
     # The request key of each job mail setting, and its field on ``User``.
     JOB_MAIL_SETTINGS: ClassVar[dict[str, str]] = {
@@ -205,7 +204,7 @@ class Logout(views.APIView):
 
 class Login(FirstRefusalThrottledAPIView):
     """View for logging in."""
-    parser_classes: ClassVar = [JSONParser]
+    parser_classes: ClassVar = [BoundedDepthJSONParser]
 
     authentication_classes: ClassVar = [WebAnnotationAuthentication]
     # Both axes are checked, and exceeding either answers 429: one host
@@ -264,7 +263,7 @@ class Login(FirstRefusalThrottledAPIView):
 
 class Registration(views.APIView):
     """Registration related view."""
-    parser_classes: ClassVar = [JSONParser]
+    parser_classes: ClassVar = [BoundedDepthJSONParser]
     authentication_classes: ClassVar = [WebAnnotationAuthentication]
     throttle_classes: ClassVar = [RegisterRateThrottle]
 
@@ -600,7 +599,7 @@ class ClientErrors(views.APIView):
     # ``WebAnnotationAuthentication`` saves a session row for each anonymous
     # request, and a report needs none.
     authentication_classes: ClassVar = [SessionAuthentication]
-    parser_classes: ClassVar = [JSONParser]
+    parser_classes: ClassVar = [BoundedDepthJSONParser]
     throttle_classes: ClassVar = [
         AnonymousClientErrorsRateThrottle,
         UserClientErrorsRateThrottle,
@@ -625,13 +624,7 @@ class ClientErrors(views.APIView):
                 status=views.status.HTTP_400_BAD_REQUEST,
             )
 
-        try:
-            data = request.data
-        except RecursionError as error:
-            # ``JSONParser`` turns only a ``ValueError`` into a 400, and
-            # deep nesting fits in the limit of the body.
-            raise ParseError("the request body is nested too deep") from error
-        serializer = ClientErrorSerializer(data=data)
+        serializer = ClientErrorSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         report = {
             field: _loggable_client_text(text).translate(_VISIBLE_CONTROLS)

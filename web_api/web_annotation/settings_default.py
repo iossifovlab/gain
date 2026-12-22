@@ -352,6 +352,13 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework.authentication.BasicAuthentication",
     ),
+    # The DRF defaults, with a JSON parser that bounds the nesting. The HTML
+    # forms and the uploads need the two form parsers.
+    "DEFAULT_PARSER_CLASSES": (
+        "web_annotation.parsers.BoundedDepthJSONParser",
+        "rest_framework.parsers.FormParser",
+        "rest_framework.parsers.MultiPartParser",
+    ),
     # Also read by web_annotation.utils.get_ip_from_request, so the throttle
     # bucket and the anonymous quota key cannot drift (iossifovlab/gain#667);
     # see the GPFWA_NUM_PROXIES block above.

@@ -798,6 +798,12 @@ class PipelineValidation(AsyncAnnotationBaseView):
           it, and a bounded parse is not a long pole -- ~3 ms/MB for JSON
           against a 512 KiB ceiling. Without that bound this would belong
           on the pool with the rest.
+        - The depth check of ``BoundedDepthJSONParser``, a pure-Python walk
+          over the parsed body. It follows the number of values and not the
+          bytes, and takes about as long as the parse of the same body. At
+          the 512 KiB ceiling: about 20 ms for many small values, about
+          50 ms for many arrays that nest close to the limit, and almost
+          nothing for a body that is one long config string.
         - The ``MAX_CONFIG_LENGTH`` refusal, O(1) on an already-
           materialised string.
         - The admission check, which reads one integer off the pool.
