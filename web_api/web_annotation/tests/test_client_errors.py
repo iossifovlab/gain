@@ -210,21 +210,24 @@ def test_client_text_forges_no_line_of_the_log(
     anonymous_client: Client,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    forged = "x\r\nERROR forged\x1b[2J\x85\u2028stack: forged"
+    forged = "x\r\nERROR\tforged\x1b[2J\x7f\x85\u2028stack: forged"
     report = dict.fromkeys(CAPS, forged)
 
     anonymous_client.post(
         CLIENT_ERRORS, report, content_type="application/json")
 
     [message] = _web_ui_messages(caplog)
-    one_line = "x\u240d\u240aERROR forged\u241b[2J\ufffd\ufffdstack: forged"
+    one_line = (
+        "x\u240d\u240aERROR\u2409forged\u241b[2J\u2421"
+        "\ufffd\ufffdstack: forged"
+    )
     assert message.split("\n")[2:] == [
         f"name: {one_line}",
         f"message: {one_line}",
         f"url: {one_line}",
         f"userAgent: {one_line}",
         "stack: x\u240d",
-        "  ERROR forged\u241b[2J\ufffd\ufffdstack: forged",
+        "  ERROR\tforged\u241b[2J\u2421\ufffd\ufffdstack: forged",
     ]
 
 

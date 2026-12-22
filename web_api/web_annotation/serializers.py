@@ -47,6 +47,8 @@ class ClientErrorSerializer(serializers.Serializer):
     The caps keep a whole report under the 10,000 characters of a Zulip
     message.
     """
+    # The view only validates a report, so ``create`` and ``update`` stay
+    # abstract.
     # pylint: disable=abstract-method
 
     MAX_STACK_LENGTH = 5120
@@ -55,8 +57,7 @@ class ClientErrorSerializer(serializers.Serializer):
     message = _ClientTextField(max_length=1024)
     stack = _ClientTextField(max_length=MAX_STACK_LENGTH)
     url = _ClientTextField(max_length=2048)
-    userAgent = _ClientTextField(  # pylint: disable=invalid-name
-        max_length=512)
+    userAgent = _ClientTextField(max_length=512)
 
     def validate(self, attrs: dict[str, str]) -> dict[str, str]:
         """Refuse a report with a field that the serializer does not know."""
