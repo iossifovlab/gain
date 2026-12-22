@@ -394,6 +394,11 @@ REST_FRAMEWORK = {
         # limit. Each is three times its per-IP counterpart.
         "auth_login_identifier": "30/minute",
         "auth_password_reset_identifier": "9/hour",
+
+        # The error reports of the web UI. Each report costs one Zulip post,
+        # and one page load sends at most ten of them.
+        "client_errors_anon": "3/minute",
+        "client_errors_user": "20/minute",
     },
 }
 
@@ -490,6 +495,9 @@ LOGGING: dict[str, Any] = {
     },
 }
 
+# The name of this deployment in its Zulip topics.
+PUBLIC_NAME = os.environ.get("GPFWA_PUBLIC_NAME") or socket.gethostname()
+
 # Post uncaught exceptions and ``zulip_logger()`` records to a Zulip stream
 # when all four GPFWA_ZULIP_* variables are set. The handler carries no
 # level: its ``ZulipFilter`` decides what it posts. Django logs an uncaught
@@ -507,7 +515,7 @@ if all(_ZULIP_SETTINGS.values()):
     LOGGING["handlers"]["zulip"] = {
         "class": "gain.utils.zulip_logging.ZulipHandler",
         **_ZULIP_SETTINGS,
-        "topic": os.environ.get("GPFWA_PUBLIC_NAME") or socket.gethostname(),
+        "topic": PUBLIC_NAME,
     }
     LOGGING["loggers"][""]["handlers"].append("zulip")
 
