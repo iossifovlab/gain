@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Any, ClassVar, cast
 
 from asgiref.sync import sync_to_async
-from django.db.models import CharField, QuerySet
+from django.db.models import QuerySet
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.http import last_modified
@@ -574,11 +574,9 @@ class AlleleHistory(generics.ListAPIView):
 
 def _note_max_length() -> int:
     """Return the longest note, in characters, that a row can store."""
-    meta = AlleleQuery._meta  # ruff: ignore[private-member-access] -- Django documents Model._meta as its public Options API; get_field() is the only way to read the max_length of the field
-    field = meta.get_field("note")
-    assert isinstance(field, CharField)
-    assert field.max_length is not None
-    return field.max_length
+    max_length = AlleleQuery.note.field.max_length
+    assert max_length is not None
+    return max_length
 
 
 class UpdateAlleleNote(views.APIView):
