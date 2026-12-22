@@ -395,8 +395,8 @@ def a_score_over(
 ) -> GRRBuilder:
     """A score ``score`` with one row per contig of ``chroms``, in that
     order, labelled with ``genome``, which lists ``GENOME_CONTIGS``.
-    Tabix unless told otherwise -- a tabix file with no rows at all is
-    not a thing the backend opens, so the empty score is in-memory.
+    With no ``chroms`` the table has a header and no rows, and it opens
+    as an empty score, in-memory or tabix. Tabix unless told otherwise.
     ``renamed`` ships a ``chrom_mapping`` file, score name -> file contig,
     for a contig name the data file itself could not carry."""
     genome = a_reference_genome()

@@ -501,8 +501,8 @@ class _TableScoreBuilder(ExtraFilesMixin, MetaMixin):
         The block is validated at the header level only: it must contain
         at least the declared columns (required position columns plus each
         score's ``column_name``). Row-level completeness is not checked, so
-        a header-only block validates and realizes -- reading it back then
-        surfaces a lower-level score error, not a builder one.
+        a header-only block validates and realizes. With :meth:`with_tabix`
+        it opens as an empty score: no chromosomes and no records.
 
         Mutually exclusive with :meth:`with_score_line`; setting both raises
         ``ResourceValidationError`` when the resource is realized.

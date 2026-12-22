@@ -3156,6 +3156,28 @@ def test_headerless_tabix_on_the_default_header_mode_names_the_remedy(
     assert "header_mode: none" in message
 
 
+def test_an_empty_tabix_file_on_the_default_header_mode_names_the_remedy(
+    tmp_path: pathlib.Path,
+) -> None:
+    # The score builder always declares columns, so the empty data file is
+    # written here.
+    setup_directories(tmp_path, {
+        "genomic_resource.yaml": textwrap.dedent("""
+            table:
+                filename: data.txt.gz
+                format: tabix
+        """),
+    })
+    setup_tabix(
+        tmp_path / "data.txt.gz", "", seq_col=0, start_col=1, end_col=1)
+    res = build_filesystem_test_resource(tmp_path)
+    assert res.config is not None
+    table = build_genomic_position_table(res, res.config["table"])
+
+    with pytest.raises(ValueError, match="header_mode: none"):
+        table.open()
+
+
 def test_zero_based_on_a_vcf_table_warns_and_stays_one_based(
     tmp_path: pathlib.Path,
     caplog: pytest.LogCaptureFixture,
