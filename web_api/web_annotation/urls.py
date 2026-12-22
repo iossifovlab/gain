@@ -49,6 +49,7 @@ urlpatterns = [
 
     path("api/about", views.AboutPage.as_view()),
     path("api/version", views.Version.as_view()),
+    path("api/client_errors", views.ClientErrors.as_view()),
 
     path("api/users", views.UserList.as_view()),
     path("api/users/<int:pk>", views.UserDetail.as_view()),

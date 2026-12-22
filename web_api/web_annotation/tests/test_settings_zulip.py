@@ -167,6 +167,26 @@ def test_without_a_public_name_the_topic_is_the_hostname(
     assert zulip["topic"] == socket.gethostname()
 
 
+@pytest.mark.parametrize("variable, public_name", [
+    ("gain.example.org", "gain.example.org"),
+    ("", socket.gethostname()),
+])
+def test_the_public_name_falls_back_to_the_hostname(
+    monkeypatch: pytest.MonkeyPatch,
+    restore_settings_default: None,
+    variable: str,
+    public_name: str,
+) -> None:
+    _set_zulip_env(monkeypatch, ZULIP_ENV)
+    monkeypatch.setenv("GPFWA_PUBLIC_NAME", variable)
+
+    importlib.reload(settings_default)
+
+    assert public_name == settings_default.PUBLIC_NAME
+    zulip = settings_default.LOGGING["handlers"]["zulip"]
+    assert zulip["topic"] == public_name
+
+
 class _CaptureHandler(BaseHTTPRequestHandler):
     # ``http.server`` dispatches a POST to the method named ``do_POST``.
     def do_POST(self) -> None:  # pylint: disable=invalid-name

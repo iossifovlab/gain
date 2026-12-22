@@ -1,6 +1,7 @@
 # pylint: disable=too-many-lines
 """View classes for web annotation."""
 import pathlib
+import re
 from collections.abc import Mapping
 from importlib.metadata import version
 from typing import Any, ClassVar, cast
@@ -19,7 +20,11 @@ from django.http.response import (
 from django.shortcuts import render
 from django.utils import timezone
 from gain import logging
+from gain.utils.url_redaction import strip_url_credentials
+from gain.utils.zulip_logging import zulip_logger
 from rest_framework import generics, permissions, views
+from rest_framework.authentication import SessionAuthentication
+from rest_framework.exceptions import ParseError
 from rest_framework.parsers import JSONParser
 from rest_framework.request import QueryDict, Request
 from rest_framework.response import Response
@@ -30,10 +35,11 @@ from web_annotation.messages import (
     INVALID_LOGIN_CREDENTIALS,
     RESET_LINK_EMAIL_SENT,
 )
-from web_annotation.serializers import UserSerializer
+from web_annotation.serializers import ClientErrorSerializer, UserSerializer
 from web_annotation.storage_paths import account_email_error
 from web_annotation.throttling import (
     AccountConfirmRateThrottle,
+    AnonymousClientErrorsRateThrottle,
     FirstRefusalThrottledAPIView,
     HtmlThrottledAPIView,
     LoginIdentifierRateThrottle,
@@ -41,6 +47,7 @@ from web_annotation.throttling import (
     PasswordResetIdentifierRateThrottle,
     PasswordResetRateThrottle,
     RegisterRateThrottle,
+    UserClientErrorsRateThrottle,
     throttled_message,
 )
 from web_annotation.utils import (
@@ -65,6 +72,7 @@ from .models import (
 )
 
 logger = logging.getLogger(__name__)
+web_ui_logger = zulip_logger().getChild("web_ui")
 
 # The attribute of a DRF ``Request`` that holds the Django ``HttpRequest``.
 _WRAPPED_HTTP_REQUEST = "_request"
@@ -548,3 +556,105 @@ class Version(views.APIView):
             {"version": version("gain-core")},
             status=views.status.HTTP_200_OK,
         )
+
+
+# One visible character for each control character and line separator, so
+# that client text cannot forge a log line or drive a terminal, and does not
+# grow over the limit of a Zulip message.
+_VISIBLE_CONTROLS = {
+    **{code: 0x2400 + code for code in range(0x20)},
+    0x7F: 0x2421,
+    **dict.fromkeys((*range(0x80, 0xA0), 0x2028, 0x2029), 0xFFFD),
+}
+_VISIBLE_STACK_CONTROLS = {
+    code: visible for code, visible in _VISIBLE_CONTROLS.items()
+    if code not in {ord("\t"), ord("\n")}
+}
+
+
+def _loggable_client_text(text: str) -> str:
+    """Return ``text`` with no url credentials and no backtick fence.
+
+    A run of three or more backticks can close the fence that
+    ``ZulipHandler`` puts around a record, and the text after it would
+    render as markup.
+    """
+    return re.sub(r"`{3,}", "'''", strip_url_credentials(text))
+
+
+def _loggable_client_stack(text: str) -> str:
+    """Return a loggable ``text`` that keeps its lines.
+
+    Each line after the first one starts with whitespace, so none looks
+    like a record of the log. The indent can push the end of the stack over
+    the cap, and that end is cut.
+    """
+    stack = _loggable_client_text(text).translate(_VISIBLE_STACK_CONTROLS)
+    return re.sub(r"\n(?=\S)", "\n  ", stack)[
+        :ClientErrorSerializer.MAX_STACK_LENGTH]
+
+
+class ClientErrors(views.APIView):
+    """View that logs an unhandled error of the web UI to Zulip."""
+
+    # ``WebAnnotationAuthentication`` saves a session row for each anonymous
+    # request, and a report needs none.
+    authentication_classes: ClassVar = [SessionAuthentication]
+    parser_classes: ClassVar = [JSONParser]
+    throttle_classes: ClassVar = [
+        AnonymousClientErrorsRateThrottle,
+        UserClientErrorsRateThrottle,
+    ]
+
+    MAX_BODY_LENGTH = 64 * 1024
+
+    def post(self, request: Request) -> Response:
+        """Log one error report of a browser."""
+        # The declared length decides before the body is parsed. A request
+        # that declares no length is refused too: it would evade the limit.
+        try:
+            length = int(request.META.get("CONTENT_LENGTH", ""))
+        except ValueError:
+            length = None
+        if length is None or length > self.MAX_BODY_LENGTH:
+            return Response(
+                {"error": (
+                    f"the request body must declare a length of at most "
+                    f"{self.MAX_BODY_LENGTH} bytes"
+                )},
+                status=views.status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            data = request.data
+        except RecursionError as error:
+            # ``JSONParser`` turns only a ``ValueError`` into a 400, and
+            # deep nesting fits in the limit of the body.
+            raise ParseError("the request body is nested too deep") from error
+        serializer = ClientErrorSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        report = {
+            field: _loggable_client_text(text).translate(_VISIBLE_CONTROLS)
+            for field, text in serializer.validated_data.items()
+            if field != "stack"
+        }
+        # The cut comes after the credentials are gone: a password can
+        # hold a ``?`` or a ``#``.
+        report["url"] = re.split(r"[?#]", report["url"], maxsplit=1)[0]
+        web_ui_logger.error(
+            "web_ui error\n"
+            "gain-core: %s\n"
+            "name: %s\n"
+            "message: %s\n"
+            "url: %s\n"
+            "userAgent: %s\n"
+            "stack: %s",
+            version("gain-core"),
+            report["name"],
+            report["message"],
+            report["url"],
+            report["userAgent"],
+            _loggable_client_stack(serializer.validated_data["stack"]),
+            extra={"zulip_topic": f"{settings.PUBLIC_NAME} web_ui"},
+        )
+        return Response(status=views.status.HTTP_204_NO_CONTENT)

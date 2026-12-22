@@ -39,6 +39,10 @@ unset, so a view is limited only by listing a throttle in its
   the other (see ``SafeMethodExemptRateThrottle``)
 * ``auth_confirm`` -- ``/api/confirm_account`` and ``/api/reset_password``,
   per client IP
+* ``client_errors_anon`` -- ``/api/client_errors``, per client IP, on the
+  anonymous requests only
+* ``client_errors_user`` -- ``/api/client_errors``, per user id, on the
+  logged-in requests only
 
 The authentication endpoints were entirely unthrottled until
 iossifovlab/gain#694: sixty wrong-password logins were all served, and sixty
@@ -442,3 +446,25 @@ class AccountConfirmRateThrottle(ClientIpRateThrottle):
     """
 
     scope = "auth_confirm"
+
+
+class AnonymousClientErrorsRateThrottle(ClientIpRateThrottle):
+    """Per-IP cap on the anonymous reports to ``/api/client_errors``."""
+
+    scope = "client_errors_anon"
+
+    def get_cache_key(self, request: Any, view: Any) -> str | None:
+        if request.user.is_authenticated:
+            return None
+        return super().get_cache_key(request, view)
+
+
+class UserClientErrorsRateThrottle(UserRateThrottle):
+    """Per-user cap on the logged-in reports to ``/api/client_errors``."""
+
+    scope = "client_errors_user"
+
+    def get_cache_key(self, request: Any, view: Any) -> str | None:
+        if not request.user.is_authenticated:
+            return None
+        return cast("str | None", super().get_cache_key(request, view))
