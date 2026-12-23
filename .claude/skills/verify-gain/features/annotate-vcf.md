@@ -18,6 +18,11 @@ pipeline from a GRR, and writes each pipeline attribute as an `INFO` field.
 - `--batch-size N`: annotate in batches of `N` alleles. The default is
   10,000, so the drive, which gives no `--batch-size`, runs the batch path.
   `--batch-size 0` annotates one allele at a time.
+- An input that already has a `Type=String` `INFO` field with the name of a
+  pipeline attribute: the new value replaces the old one. When the new
+  annotation has no value for a record, the old value is removed from that
+  record. An incremental `--reannotate` keeps the values of the attributes
+  that it copies.
 - `mini_pipeline` has one annotator, `position_score: mini_positionscore_bw`,
   which adds the `pos_bw_0` attribute.
 
@@ -57,6 +62,21 @@ Pass: `exit_code.txt` is `0` and
 `scripts/readback-annotate-vcf.sh evidence/annotate-vcf/output.vcf` exits
 0. The read-back finds the `##INFO=<ID=pos_bw_0,` header line and the
 three values.
+
+The drive then annotates a second input
+(`evidence/annotate-vcf/old-values/input.vcf`), which declares `pos_bw_0`
+and has `pos_bw_0=9.9` in each record. The score has no `chr3`. The expected
+output (`evidence/annotate-vcf/old-values/output.vcf`):
+
+| CHROM | POS | INFO |
+| --- | --- | --- |
+| chr1 | 6 | `pos_bw_0=0.1` |
+| chr3 | 6 | `.` |
+
+Pass: `old-values/exit_code.txt` and `old-values/readback_exit_code.txt`
+are `0`. The drive passes the expected rows to the read-back as its second
+argument. The drive does not cover `--reannotate`: the tests in
+`core/tests/small/annotation/test_annotate_vcf.py` do.
 
 ## Gotchas
 

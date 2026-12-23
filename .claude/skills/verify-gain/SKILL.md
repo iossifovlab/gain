@@ -211,6 +211,9 @@ which writes `$RUN/scratch/in.vcf` (the `chr1` and `chr2` contig lines and
     -o $RUN/scratch/out.vcf -w $RUN/scratch/work -j 1
 ```
 
+It then runs the same command on `$RUN/scratch/in-old.vcf`, whose records
+already carry old `pos_bw_0` values.
+
 **`features/grr-manage.md`** — `grr_manage` on a scratch copy of
 mini-GRR, then `grr_browse` on the copy:
 

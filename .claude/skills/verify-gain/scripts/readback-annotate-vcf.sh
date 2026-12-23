@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# readback-annotate-vcf.sh <output.vcf>
+# readback-annotate-vcf.sh <output.vcf> [<expected rows>]
 #
 # Read an annotate_vcf output back:
 #   - the header declares the attribute: a line that starts with
@@ -7,6 +7,8 @@
 #   - the records carry pos_bw_0 with the exact strings the
 #     mini_positionscore_bw bedGraph gives at the drive's positions:
 #       chr1:6 -> 0.1   chr2:3 -> 0.2   chr2:8 -> 0.3
+# <expected rows> replaces these rows: one "chrom<TAB>pos<TAB>value" line
+# per record, with "-" for a record that has no pos_bw_0.
 # annotate_vcf declares pos_bw_0 as Type=String, so the values are
 # compared as strings. Exits 0 on a match, 1 otherwise.
 
@@ -25,7 +27,8 @@ else
     echo "readback: header: $header"
 fi
 
-expected=$'chr1\t6\t0.1\nchr2\t3\t0.2\nchr2\t8\t0.3'
+default_expected=$'chr1\t6\t0.1\nchr2\t3\t0.2\nchr2\t8\t0.3'
+expected="${2:-$default_expected}"
 # One line per record: chrom, pos and the value of the pos_bw_0 INFO
 # field ("-" when the record has none).
 actual="$(awk -F'\t' '
@@ -47,4 +50,5 @@ if [[ "$actual" != "$expected" ]]; then
     fail=1
 fi
 [[ "$fail" -eq 0 ]] || exit 1
-echo "readback: PASS: pos_bw_0 = 0.1, 0.2, 0.3 at chr1:6, chr2:3, chr2:8 in $out"
+echo "readback: PASS: pos_bw_0 in the records of $out (chrom pos value):"
+printf '%s\n' "$actual"
