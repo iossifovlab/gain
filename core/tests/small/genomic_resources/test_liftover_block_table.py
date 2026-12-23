@@ -258,7 +258,6 @@ def test_the_lookups_skip_zero_size_blocks_as_pyliftover_does(
 @pytest.fixture
 def batch_cursor() -> Generator[duckdb.DuckDBPyConnection]:
     """Give a cursor of a connection that the reader would open."""
-    # pylint: disable=protected-access
     with liftover_block_table._connect() as connection, \
             connection.cursor() as cursor:
         yield cursor
@@ -281,7 +280,7 @@ def plan_operators(
     coordinates: list[tuple[str, int]],
 ) -> set[str]:
     """Return the operator names in the plan of the batch query."""
-    query, params = liftover_block_table._prepare_batch_query(  # pylint: disable=protected-access
+    query, params = liftover_block_table._prepare_batch_query(
         cursor, url, coordinates)
     rows = cursor.execute(
         f"EXPLAIN (FORMAT json) {query}", params).fetchall()
@@ -320,7 +319,7 @@ def test_a_small_batch_keeps_the_nested_loop_join(
 def test_a_batch_of_64_positions_is_the_first_to_lower_the_join_threshold(
     batch_cursor: duckdb.DuckDBPyConnection, size: int, expected: int,
 ) -> None:
-    liftover_block_table._prepare_batch_query(  # pylint: disable=protected-access
+    liftover_block_table._prepare_batch_query(
         batch_cursor, "blocks.parquet", a_batch(size))
 
     threshold = batch_cursor.execute(
