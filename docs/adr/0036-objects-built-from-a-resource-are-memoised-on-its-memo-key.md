@@ -153,6 +153,11 @@ watching a test go red.
   does not pay: a pipeline holds its objects while it is open.
 - An annotator does not keep its pipeline alive. `Annotator.pipeline` is `None`
   after the last holder of the pipeline drops it.
+- The pickle state of an annotator holds the pipeline itself, because a weak
+  reference does not pickle. A pickled or deep-copied pipeline gets annotators
+  that point at the copy. Pickle the pipeline, not one annotator: an annotator
+  that is unpickled alone has no holder for its pipeline, so its `pipeline` is
+  `None`.
 - A new strong reference cycle through an annotator, or a class-level cache of
   one, brings the retention back. The release tests turn the garbage collector
   off to catch it.

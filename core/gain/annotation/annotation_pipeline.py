@@ -310,6 +310,20 @@ class Annotator(abc.ABC):
         self._pipeline_ref = None if pipeline is None \
             else weakref.ref(pipeline)
 
+    def __getstate__(self) -> dict[str, Any]:
+        # A weak reference does not pickle, and a deep copy shares it. The
+        # state holds the pipeline itself, so a copied pipeline gets
+        # annotators that point at the copy.
+        state = self.__dict__.copy()
+        del state["_pipeline_ref"]
+        state["pipeline"] = self.pipeline
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        state = state.copy()
+        self.pipeline = state.pop("pipeline")
+        self.__dict__.update(state)
+
     def get_info(self) -> AnnotatorInfo:
         """The annotator info this annotator was built from.
 

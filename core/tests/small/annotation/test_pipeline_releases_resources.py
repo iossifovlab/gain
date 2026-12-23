@@ -4,8 +4,10 @@
 Each test turns the cyclic garbage collector off: the release comes from
 the last reference, not from a collection.
 """
+import copy
 import gc
 import pathlib
+import pickle  # ruff: ignore[suspicious-pickle-import]
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -22,6 +24,9 @@ from gain.genomic_resources.testing.liftover_chain_builder import (
 )
 from gain.genomic_resources.testing.reference_genome_builder import (
     a_reference_genome,
+)
+from gain.genomic_resources.testing.table_score_builder import (
+    a_position_score,
 )
 
 OpenPipeline = Callable[[str], AnnotationPipeline]
@@ -122,3 +127,33 @@ def test_the_pipeline_of_an_annotator_can_be_replaced_and_removed(
 
     assert replaced
     assert annotator.pipeline is None
+
+
+def _pickle_round_trip(pipeline: AnnotationPipeline) -> AnnotationPipeline:
+    restored: AnnotationPipeline = pickle.loads(pickle.dumps(pipeline))
+    return restored
+
+
+@pytest.mark.parametrize("duplicate", [
+    pytest.param(_pickle_round_trip, id="pickle"),
+    pytest.param(copy.deepcopy, id="deepcopy"),
+])
+def test_the_annotators_of_a_copied_pipeline_belong_to_the_copy(
+    tmp_path: pathlib.Path,
+    duplicate: Callable[[AnnotationPipeline], AnnotationPipeline],
+) -> None:
+    score = a_position_score() \
+        .with_score("s", "float") \
+        .with_data("""
+            chrom  pos_begin  s
+            chr1   1          0.5
+        """)
+    repo = a_grr().with_resource("s", score).build_repo(tmp_path / "scores")
+    original = load_pipeline_from_yaml(
+        "- position_score: s", repo, work_dir=tmp_path / "work")
+
+    duplicated = duplicate(original)
+
+    assert duplicated is not original
+    assert duplicated.annotators[0].pipeline is duplicated
+    assert original.annotators[0].pipeline is original
