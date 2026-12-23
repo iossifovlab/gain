@@ -10,6 +10,7 @@ running a genuinely runaway test in a subprocess.
 
 See ``docs/adr/0028-a-test-may-not-grow-the-heap-past-its-own-budget.md``.
 """
+import io
 import os
 import re
 import resource
@@ -94,6 +95,28 @@ def test_duckdb_runs_out_of_memory():
 
 def test_an_ordinary_test_after_it_still_passes():
     assert sum(range(1000)) == 499500
+"""
+
+# pytest hands over the error of a ``TestCase`` later than any other. The bound
+# is checked in the teardown, before the next setup measures it again.
+UNITTEST_PROBE = """\
+import unittest
+
+import pytest
+
+from tests.memory_guard import armed_limit, budget_bytes
+
+
+@pytest.fixture(autouse=True)
+def bound_is_widened():
+    before = armed_limit()
+    yield
+    assert armed_limit() == before + budget_bytes()
+
+
+class TestRunaway(unittest.TestCase):
+    def test_runs_out_of_memory(self):
+        raise MemoryError
 """
 
 ARMED_PROBE = """\
@@ -496,18 +519,35 @@ each_way_to_surface = pytest.mark.parametrize("surface", [
     pytest.param(_as_the_context, id="context"),
 ])
 
+
+class _UnprintableError(RuntimeError):
+    def __str__(self) -> str:
+        raise AttributeError("no message to give")
+
+
+class _Incomparable:
+    def __eq__(self, other: object) -> bool:
+        raise ValueError("no answer to give")
+
+    __hash__ = object.__hash__
+
+
 each_ordinary_error = pytest.mark.parametrize("make_error", [
     pytest.param(lambda: ValueError("not a memory error"), id="value-error"),
     pytest.param(
         lambda: RuntimeError("another message"), id="other-runtime-error"),
+    # Code of the test under run: an error out of the guard's hooks ends the
+    # whole session.
+    pytest.param(_UnprintableError, id="failing-str"),
+    pytest.param(lambda: RuntimeError(_Incomparable()), id="failing-eq"),
 ])
 
 
 class _ArmedGuard:
     """The guard under a budget of 100 bytes, and rlimits that only it sees.
 
-    ``/proc`` reads as missing by default, and ``read_at`` records the bound
-    at the time of each read.
+    Opening ``/proc`` raises ``open_error`` unless ``proc_status`` is set, and
+    ``read_at`` records the bound at the time of each read.
     """
 
     BUDGET = 100
@@ -516,6 +556,8 @@ class _ArmedGuard:
     def __init__(self) -> None:
         self.data_limit = self.BOUND
         self.stack_limit = 8 * (1 << 20)
+        self.proc_status: str | None = None
+        self.open_error: type[Exception] = OSError
         self.read_at: list[int] = []
 
     def getrlimit(self, which: int) -> tuple[int, int]:
@@ -529,9 +571,11 @@ class _ArmedGuard:
         assert which == resource.RLIMIT_DATA
         self.data_limit = limits[0]
 
-    def refuse_to_open(self, *_args: object, **_kwargs: object) -> None:
+    def open(self, *_args: object, **_kwargs: object) -> io.StringIO:
         self.read_at.append(self.data_limit)
-        raise OSError("no /proc here")
+        if self.proc_status is None:
+            raise self.open_error("no /proc here")
+        return io.StringIO(self.proc_status)
 
 
 @pytest.fixture
@@ -540,8 +584,7 @@ def armed_guard(monkeypatch: pytest.MonkeyPatch) -> _ArmedGuard:
     monkeypatch.setattr(memory_guard, "budget_bytes", lambda: guard.BUDGET)
     monkeypatch.setattr(memory_guard.resource, "getrlimit", guard.getrlimit)
     monkeypatch.setattr(memory_guard.resource, "setrlimit", guard.setrlimit)
-    monkeypatch.setattr(
-        memory_guard, "open", guard.refuse_to_open, raising=False)
+    monkeypatch.setattr(memory_guard, "open", guard.open, raising=False)
     monkeypatch.setattr(
         memory_guard, "_ARMED", {"baseline": 5000, "limit": guard.BOUND})
     # The guard exports each bound that it sets; keep these fake ones here.
@@ -652,6 +695,18 @@ def test_the_report_does_not_blame_the_guard_for_a_foreign_bound(
     assert NOTE_START not in text
 
 
+def test_the_note_states_the_count_of_threads(
+    request: pytest.FixtureRequest,
+    armed_guard: _ArmedGuard,
+) -> None:
+    armed_guard.proc_status = "VmData:\t    4096 kB\nThreads:\t37\n"
+
+    text = _report_text(_failed_call(MemoryError()), request.node)
+
+    assert "threads of this process: 37\n" in text
+
+
+@pytest.mark.parametrize("open_error", [OSError, MemoryError])
 @pytest.mark.parametrize(("stack_limit", "stated"), [
     (8 * (1 << 20), "8 MiB"),
     (resource.RLIM_INFINITY, "unlimited"),
@@ -661,9 +716,14 @@ def test_the_note_states_the_stack_size_without_a_count_of_threads(
     armed_guard: _ArmedGuard,
     stack_limit: int,
     stated: str,
+    open_error: type[Exception],
 ) -> None:
-    """``/proc`` can be missing; the rest of the note does not need it."""
+    """``/proc`` can be missing, or its read refused at the limit.
+
+    The rest of the note does not need it.
+    """
     armed_guard.stack_limit = stack_limit
+    armed_guard.open_error = open_error
 
     text = _report_text(_failed_call(MemoryError()), request.node)
 
@@ -897,6 +957,16 @@ def test_a_runaways_report_names_the_guard_under_xdist_and_in_junit(
     _assert_has_the_whole_note(result.stdout)
     _assert_has_the_whole_note(junit)
     assert junit.count(NOTE_START) == 1, junit
+
+
+def test_a_unittest_method_gets_the_wider_bound_and_the_note(
+    tmp_path: Path,
+) -> None:
+    result = _run_inner(tmp_path, UNITTEST_PROBE)
+
+    # A bound that did not move is an error of the fixture's teardown.
+    assert "= 1 failed in" in result.stdout, result.stdout
+    assert result.stdout.count(NOTE_START) == 1, result.stdout
 
 
 def test_a_duckdb_runaway_under_xdist_is_reported_and_names_the_guard(

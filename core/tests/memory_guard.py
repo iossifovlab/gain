@@ -164,12 +164,20 @@ def pytest_runtest_makereport(
     The note goes on the finished report rather than on the exception.  pytest
     re-raises a cached fixture failure as the same object for every later
     user, so a note added to it would pile up (#2731).
+
+    The error of a ``unittest.TestCase`` method reaches ``call`` only inside
+    the ``yield``, where pytest's own hook puts it.  So its bound is widened
+    after the report, still in time for the next test's setup.
     """
-    tripped = _runaway_of(call) is not None
-    if tripped:
+    widened = _runaway_of(call) is not None
+    if widened:
         _widen()
     report = yield
-    if tripped and report.failed:
+    if _runaway_of(call) is None:
+        return report
+    if not widened:
+        _widen()
+    if report.failed:
         _add_note(report)
     return report
 
@@ -211,7 +219,8 @@ def _can_come_from_the_bound(exc: BaseException) -> bool:
     imported it cannot raise its error.
 
     A thread that finds no room for its stack is a bare ``RuntimeError``, so
-    only its message tells it apart.
+    only its message tells it apart.  That is read from ``args``: ``str()`` can
+    run code of the test, and an error out of a hook ends the whole session.
     """
     if isinstance(exc, MemoryError):
         return True
@@ -219,7 +228,10 @@ def _can_come_from_the_bound(exc: BaseException) -> bool:
         sys.modules.get("duckdb"), "OutOfMemoryException", None)
     if isinstance(duckdb_error, type) and isinstance(exc, duckdb_error):
         return True
-    return isinstance(exc, RuntimeError) and str(exc) == NO_NEW_THREAD
+    if not isinstance(exc, RuntimeError) or len(exc.args) != 1:
+        return False
+    message = exc.args[0]
+    return isinstance(message, str) and message == NO_NEW_THREAD
 
 
 def _add_note(report: pytest.TestReport) -> None:
