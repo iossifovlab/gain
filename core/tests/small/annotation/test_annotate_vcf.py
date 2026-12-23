@@ -10,7 +10,7 @@ import numpy as np
 import pysam
 import pytest
 import pytest_mock
-from gain.annotation.annotatable import VCFAllele
+from gain.annotation.annotatable import Annotatable, VCFAllele
 from gain.annotation.annotate_utils import (
     produce_partfile_paths,
 )
@@ -25,14 +25,16 @@ from gain.annotation.annotate_vcf import (
     annotate_vcf,
     cli,
 )
-from gain.annotation.annotation_config import Attribute
+from gain.annotation.annotation_config import AnnotatorInfo, Attribute
 from gain.annotation.annotation_factory import (
     build_annotation_pipeline,
 )
 from gain.annotation.annotation_pipeline import (
     AnnotationPipeline,
+    AttributeSpec,
     ReannotationPipeline,
 )
+from gain.annotation.annotator_base import AnnotatedValues, AnnotatorBase
 from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.repository_factory import (
     build_genomic_resource_repository,
@@ -2083,3 +2085,189 @@ def test_annotate_vcf_reannotation_drops_a_rerun_value_that_is_now_missing(
     with pysam.VariantFile(str(out_file)) as vcf_file:
         result = [rec.info.get("rerun") for rec in vcf_file.fetch()]
     assert result == [None]
+
+
+def _score_annotator(name: str) -> dict[str, Any]:
+    return {"position_score": {
+        "resource_id": "score",
+        "attributes": [{"source": "s", "name": name}]}}
+
+
+def _reannotate_info(
+    pipeline: ReannotationPipeline,
+    tmp_path: pathlib.Path,
+    declarations: list[str],
+    alts: str,
+    info: str,
+    batch_size: int,
+) -> pathlib.Path:
+    """Reannotate one record at 1:15 and return the path of the output."""
+    in_file = tmp_path / "in.vcf"
+    setup_vcf(in_file, "\n".join([
+        "##fileformat=VCFv4.2",
+        *(f'##INFO=<ID={decl},Description="Input">' for decl in declarations),
+        "##contig=<ID=1>",
+        "#CHROM POS ID REF ALT QUAL FILTER INFO",
+        f"1 15 . C {alts} . . {info}",
+    ]))
+    out_file = tmp_path / "out.vcf"
+    annotate_vcf(
+        str(in_file), pipeline, str(out_file),
+        _build_annotate_vcf_args(batch_size=batch_size))
+    return out_file
+
+
+def _info_columns(vcf_path: pathlib.Path) -> list[str]:
+    """Return the raw INFO column of each record."""
+    return [
+        line.split("\t")[7]
+        for line in vcf_path.read_text().splitlines()
+        if not line.startswith("#")
+    ]
+
+
+@pytest.fixture
+def copy_a_compute_b(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+) -> ReannotationPipeline:
+    """A reannotation that copies ``a`` and computes ``b``, 0.5 at 1:15."""
+    return ReannotationPipeline(
+        build_annotation_pipeline(
+            [_score_annotator("a"), _score_annotator("b")],
+            single_score_grr, work_dir=tmp_path),
+        build_annotation_pipeline(
+            [_score_annotator("a")], single_score_grr, work_dir=tmp_path))
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize(("number", "info_type", "alts", "copied"), [
+    (".", "Float", "T", "a=0.7"),
+    (".", "Float", "T,A", "a=0.7"),
+    (".", "Float", "T", "a=0.5,0.25"),
+    (".", "Float", "T,A", "a=0.5,0.25"),
+    (".", "Integer", "T", "a=7"),
+    (".", "Integer", "T,A", "a=7"),
+    (".", "String", "T", "a=x"),
+    (".", "String", "T,A", "a=x"),
+    ("2", "Float", "T", "a=0.5,0.25"),
+    ("2", "Float", "T,A", "a=0.5,0.25"),
+    ("2", "Integer", "T", "a=7,8"),
+    ("2", "Integer", "T,A", "a=7,8"),
+    ("2", "String", "T", "a=x,y"),
+    ("2", "String", "T,A", "a=x,y"),
+    ("R", "Float", "T", "a=0.5,0.25"),
+    ("R", "Float", "T,A", "a=0.5,0.25,0.75"),
+    ("R", "Integer", "T", "a=7,8"),
+    ("R", "Integer", "T,A", "a=7,8,9"),
+    ("R", "String", "T", "a=x,y"),
+    ("R", "String", "T,A", "a=x,y,z"),
+    ("1", "Float", "T,A", "a=0.7"),
+    ("1", "Integer", "T,A", "a=7"),
+    ("1", "String", "T,A", "a=x"),
+    ("0", "Flag", "T,A", "a"),
+])
+def test_annotate_vcf_reannotation_keeps_the_input_value_of_a_copied_field(
+    copy_a_compute_b: ReannotationPipeline,
+    tmp_path: pathlib.Path,
+    number: str,
+    info_type: str,
+    alts: str,
+    copied: str,
+    batch_size: int,
+) -> None:
+    out_file = _reannotate_info(
+        copy_a_compute_b, tmp_path,
+        [f"a,Number={number},Type={info_type}"], alts, copied, batch_size)
+
+    computed = {"T": "b=0.5", "T,A": "b=0.5,0.5"}[alts]
+    assert _info_columns(out_file) == [f"{copied};{computed}"]
+
+
+class _ContextReader(AnnotatorBase):
+    """Record the value of ``a`` that each allele has in the context."""
+
+    def __init__(self, work_dir: pathlib.Path) -> None:
+        self.seen: list[Any] = []
+        super().__init__(None, AnnotatorInfo(
+            "context_reader", attributes=[],
+            parameters={"work_dir": str(work_dir)}))
+
+    def get_attribute_specs(self) -> dict[str, AttributeSpec]:
+        return {
+            "read": AttributeSpec(
+                source="read", value_type="str",
+                description="Whether the annotator ran"),
+        }
+
+    @property
+    def used_context_attributes(self) -> tuple[str, ...]:
+        return ("a",)
+
+    def _do_annotate(
+        self, annotatable: Annotatable | None, context: dict[str, Any],
+    ) -> AnnotatedValues:
+        self.seen.append(context["a"])
+        return self._every("done")
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize(("info_type", "copied", "expected"), [
+    ("String", "a=x,y", ("x", "y")),
+    ("String", "a=x", ("x",)),
+    ("String", "a=.", None),
+    ("Float", "a=.", None),
+    ("Integer", "a=.", None),
+])
+def test_annotate_vcf_reannotation_gives_a_copied_multi_value_to_an_annotator(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    info_type: str,
+    copied: str,
+    expected: tuple[str, ...] | None,
+    batch_size: int,
+) -> None:
+    reader = _ContextReader(tmp_path)
+    pipeline_new = build_annotation_pipeline(
+        [_score_annotator("a")], single_score_grr, work_dir=tmp_path)
+    pipeline_new.add_annotator(reader)
+    pipeline = ReannotationPipeline(
+        pipeline_new,
+        build_annotation_pipeline(
+            [_score_annotator("a")], single_score_grr, work_dir=tmp_path))
+
+    out_file = _reannotate_info(
+        pipeline, tmp_path,
+        [f"a,Number=.,Type={info_type}"], "T,A", copied, batch_size)
+
+    assert reader.seen == [expected, expected]
+    assert _info_columns(out_file) == [f"{copied};read=done,done"]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_reannotation_replaces_the_input_value_of_a_computed_field(
+    copy_a_compute_b: ReannotationPipeline,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    out_file = _reannotate_info(
+        copy_a_compute_b, tmp_path,
+        ["a,Number=.,Type=Float", "b,Number=A,Type=String"],
+        "T,A", "a=0.7;b=0.9,0.8", batch_size)
+
+    assert _info_columns(out_file) == ["a=0.7;b=0.5,0.5"]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_reannotation_declares_a_copied_field_the_input_lacks(
+    copy_a_compute_b: ReannotationPipeline,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    out_file = _reannotate_info(
+        copy_a_compute_b, tmp_path, [], "T,A", ".", batch_size)
+
+    with pysam.VariantFile(str(out_file)) as vcf_file:
+        declared = vcf_file.header.info["a"]
+        assert (declared.number, declared.type) == ("A", "String")
+    assert _info_columns(out_file) == ["b=0.5,0.5"]
