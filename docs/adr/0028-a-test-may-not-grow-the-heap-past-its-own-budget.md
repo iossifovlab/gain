@@ -205,6 +205,31 @@ silent no-ops — a best-effort guard must not be the thing that takes a run dow
   469 → 229 MB for the session-fixture one, before the next test's setup.
   What returns to the OS is the allocator's business, not the guard's: with
   64 KiB chunks from the brk heap 3.12 gives it all back and 3.14 about half.
+- **The guard recognises two more errors, and it names itself in the report**
+  (amended 2026-12-23, [gain#2731](https://github.com/iossifovlab/gain/issues/2731)).
+  A refused allocation is not always a `MemoryError`. DuckDB raises
+  `duckdb.OutOfMemoryException`, which is not a subclass of `MemoryError`. A
+  thread that gets no stack is a `RuntimeError` with the message
+  `can't start new thread`. Linux counts thread stacks against `RLIMIT_DATA`,
+  so many threads can use the budget with no large allocation. In
+  [gain#2724](https://github.com/iossifovlab/gain/issues/2724), one DuckDB 2
+  connection started 128 more threads than a DuckDB 1.5 connection and added
+  about 1.3 GiB to `VmData`. Two connections went over the budget. The guard
+  now widens the bound and releases the frames for all three errors. Without
+  the wider bound, a DuckDB runaway under `-n 1` ended with an `INTERNALERROR`
+  in 4 of 10 runs. The guard looks up the DuckDB class in `sys.modules`. It
+  does not import `duckdb`, because each pytest process loads the guard, and
+  the import alone took `VmData` to 272 MiB on a host with 32 cores.
+  The report of such a failure has a note. The note gives the budget, the
+  variable `GAIN_PYTEST_MEMORY_LIMIT_GB`, the count of threads and the soft
+  limit of the stack size. It says that the guard *can be* the cause, because
+  a test can raise these errors for a reason of its own. The note is absent
+  when the bound in force is not a bound of the guard. The guard puts the note
+  in the text of the failure and not in `report.sections`, because only that
+  text reaches the JUnit file. The guard does not use `add_note()` on the
+  exception for two reasons. pytest repeats the message of the exception in
+  the JUnit file, so the file has such a note twice. pytest also raises a
+  cached fixture failure again as the same object, so the notes pile up.
 - Re-arming costs one `/proc/self/status` read and one `setrlimit` per test.
   Against ~7900 items it is not visible in the suite's wall time (74s at `-n 5`).
 - Child processes inherit the limit. That is usually right — a runaway in a

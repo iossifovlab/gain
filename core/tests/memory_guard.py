@@ -27,6 +27,11 @@ at the ceiling through the next test's setup -- and the re-arm there has to
 open ``/proc`` before it can raise anything, which is exactly the allocation
 that fails.  Widening from the bound already known needs no read.
 
+DuckDB's ``OutOfMemoryException`` and Python's refusal to start a thread are
+the same trip under other names, so they get the same treatment.  The report
+of each names this guard, its budget and the variable that changes it, because
+the bare error reads like a machine short of RAM (#2731).
+
 Once the report exists the runaway's frames are *released* (#1451): their
 locals are cleared, so the data goes back to the allocator right away instead
 of at the next full collection -- or, for a scoped fixture whose failure
@@ -39,7 +44,7 @@ import os
 import resource
 import sys
 import traceback
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 
 import pytest
 
@@ -58,7 +63,11 @@ BUDGET_ENV_VAR = "GAIN_PYTEST_MEMORY_LIMIT_GB"
 OWNED_ENV_VAR = "_GAIN_PYTEST_MEMORY_GUARD_ARMED"
 DEFAULT_BUDGET_GB = 2.0
 
+#: What Python says when the system refuses a new thread.
+NO_NEW_THREAD = "can't start new thread"
+
 _GIB = 1 << 30
+_MIB = 1 << 20
 
 # Single-assignment holder (pylint reads a reassigned module-level name as a
 # mis-cased constant), so tests can assert on what was actually armed rather
@@ -95,11 +104,20 @@ def read_vm_data_bytes() -> int | None:
 
 def read_proc_status_bytes(field: str) -> int | None:
     """Return a ``kB`` field of ``/proc/self/status`` in bytes, or None."""
+    value = _read_proc_status(field)
+    try:
+        return None if value is None else int(value) * 1024
+    except ValueError:
+        return None
+
+
+def _read_proc_status(field: str) -> str | None:
+    """Return the first word of a ``/proc/self/status`` field, or None."""
     try:
         with open("/proc/self/status", encoding="utf-8") as status:
             for line in status:
                 if line.startswith(f"{field}:"):
-                    return int(line.split()[1]) * 1024
+                    return line.split()[1]
     except (OSError, ValueError, IndexError):
         return None
     return None
@@ -133,17 +151,35 @@ def pytest_runtest_setup() -> None:
     _arm()
 
 
-@pytest.hookimpl(tryfirst=True)
-def pytest_runtest_makereport(call: pytest.CallInfo[None]) -> None:
-    """Widen the bound by a budget the moment a phase trips it.
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(
+    call: pytest.CallInfo[None],
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Widen the bound the moment a phase trips it, and say so in the report.
 
-    ``tryfirst`` so this runs before pytest formats the report: formatting
-    allocates too, and under ``-n`` a ``MemoryError`` there kills the worker
-    with ``INTERNALERROR`` and names no test.  Returns None so pluggy carries
-    on to the implementation that builds the report.
+    The widening comes before the ``yield``, so before pytest formats the
+    report: formatting allocates too, and under ``-n`` a ``MemoryError`` there
+    kills the worker with ``INTERNALERROR`` and names no test.
+
+    The note goes on the finished report rather than on the exception.  pytest
+    re-raises a cached fixture failure as the same object for every later
+    user, so a note added to it would pile up (#2731).
+
+    The error of a ``unittest.TestCase`` method reaches ``call`` only inside
+    the ``yield``, where pytest's own hook puts it.  So its bound is widened
+    after the report, still in time for the next test's setup.
     """
-    if _runaway_of(call) is not None:
+    widened = _runaway_of(call) is not None
+    if widened:
         _widen()
+    report = yield
+    if _runaway_of(call) is None:
+        return report
+    if not widened:
+        _widen()
+    if report.failed:
+        _add_note(report)
+    return report
 
 
 @pytest.hookimpl(trylast=True)
@@ -162,15 +198,93 @@ def pytest_exception_interact(call: pytest.CallInfo[object]) -> None:
 def _runaway_of(call: pytest.CallInfo[object]) -> BaseException | None:
     """Return the exception a phase tripped the guard with, if it did.
 
-    That is one raised from a ``MemoryError`` -- as itself or as the cause or
-    context of what surfaced -- while the guard is switched on at all.
+    That is one raised from an error that the bound can cause -- as itself or
+    as the cause or context of what surfaced -- while the guard is switched on
+    at all.
     """
     if call.excinfo is None or budget_bytes() == 0:
         return None
     exc = call.excinfo.value
-    if any(isinstance(e, MemoryError) for e in _exception_chain(exc)):
+    if any(_can_come_from_the_bound(e) for e in _exception_chain(exc)):
         return exc
     return None
+
+
+def _can_come_from_the_bound(exc: BaseException) -> bool:
+    """Say whether ``exc`` is what a refused allocation looks like (#2731).
+
+    DuckDB reports one with its own class, which is no ``MemoryError``.  That
+    class is looked up rather than imported: this module loads in every pytest
+    process, and importing DuckDB maps a thread pool.  A process that never
+    imported it cannot raise its error.
+
+    A thread that finds no room for its stack is a bare ``RuntimeError``, so
+    only its message tells it apart.  That is read from ``args``: ``str()`` can
+    run code of the test, and an error out of a hook ends the whole session.
+    """
+    if isinstance(exc, MemoryError):
+        return True
+    duckdb_error = getattr(
+        sys.modules.get("duckdb"), "OutOfMemoryException", None)
+    if isinstance(duckdb_error, type) and isinstance(exc, duckdb_error):
+        return True
+    if not isinstance(exc, RuntimeError) or len(exc.args) != 1:
+        return False
+    message = exc.args[0]
+    return isinstance(message, str) and message == NO_NEW_THREAD
+
+
+def _add_note(report: pytest.TestReport) -> None:
+    """Name this guard in the text of a failure that it can have caused.
+
+    In that text, and not in ``report.sections``, so that the note reaches
+    the JUnit file as well as the console.  Nothing is added when the bound
+    in force is someone else's.
+    """
+    if _own_limits() is None:
+        return
+    # Every failure that pytest renders from an exception has this method;
+    # the attribute is typed wider than that.
+    add_section = getattr(report.longrepr, "addsection", None)
+    if add_section is not None:
+        add_section("memory guard", _note())
+
+
+def _note() -> str:
+    """Say what the guard limits, by how much, and what counts against it.
+
+    It says "can be", because a test can raise the same errors for a reason
+    of its own.
+    """
+    lines = [
+        "tests.memory_guard limits RLIMIT_DATA for each test.",
+        "This limit can be the cause of the failure.",
+        f"budget of one test: {budget_bytes() / _GIB:g} GiB",
+        f"variable that changes the budget: {BUDGET_ENV_VAR}",
+        "Thread stacks count against the limit.",
+    ]
+    threads = _count_threads()
+    if threads is not None:
+        lines.append(f"threads of this process: {threads}")
+    lines.append(f"soft limit of the stack size: {_stack_size()}")
+    return "\n".join(lines)
+
+
+def _count_threads() -> int | None:
+    """Return the number of threads of this process, or None if unknown."""
+    try:
+        value = _read_proc_status("Threads")
+        return None if value is None else int(value)
+    except (MemoryError, ValueError):
+        # The note is an extra; it must not cost the failure its report.
+        return None
+
+
+def _stack_size() -> str:
+    soft, _hard = resource.getrlimit(resource.RLIMIT_STACK)
+    if soft == resource.RLIM_INFINITY:
+        return "unlimited"
+    return f"{soft / _MIB:g} MiB"
 
 
 def _exception_chain(exc: BaseException) -> Iterator[BaseException]:
@@ -215,14 +329,11 @@ def _widen() -> None:
     next test's re-arm measures again and settles the ceiling where it
     would have put it anyway.
     """
-    budget = budget_bytes()
-    try:
-        soft, hard = resource.getrlimit(resource.RLIMIT_DATA)
-    except (OSError, ValueError):
+    limits = _own_limits()
+    if limits is None:
         return
-    if soft == resource.RLIM_INFINITY or not _is_our_own(soft):
-        return
-    limit = soft + budget
+    soft, hard = limits
+    limit = soft + budget_bytes()
     if hard != resource.RLIM_INFINITY and hard < limit:
         return
     try:
@@ -275,6 +386,17 @@ def _arm() -> None:
     _ARMED["baseline"] = baseline
     _ARMED["limit"] = limit
     os.environ[OWNED_ENV_VAR] = str(limit)
+
+
+def _own_limits() -> tuple[int, int] | None:
+    """Return the soft and hard limit in force, or None if not this guard's."""
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_DATA)
+    except (OSError, ValueError):
+        return None
+    if soft == resource.RLIM_INFINITY or not _is_our_own(soft):
+        return None
+    return soft, hard
 
 
 def _is_our_own(soft: int) -> bool:
