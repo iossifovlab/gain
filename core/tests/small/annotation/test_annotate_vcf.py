@@ -2261,6 +2261,28 @@ def test_annotate_vcf_reannotation_gives_a_copied_value_to_an_annotator(
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_reannotation_gives_each_allele_its_number_a_value(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    reader = _ContextReader(tmp_path)
+    pipeline_new = build_annotation_pipeline(
+        [_score_annotator("a")], single_score_grr, work_dir=tmp_path)
+    pipeline_new.add_annotator(reader)
+    pipeline = ReannotationPipeline(
+        pipeline_new,
+        build_annotation_pipeline(
+            [_score_annotator("a")], single_score_grr, work_dir=tmp_path))
+
+    _reannotate_info(
+        pipeline, tmp_path,
+        ["a,Number=A,Type=String"], "T,A", "a=x,y", batch_size)
+
+    assert reader.seen == ["x", "y"]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
 def test_annotate_vcf_stops_on_a_number_g_field(
     copy_a_compute_b: ReannotationPipeline,
     tmp_path: pathlib.Path,
@@ -2270,7 +2292,8 @@ def test_annotate_vcf_stops_on_a_number_g_field(
     with caplog.at_level("WARNING", logger="annotate_vcf"), \
             pytest.raises(
                 ValueError,
-                match="genotype is only valid as a format field"):
+                # The start of the message depends on the pysam version.
+                match=r"(?i)is only valid as a format field"):
         _reannotate_info(
             copy_a_compute_b, tmp_path,
             ["a,Number=G,Type=Integer"], "T", "a=1,2,3", batch_size)
