@@ -102,6 +102,7 @@ class _VCFSource(Source):
             )
             for k, v in self.header.info.items()
         }
+        self._unreadable_warned: set[str] = set()
 
     def __enter__(self) -> _VCFSource:
         self.vcf = VariantFile(self.path, "r")
@@ -132,10 +133,19 @@ class _VCFSource(Source):
             elif self.info[k].number == ".":
                 # The output record keeps the bytes of a value that is not
                 # UTF-8, so such a value does not stop the annotation.
+                # pysam raises ``UnicodeDecodeError`` for such a value, but a
+                # plain ``ValueError`` when the value is a single byte.
                 try:
                     value = variant.info[k]
-                except UnicodeDecodeError:
+                except ValueError:
                     value = None
+                    if k not in self._unreadable_warned:
+                        self._unreadable_warned.add(k)
+                        logger.warning(
+                            "cannot read the value of INFO field %s at "
+                            "%s:%s; annotators get a missing value; further "
+                            "unreadable values of this field are not reported",
+                            k, variant.chrom, variant.pos)
                 # pysam gives a missing value as one item: ``None`` for a
                 # number and ``"."`` for a string.
                 result[k] = None if value in {(None,), (".",)} else value

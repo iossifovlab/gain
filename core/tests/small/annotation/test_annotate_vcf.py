@@ -2238,9 +2238,12 @@ def test_annotate_vcf_reannotation_declares_a_copied_field_the_input_lacks(
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize("value", [b"caf\xe9", b"\xe9"])
 def test_annotate_vcf_keeps_a_multi_value_field_that_is_not_utf8(
     single_score_grr: GenomicResourceRepo,
     tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    value: bytes,
     batch_size: int,
 ) -> None:
     pipeline = build_annotation_pipeline(
@@ -2252,14 +2255,22 @@ def test_annotate_vcf_keeps_a_multi_value_field_that_is_not_utf8(
         ##contig=<ID=1>
         #CHROM POS ID REF ALT QUAL FILTER INFO
         1      15  .  C   T   .    .      a=cafe
+        1      15  .  C   A   .    .      a=cafe
     """))
     in_file.write_bytes(
-        in_file.read_bytes().replace(b"a=cafe", b"a=caf\xe9"))
+        in_file.read_bytes().replace(b"a=cafe", b"a=" + value))
     out_file = tmp_path / "out.vcf"
 
-    annotate_vcf(
-        str(in_file), pipeline, str(out_file),
-        _build_annotate_vcf_args(batch_size=batch_size))
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        annotate_vcf(
+            str(in_file), pipeline, str(out_file),
+            _build_annotate_vcf_args(batch_size=batch_size))
 
-    last_line = out_file.read_bytes().splitlines()[-1]
-    assert last_line.split(b"\t")[7] == b"a=caf\xe9;b=0.5"
+    info = [
+        line.split(b"\t")[7]
+        for line in out_file.read_bytes().splitlines()[-2:]]
+    assert info == [b"a=" + value + b";b=0.5"] * 2
+    warnings = [
+        rec for rec in caplog.records
+        if "cannot read the value of INFO field a" in rec.getMessage()]
+    assert len(warnings) == 1
