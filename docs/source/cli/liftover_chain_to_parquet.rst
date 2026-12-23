@@ -40,6 +40,14 @@ The tool writes the table to a temporary directory next to the output file, and
 then replaces the output file. It therefore needs write permission on the
 directory of the output file, also when the output file already exists.
 
+The new file keeps the owner, the group and the mode of the file that it
+replaces. If you may not set that owner or that group, the tool copies the
+finished table into the existing file. In this case only, a failed copy can
+damage the existing file.
+
+For an output such as ``/dev/stdout``, the tool writes the table directly and
+replaces no file.
+
 Option reference
 ----------------
 

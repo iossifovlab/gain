@@ -2,11 +2,14 @@
 import errno
 import gzip
 import importlib.metadata
+import locale
 import os
 import pathlib
 import stat
+import subprocess
+import sys
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import IO
 
 import pyarrow as pa
@@ -199,6 +202,34 @@ def test_the_command_refuses_a_malformed_input_with_a_one_line_error(
     assert not output.exists()
 
 
+@pytest.fixture
+def _c_locale() -> Iterator[None]:
+    """Set the C locale, whose encoding is ASCII."""
+    earlier = locale.setlocale(locale.LC_CTYPE)
+    locale.setlocale(locale.LC_CTYPE, "C")
+    yield
+    locale.setlocale(locale.LC_CTYPE, earlier)
+
+
+@pytest.mark.usefixtures("_c_locale")
+@pytest.mark.parametrize(("filename", "write"), [
+    ("in.chain.gz", write_gzip), ("in.chain", write_plain),
+], ids=["gzip", "plain"])
+def test_the_command_reads_utf_8_in_each_locale(
+    tmp_path: pathlib.Path, filename: str,
+    write: Callable[[pathlib.Path, str], None],
+) -> None:
+    chain = tmp_path / filename
+    write(chain, CHAIN_TEXT.replace("chr2", "chr\u00e9"))
+    output = tmp_path / "blocks.parquet"
+
+    status = main([str(chain), str(output)])
+
+    assert status == 0
+    assert set(pq.read_table(output)["chrom"].to_pylist()) == {
+        "chr1", "chr\u00e9"}
+
+
 def test_a_refused_conversion_keeps_an_existing_output_file(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -291,6 +322,25 @@ def test_the_command_refuses_a_write_protected_output_file(
     assert table.read_bytes() == b"the table of an earlier run"
 
 
+@pytest.mark.skipif(
+    os.geteuid() == 0, reason="root reads a file with mode 0200")
+def test_a_conversion_overwrites_a_write_only_output_file(
+    tmp_path: pathlib.Path,
+) -> None:
+    chain = tmp_path / "in.chain"
+    write_plain(chain, CHAIN_TEXT)
+    output = tmp_path / "blocks.parquet"
+    output.write_bytes(b"the table of an earlier run")
+    output.chmod(0o200)
+
+    status = main([str(chain), str(output)])
+
+    assert status == 0
+    assert stat.S_IMODE(output.stat().st_mode) == 0o200
+    output.chmod(0o600)
+    assert rows_of(pq.read_table(output)) == CHAIN_ROWS
+
+
 def test_an_output_that_cannot_be_written_gives_a_one_line_error(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -342,6 +392,66 @@ def test_a_conversion_onto_a_symlink_replaces_the_target_and_keeps_its_mode(
     assert stat.S_IMODE(target.stat().st_mode) == 0o640
 
 
+def give_to_another_owner(path: pathlib.Path) -> tuple[int, int]:
+    """Change the owner of a file; return its new user and group.
+
+    Only root can change the user. Another user can change the group to
+    one of its supplementary groups.
+    """
+    if os.geteuid() == 0:
+        os.chown(path, 1, 1)
+    else:
+        groups = [gid for gid in os.getgroups() if gid != os.getegid()]
+        if not groups:
+            pytest.skip("the user has no supplementary group")
+        os.chown(path, -1, groups[0])
+    status = path.stat()
+    return status.st_uid, status.st_gid
+
+
+def test_a_conversion_keeps_the_owner_and_the_mode_of_an_existing_output(
+    tmp_path: pathlib.Path,
+) -> None:
+    chain = tmp_path / "in.chain"
+    write_plain(chain, CHAIN_TEXT)
+    output = tmp_path / "blocks.parquet"
+    output.write_bytes(b"the table of an earlier run")
+    owner = give_to_another_owner(output)
+    output.chmod(0o640)
+
+    status = main([str(chain), str(output)])
+
+    assert status == 0
+    assert rows_of(pq.read_table(output)) == CHAIN_ROWS
+    written = output.stat()
+    assert (written.st_uid, written.st_gid) == owner
+    assert stat.S_IMODE(written.st_mode) == 0o640
+
+
+def test_a_conversion_that_cannot_change_the_owner_keeps_the_owner(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    chain = tmp_path / "in.chain"
+    write_plain(chain, CHAIN_TEXT)
+    output = tmp_path / "blocks.parquet"
+    output.write_bytes(b"x" * 100_000)
+    owner = give_to_another_owner(output)
+    output.chmod(0o640)
+    monkeypatch.setattr(os, "chown", refuse)
+
+    status = main([str(chain), str(output)])
+
+    assert status == 0
+    assert rows_of(pq.read_table(output)) == CHAIN_ROWS
+    written = output.stat()
+    assert (written.st_uid, written.st_gid) == owner
+    assert stat.S_IMODE(written.st_mode) == 0o640
+    assert sorted(tmp_path.iterdir()) == [output, chain]
+
+
 def test_a_conversion_onto_a_pipe_writes_the_table_to_the_pipe(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -361,6 +471,28 @@ def test_a_conversion_onto_a_pipe_writes_the_table_to_the_pipe(
     assert status == 0
     assert output.is_fifo()
     assert rows_of(pq.read_table(pa.BufferReader(content))) == CHAIN_ROWS
+
+
+@pytest.mark.parametrize("output", ["/dev/stdout", "/dev/fd/1"])
+def test_a_conversion_onto_a_redirected_stdout_keeps_the_later_output(
+    tmp_path: pathlib.Path, output: str,
+) -> None:
+    chain = tmp_path / "in.chain"
+    write_plain(chain, CHAIN_TEXT)
+    redirected = tmp_path / "out"
+
+    with redirected.open("w+b") as stdout:
+        subprocess.run(
+            [sys.executable, "-m", liftover_chain_to_parquet.__name__,
+             str(chain), output],
+            stdout=stdout, check=True)
+        # A shell writes the output of its next command in this way.
+        os.write(stdout.fileno(), b"tail")
+
+    content = redirected.read_bytes()
+    assert content.endswith(b"PAR1tail")
+    table = pq.read_table(pa.BufferReader(content.removesuffix(b"tail")))
+    assert rows_of(table) == CHAIN_ROWS
 
 
 #: A copy of the arguments of the example of the docs page

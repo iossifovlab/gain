@@ -114,19 +114,63 @@ def _make_staging_directory(
             f"{error.strerror}", filename) from error
 
 
+def _copy_ownership(staged: pathlib.Path, existing: os.stat_result) -> bool:
+    """Give a file the owner, the group and the mode of an existing file.
+
+    Return False when the caller may not set the owner and the group.
+    """
+    status = staged.stat()
+    if (status.st_uid, status.st_gid) != (existing.st_uid, existing.st_gid):
+        try:
+            os.chown(staged, existing.st_uid, existing.st_gid)
+        except OSError:
+            return False
+    # After the change of the owner, which can clear bits of the mode.
+    staged.chmod(stat.S_IMODE(existing.st_mode))
+    return True
+
+
+def _find_descriptor(output: pathlib.Path) -> int | None:
+    """Return the open descriptor that a path names, or None.
+
+    The path of a descriptor is for example ``/dev/stdout`` or
+    ``/dev/fd/3``. The function follows the links one at a time, because
+    ``resolve()`` gives the file behind the descriptor.
+    """
+    descriptors = pathlib.Path("/dev/fd").resolve()
+    # ``exists()`` is false for a loop of links, so the walk ends.
+    while output.exists():
+        if output.parent.resolve() == descriptors and output.name.isdecimal():
+            return int(output.name)
+        if not output.is_symlink():
+            return None
+        output = output.parent / output.readlink()
+    return None
+
+
 def _write_output(table: pa.Table, filename: str) -> None:
     """Write the block table to a file, and replace the file on success.
 
     The function writes to a temporary directory next to the file, so a
     failed write leaves an existing file as it is. The new file keeps
-    the mode of the file that it replaces. A symbolic link stays a link,
-    and the function replaces its target. A write-protected file is
-    refused.
+    the owner, the group and the mode of the file that it replaces. When
+    the caller may not set the owner or the group, the function copies
+    the finished table into the existing file instead. A symbolic link
+    stays a link, and the function replaces its target. A
+    write-protected file is refused.
     """
     output = pathlib.Path(filename)
+    descriptor = _find_descriptor(output)
+    if descriptor is not None:
+        # The descriptor can be a redirected file that another process
+        # also writes to. The copy shares the position in that file, so
+        # the table and the other output do not overwrite each other.
+        with os.fdopen(os.dup(descriptor), "wb") as outfile:
+            write_block_table(table, outfile)
+        return
     if output.exists() and not output.is_file():
-        # A device or a pipe, for example ``/dev/stdout``, holds no
-        # earlier table, and a rename must not replace it.
+        # A device or a named pipe holds no earlier table, and a rename
+        # must not replace it.
         with output.open("wb") as outfile:
             write_block_table(table, outfile)
         return
@@ -136,8 +180,9 @@ def _write_output(table: pa.Table, filename: str) -> None:
         staged = pathlib.Path(staging) / output.name
         with staged.open("wb") as outfile:
             write_block_table(table, outfile)
-        if output.exists():
-            staged.chmod(stat.S_IMODE(output.stat().st_mode))
+        if output.exists() and not _copy_ownership(staged, output.stat()):
+            shutil.copyfile(staged, output)
+            return
         staged.replace(output)
 
 

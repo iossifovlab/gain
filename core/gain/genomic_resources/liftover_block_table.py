@@ -107,20 +107,17 @@ def _fit_in_64_bits(values: Sequence[int]) -> bool:
     return min(values) >= _INT64_MIN and max(values) <= _INT64_MAX
 
 
-def _parse_number(field: str) -> int:
-    if _NUMBER.fullmatch(field) is None:
-        raise ValueError(f"not a number: {field!r}")
-    return int(field)
-
-
 def _parse_numbers(fields: list[str], numeric: Sequence[str]) -> list[int]:
     """Parse the ``numeric`` fields of the line that has ``fields``."""
-    try:
-        numbers = [_parse_number(field) for field in numeric]
-    except ValueError as error:
+    if not all(_NUMBER.fullmatch(field) for field in numeric):
         raise ChainFormatError(
-            f"a field is not a number: {' '.join(fields)!r}") from error
-    if not _fit_in_64_bits(numbers):
+            f"a field is not a number: {' '.join(fields)!r}")
+    try:
+        numbers = [int(field) for field in numeric]
+    except ValueError:
+        # ``int()`` refuses a number with thousands of digits.
+        numbers = []
+    if not numbers or not _fit_in_64_bits(numbers):
         raise ChainFormatError(
             f"a number does not fit in 64 bits: {' '.join(fields)!r}")
     return numbers

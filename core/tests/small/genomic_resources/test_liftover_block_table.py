@@ -1233,6 +1233,8 @@ def test_importing_the_grr_facade_loads_no_duckdb() -> None:
     (f"chain 10 chr1 20 + 0 10 chr1 0 - {2 ** 63 - 1} 10 1\n10\n",
      "a block coordinate does not fit in 64 bits: '10'"),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n1_0\n", "'1_0'"),
+    (f"chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n{'9' * 5000}\n",
+     f"a number does not fit in 64 bits: '{'9' * 5000}'"),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 \x1b[2K\n5 1 1\n",
      re.escape(r"chain '\x1b[2K' has no last block line")),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 12 \x1b[2K\n10\n",
@@ -1244,7 +1246,8 @@ def test_importing_the_grr_facade_loads_no_duckdb() -> None:
     "target-size-over-64-bits", "score-over-64-bits", "gap-over-64-bits",
     "block-end-over-64-bits", "target-block-end-over-64-bits",
     "reverse-target-block-start-under-64-bits",
-    "block-size-with-an-underscore", "escape-sequence-in-the-chain-id",
+    "block-size-with-an-underscore", "block-size-of-5000-digits",
+    "escape-sequence-in-the-chain-id",
     "escape-sequence-in-the-id-of-a-short-chain",
 ])
 def test_read_chain_blocks_refuses_a_malformed_chain(
