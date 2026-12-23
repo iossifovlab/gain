@@ -2065,7 +2065,10 @@ def _reannotate_info(
     info: str,
     batch_size: int,
 ) -> pathlib.Path:
-    """Reannotate one record at 1:15 and return the path of the output."""
+    """Reannotate one record at 1:15 and return the path of the output.
+
+    The input is in Latin-1, so a non-ASCII ``info`` is not valid UTF-8.
+    """
     in_file = tmp_path / "in.vcf"
     setup_vcf(in_file, "\n".join([
         "##fileformat=VCFv4.2",
@@ -2074,6 +2077,7 @@ def _reannotate_info(
         "#CHROM POS ID REF ALT QUAL FILTER INFO",
         f"1 15 . C {alts} . . {info}",
     ]))
+    in_file.write_text(in_file.read_text("utf8"), "latin-1")
     out_file = tmp_path / "out.vcf"
     annotate_vcf(
         str(in_file), pipeline, str(out_file),
@@ -2085,9 +2089,16 @@ def _info_columns(vcf_path: pathlib.Path) -> list[str]:
     """Return the raw INFO column of each record."""
     return [
         line.split("\t")[7]
-        for line in vcf_path.read_text().splitlines()
+        for line in vcf_path.read_text("latin-1").splitlines()
         if not line.startswith("#")
     ]
+
+
+def _unreadable_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return the warnings about an unreadable value of ``a``."""
+    return [
+        rec.getMessage() for rec in caplog.records
+        if "cannot read the value of INFO field a" in rec.getMessage()]
 
 
 @pytest.fixture
@@ -2176,22 +2187,56 @@ class _ContextReader(AnnotatorBase):
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
-@pytest.mark.parametrize(("info_type", "copied", "expected"), [
-    ("String", "a=x,y", ("x", "y")),
-    ("String", "a=x", ("x",)),
-    ("Float", "a=0.5,0.25", (0.5, 0.25)),
-    ("Integer", "a=7", (7,)),
-    ("String", "a", None),
-    ("String", "a=.", None),
-    ("Float", "a=.", None),
-    ("Integer", "a=.", None),
-])
-def test_annotate_vcf_reannotation_gives_a_copied_multi_value_to_an_annotator(
+@pytest.mark.parametrize(
+    ("number", "info_type", "alts", "copied", "expected", "n_warnings"), [
+        (".", "String", "T,A", "a=x,y", ("x", "y"), 0),
+        (".", "String", "T,A", "a=x", ("x",), 0),
+        (".", "Float", "T,A", "a=0.5,0.25", (0.5, 0.25), 0),
+        (".", "Integer", "T,A", "a=7", (7,), 0),
+        (".", "String", "T,A", "a", None, 0),
+        (".", "String", "T,A", "a=.", None, 0),
+        (".", "Float", "T,A", "a=.", None, 0),
+        (".", "Integer", "T,A", "a=.", None, 0),
+        ("1", "String", "T", "a=ok", "ok", 0),
+        ("A", "String", "T", "a=ok", "ok", 0),
+        ("2", "String", "T", "a=x,y", ("x", "y"), 0),
+        ("R", "String", "T", "a=x,y", ("x", "y"), 0),
+        ("1", "String", "T", "a=.", ".", 0),
+        ("A", "String", "T", "a=.", ".", 0),
+        ("2", "String", "T", "a=.", (".",), 0),
+        ("R", "String", "T", "a=.", (".",), 0),
+        ("1", "Integer", "T", "a=7", 7, 0),
+        ("A", "Integer", "T", "a=7", 7, 0),
+        ("2", "Integer", "T", "a=7,8", (7, 8), 0),
+        ("R", "Integer", "T", "a=7,8", (7, 8), 0),
+        ("1", "Integer", "T", "a=.", None, 0),
+        ("A", "Integer", "T", "a=.", None, 0),
+        ("2", "Integer", "T", "a=.", (None,), 0),
+        ("R", "Integer", "T", "a=.", (None,), 0),
+        ("0", "Flag", "T", "a", True, 0),
+        ("1", "String", "T,A", "a=caf\xe9", None, 1),
+        ("1", "String", "T,A", "a=\xe9", None, 1),
+        ("A", "String", "T,A", "a=caf\xe9", None, 1),
+        ("A", "String", "T,A", "a=\xe9", None, 1),
+        ("A", "String", "T,A", "a=ok,caf\xe9", None, 1),
+        ("2", "String", "T,A", "a=caf\xe9,caf\xe9", None, 1),
+        ("2", "String", "T,A", "a=\xe9", None, 1),
+        ("R", "String", "T,A", "a=caf\xe9,caf\xe9", None, 1),
+        ("R", "String", "T,A", "a=\xe9", None, 1),
+        ("3", "String", "T,A", "a=x,y,caf\xe9", None, 1),
+        ("1", "Character", "T,A", "a=\xe9", None, 1),
+        ("A", "Character", "T,A", "a=\xe9", None, 1),
+    ])
+def test_annotate_vcf_reannotation_gives_a_copied_value_to_an_annotator(
     single_score_grr: GenomicResourceRepo,
     tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    number: str,
     info_type: str,
+    alts: str,
     copied: str,
-    expected: tuple[str | float, ...] | None,
+    expected: Any,
+    n_warnings: int,
     batch_size: int,
 ) -> None:
     reader = _ContextReader(tmp_path)
@@ -2203,12 +2248,34 @@ def test_annotate_vcf_reannotation_gives_a_copied_multi_value_to_an_annotator(
         build_annotation_pipeline(
             [_score_annotator("a")], single_score_grr, work_dir=tmp_path))
 
-    out_file = _reannotate_info(
-        pipeline, tmp_path,
-        [f"a,Number=.,Type={info_type}"], "T,A", copied, batch_size)
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        out_file = _reannotate_info(
+            pipeline, tmp_path,
+            [f"a,Number={number},Type={info_type}"], alts, copied, batch_size)
 
-    assert reader.seen == [expected, expected]
-    assert _info_columns(out_file) == [f"{copied};read=done,done"]
+    n_alleles = len(alts.split(","))
+    assert reader.seen == [expected] * n_alleles
+    read = ",".join(["done"] * n_alleles)
+    assert _info_columns(out_file) == [f"{copied};read={read}"]
+    assert len(_unreadable_warnings(caplog)) == n_warnings
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_stops_on_a_number_g_field(
+    copy_a_compute_b: ReannotationPipeline,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    batch_size: int,
+) -> None:
+    with caplog.at_level("WARNING", logger="annotate_vcf"), \
+            pytest.raises(
+                ValueError,
+                match="genotype is only valid as a format field"):
+        _reannotate_info(
+            copy_a_compute_b, tmp_path,
+            ["a,Number=G,Type=Integer"], "T", "a=1,2,3", batch_size)
+
+    assert _unreadable_warnings(caplog) == []
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
@@ -2241,20 +2308,36 @@ def test_annotate_vcf_reannotation_declares_a_copied_field_the_input_lacks(
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
-@pytest.mark.parametrize("value", [b"caf\xe9", b"\xe9"])
-def test_annotate_vcf_keeps_a_multi_value_field_that_is_not_utf8(
+@pytest.mark.parametrize(("number", "info_type", "value"), [
+    (".", "String", b"caf\xe9"),
+    (".", "String", b"\xe9"),
+    ("1", "String", b"caf\xe9"),
+    ("1", "String", b"\xe9"),
+    ("A", "String", b"caf\xe9"),
+    ("A", "String", b"\xe9"),
+    ("2", "String", b"caf\xe9,caf\xe9"),
+    ("2", "String", b"\xe9"),
+    ("R", "String", b"caf\xe9,caf\xe9"),
+    ("R", "String", b"\xe9"),
+    ("3", "String", b"x,y,caf\xe9"),
+    ("1", "Character", b"\xe9"),
+    ("A", "Character", b"\xe9"),
+])
+def test_annotate_vcf_keeps_a_field_that_is_not_utf8(
     single_score_grr: GenomicResourceRepo,
     tmp_path: pathlib.Path,
     caplog: pytest.LogCaptureFixture,
+    number: str,
+    info_type: str,
     value: bytes,
     batch_size: int,
 ) -> None:
     pipeline = build_annotation_pipeline(
         [_score_annotator("b")], single_score_grr, work_dir=tmp_path)
     in_file = tmp_path / "in.vcf"
-    setup_vcf(in_file, textwrap.dedent("""
+    setup_vcf(in_file, textwrap.dedent(f"""
         ##fileformat=VCFv4.2
-        ##INFO=<ID=a,Number=.,Type=String,Description="Input">
+        ##INFO=<ID=a,Number={number},Type={info_type},Description="Input">
         ##contig=<ID=1>
         #CHROM POS ID REF ALT QUAL FILTER INFO
         1      15  .  C   T   .    .      a=cafe
@@ -2273,7 +2356,4 @@ def test_annotate_vcf_keeps_a_multi_value_field_that_is_not_utf8(
         line.split(b"\t")[7]
         for line in out_file.read_bytes().splitlines()[-2:]]
     assert info == [b"a=" + value + b";b=0.5"] * 2
-    warnings = [
-        rec for rec in caplog.records
-        if "cannot read the value of INFO field a" in rec.getMessage()]
-    assert len(warnings) == 1
+    assert len(_unreadable_warnings(caplog)) == 1
