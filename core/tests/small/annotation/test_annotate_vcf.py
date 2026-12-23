@@ -1982,12 +1982,10 @@ def test_annotate_vcf_drops_old_string_value_when_new_one_is_missing(
     assert result == [("1", ("1",)), ("9", None)]
 
 
-@pytest.mark.parametrize("batch_size", [0, 2])
-def test_annotate_vcf_reannotation_keeps_a_copied_multi_value_field(
-    tmp_path: pathlib.Path,
-    batch_size: int,
-) -> None:
-    grr = build_inmemory_test_repository({
+@pytest.fixture
+def single_score_grr() -> GenomicResourceRepo:
+    """A position score with one value, at 1:15."""
+    return build_inmemory_test_repository({
         "score": {
             "genomic_resource.yaml": textwrap.dedent("""
                 type: position_score
@@ -2004,6 +2002,14 @@ def test_annotate_vcf_reannotation_keeps_a_copied_multi_value_field(
             """),
         },
     })
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_reannotation_keeps_a_copied_multi_value_field(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
     copied = {"position_score": {
         "resource_id": "score",
         "attributes": [{"source": "s", "name": "copied"}]}}
@@ -2011,8 +2017,10 @@ def test_annotate_vcf_reannotation_keeps_a_copied_multi_value_field(
         "resource_id": "score",
         "attributes": [{"source": "s", "name": "added"}]}}
     pipeline = ReannotationPipeline(
-        build_annotation_pipeline([copied, added], grr, work_dir=tmp_path),
-        build_annotation_pipeline([copied], grr, work_dir=tmp_path))
+        build_annotation_pipeline(
+            [copied, added], single_score_grr, work_dir=tmp_path),
+        build_annotation_pipeline(
+            [copied], single_score_grr, work_dir=tmp_path))
     in_file = tmp_path / "in.vcf"
     setup_vcf(in_file, textwrap.dedent("""
         ##fileformat=VCFv4.2
@@ -2034,26 +2042,10 @@ def test_annotate_vcf_reannotation_keeps_a_copied_multi_value_field(
 
 @pytest.mark.parametrize("batch_size", [0, 2])
 def test_annotate_vcf_reannotation_drops_a_rerun_value_that_is_now_missing(
+    single_score_grr: GenomicResourceRepo,
     tmp_path: pathlib.Path,
     batch_size: int,
 ) -> None:
-    grr = build_inmemory_test_repository({
-        "score": {
-            "genomic_resource.yaml": textwrap.dedent("""
-                type: position_score
-                table:
-                  filename: data.mem
-                scores:
-                - id: s
-                  name: s
-                  type: float
-            """),
-            "data.mem": convert_to_tab_separated("""
-                chrom  pos_begin  s
-                1      15         0.5
-            """),
-        },
-    })
     # The score annotator is the same in both pipelines.  It runs again
     # because it reads the annotatable of the changed mapping, and the
     # score has no contig 9.
@@ -2069,7 +2061,7 @@ def test_annotate_vcf_reannotation_drops_a_rerun_value_that_is_now_missing(
                 "source": "renamed_chromosome", "name": "mapped",
                 "internal": True}]}}
         return build_annotation_pipeline(
-            [mapping, rerun], grr, work_dir=tmp_path)
+            [mapping, rerun], single_score_grr, work_dir=tmp_path)
 
     pipeline = ReannotationPipeline(build_pipeline("9"), build_pipeline("1"))
     in_file = tmp_path / "in.vcf"
