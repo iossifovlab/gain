@@ -689,6 +689,10 @@ class LRUPipelineCache:
         ends, also when that build fails. The new build then reuses the
         gene models and the liftover chains that both configs name.
 
+        A failed build stays cached with its exception, and the traceback
+        of that exception can hold gene models and liftover chains that
+        the build already had. They go when the entry leaves the cache.
+
         The callbacks are one-shot; nothing replays a status to a
         subscriber that missed it.
         """
