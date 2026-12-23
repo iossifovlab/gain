@@ -3,6 +3,7 @@ import ast
 import contextlib
 import importlib.metadata
 import io
+import json
 import logging
 import pathlib
 import random
@@ -252,6 +253,80 @@ def test_the_lookups_skip_zero_size_blocks_as_pyliftover_does(
     assert any(lifted is not None for lifted in reference)
     assert points == reference
     assert batch == reference
+
+
+@pytest.fixture
+def batch_cursor() -> Generator[duckdb.DuckDBPyConnection]:
+    """Give a cursor of a connection that the reader would open."""
+    # pylint: disable=protected-access
+    with liftover_block_table._connect() as connection, \
+            connection.cursor() as cursor:
+        yield cursor
+
+
+def a_table_of_three_blocks(root: pathlib.Path) -> str:
+    path = root / "blocks.parquet"
+    table = liftover_block_table.read_chain_blocks(GAPPED_CHR1.splitlines())
+    with path.open("wb") as outfile:
+        liftover_block_table.write_block_table(table, outfile)
+    return str(path)
+
+
+def a_batch(size: int) -> list[tuple[str, int]]:
+    return [("chr1", 10 + pos) for pos in range(size)]
+
+
+def plan_operators(
+    cursor: duckdb.DuckDBPyConnection, url: str,
+    coordinates: list[tuple[str, int]],
+) -> set[str]:
+    """Return the operator names in the plan of the batch query."""
+    query, params = liftover_block_table._prepare_batch_query(  # pylint: disable=protected-access
+        cursor, url, coordinates)
+    rows = cursor.execute(
+        f"EXPLAIN (FORMAT json) {query}", params).fetchall()
+    names: set[str] = set()
+    nodes = [node for _, plan in rows for node in json.loads(plan)]
+    while nodes:
+        node = nodes.pop()
+        names.add(node["name"].strip())
+        nodes.extend(node["children"])
+    return names
+
+
+def test_a_large_batch_uses_the_asof_join_operator(
+    tmp_path: pathlib.Path, batch_cursor: duckdb.DuckDBPyConnection,
+) -> None:
+    url = a_table_of_three_blocks(tmp_path)
+
+    operators = plan_operators(batch_cursor, url, a_batch(100))
+
+    assert "ASOF_JOIN" in operators
+    assert "NESTED_LOOP_JOIN" not in operators
+
+
+def test_a_small_batch_keeps_the_nested_loop_join(
+    tmp_path: pathlib.Path, batch_cursor: duckdb.DuckDBPyConnection,
+) -> None:
+    url = a_table_of_three_blocks(tmp_path)
+
+    operators = plan_operators(batch_cursor, url, a_batch(3))
+
+    assert "NESTED_LOOP_JOIN" in operators
+    assert "ASOF_JOIN" not in operators
+
+
+@pytest.mark.parametrize(("size", "expected"), [(63, 64), (64, 0)])
+def test_a_batch_of_64_positions_is_the_first_to_lower_the_join_threshold(
+    batch_cursor: duckdb.DuckDBPyConnection, size: int, expected: int,
+) -> None:
+    liftover_block_table._prepare_batch_query(  # pylint: disable=protected-access
+        batch_cursor, "blocks.parquet", a_batch(size))
+
+    threshold = batch_cursor.execute(
+        "SELECT current_setting('asof_loop_join_threshold')").fetchone()
+
+    assert threshold == (expected,)
 
 
 def _top_level_imports(module: pathlib.Path) -> set[str]:

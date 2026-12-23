@@ -469,6 +469,10 @@ _BATCH_QUERY = """
     WHERE q.pos < b."end"
 """
 
+#: The smallest batch that must use the ``ASOF_JOIN`` operator. It is the
+#: default of the DuckDB setting ``asof_loop_join_threshold``.
+_ASOF_JOIN_MIN_BATCH_SIZE = 64
+
 _QUERY_SCHEMA = pa.schema([
     ("idx", pa.int64()),
     ("chrom", pa.string()),
@@ -548,6 +552,42 @@ def _duckdb_filesystem(
     """
     return _positioned_class(type(filesystem))(
         *filesystem.storage_args, **filesystem.storage_options)
+
+
+def _prepare_batch_query(
+    cursor: duckdb.DuckDBPyConnection, url: str,
+    coordinates: Sequence[tuple[str, int]],
+) -> tuple[str, dict[str, Any]]:
+    """Prepare ``cursor`` for the batch query of ``coordinates``.
+
+    The function sets the join threshold of a large batch on the cursor,
+    and registers the batch there as ``_liftover_queries``. It
+    returns the rendered `_BATCH_QUERY` and its parameters.
+    """
+    if len(coordinates) >= _ASOF_JOIN_MIN_BATCH_SIZE:
+        # DuckDB 1.5 estimates about 1 row for the registered batch, so
+        # it runs the join of each batch as a slow nested loop (#2775).
+        # A smaller batch keeps the default, because the ASOF join
+        # operator needs much more memory over a wide range. The value
+        # stays on this cursor.
+        cursor.execute("SET asof_loop_join_threshold = 0")
+    chroms = sorted({chrom for chrom, _ in coordinates})
+    positions = [pos for _, pos in coordinates]
+    params: dict[str, Any] = {
+        "url": url,
+        "min_pos": min(positions),
+        "max_pos": max(positions),
+    }
+    params.update({f"chrom_{i}": chrom for i, chrom in enumerate(chroms)})
+    query = _BATCH_QUERY.format(
+        chroms=", ".join(f"$chrom_{i}" for i in range(len(chroms))),
+        target=_TARGET_POSITION_SQL)
+    cursor.register("_liftover_queries", pa.Table.from_arrays([
+        pa.array(range(len(coordinates)), pa.int64()),
+        pa.array([chrom for chrom, _ in coordinates], pa.string()),
+        pa.array(positions, pa.int64()),
+    ], schema=_QUERY_SCHEMA))
+    return query, params
 
 
 Hit = tuple[str, int, str, int]
@@ -657,26 +697,10 @@ class BlockTableReader:
         result: list[Hit | None] = [None] * len(coordinates)
         if not coordinates:
             return result
-        chroms = sorted({chrom for chrom, _ in coordinates})
-        positions = [pos for _, pos in coordinates]
-        params: dict[str, Any] = {
-            "url": url,
-            "min_pos": min(positions),
-            "max_pos": max(positions),
-        }
-        params.update({f"chrom_{i}": chrom for i, chrom in enumerate(chroms)})
-        query = _BATCH_QUERY.format(
-            chroms=", ".join(f"$chrom_{i}" for i in range(len(chroms))),
-            target=_TARGET_POSITION_SQL)
-        queries = pa.Table.from_arrays([
-            pa.array(range(len(coordinates)), pa.int64()),
-            pa.array([chrom for chrom, _ in coordinates], pa.string()),
-            pa.array(positions, pa.int64()),
-        ], schema=_QUERY_SCHEMA)
 
         cursor = self._cursor()
         try:
-            cursor.register("_liftover_queries", queries)
+            query, params = _prepare_batch_query(cursor, url, coordinates)
             rows = _run_redacting_url_credentials(
                 lambda: cursor.execute(query, params).fetchall())
         finally:
