@@ -147,8 +147,9 @@ class _VCFSource(Source):
                             "unreadable values of this field are not reported",
                             k, variant.chrom, variant.pos)
                 # pysam gives a missing value as one item: ``None`` for a
-                # number and ``"."`` for a string.
-                result[k] = None if value in {(None,), (".",)} else value
+                # number and ``"."`` for a string. A field that has only its
+                # key gives an empty tuple.
+                result[k] = None if value in {(), (None,), (".",)} else value
             else:
                 result[k] = variant.info[k]
         return result

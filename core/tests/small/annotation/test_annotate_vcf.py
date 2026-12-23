@@ -2179,6 +2179,9 @@ class _ContextReader(AnnotatorBase):
 @pytest.mark.parametrize(("info_type", "copied", "expected"), [
     ("String", "a=x,y", ("x", "y")),
     ("String", "a=x", ("x",)),
+    ("Float", "a=0.5,0.25", (0.5, 0.25)),
+    ("Integer", "a=7", (7,)),
+    ("String", "a", None),
     ("String", "a=.", None),
     ("Float", "a=.", None),
     ("Integer", "a=.", None),
@@ -2188,7 +2191,7 @@ def test_annotate_vcf_reannotation_gives_a_copied_multi_value_to_an_annotator(
     tmp_path: pathlib.Path,
     info_type: str,
     copied: str,
-    expected: tuple[str, ...] | None,
+    expected: tuple[str | float, ...] | None,
     batch_size: int,
 ) -> None:
     reader = _ContextReader(tmp_path)
