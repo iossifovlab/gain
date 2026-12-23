@@ -97,6 +97,7 @@ five-session backend.
 
 ## License
 
-Both formats are covered by the CC BY-NC 4.0 `LICENSE` in this directory. The
-format conversion is authorised by its §2(a)(4); the artifacts remain
-NonCommercial with attribution.
+The CC BY-NC 4.0 `LICENSE` in this directory covers every model file:
+`spliceai1..5.h5`, `spliceai1..5.onnx`, `spliceai1..5.pt` and
+`spliceai_fused.onnx`. The format conversion is authorised by its §2(a)(4); the
+artifacts remain NonCommercial with attribution.

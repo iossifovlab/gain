@@ -25,6 +25,10 @@ source:
   - path: ../../dist/spliceai_annotator
     use_gitignore: false
   - path: ../../LICENSE
+  # The license of the models. It takes another name here, because both
+  # files go into one work dir.
+  - path: ../spliceai_annotator/models/LICENSE
+    file_name: LICENSE.models
   # The console-script + entry-point walk every gain recipe runs in its
   # test phase is defined once, beside the core recipe (#1433); pulling
   # that directory into the work dir is how this recipe's `tests:` gets
@@ -144,5 +148,9 @@ outputs:
 about:
   homepage: https://github.com/IossifovLab/gain
   summary: GAIn SpliceAI annotator plugin
-  license: MIT
-  license_file: LICENSE
+  # The code is MIT, and the models are CC BY-NC 4.0 (#2774). The
+  # metapackages inherit both license keys.
+  license: MIT AND CC-BY-NC-4.0
+  license_file:
+    - LICENSE
+    - LICENSE.models

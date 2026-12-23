@@ -810,13 +810,27 @@ SPLICEAI_RECIPE = (
 
 
 @pytest.fixture
-def spliceai_outputs() -> dict[str, dict]:
+def spliceai_recipe() -> dict:
     if not SPLICEAI_RECIPE.exists():
         pytest.fail(f"{SPLICEAI_RECIPE} is missing; the CI image must copy it")
     with SPLICEAI_RECIPE.open() as infile:
-        recipe = yaml.safe_load(infile)
+        recipe: dict = yaml.safe_load(infile)
+    return recipe
+
+
+@pytest.fixture
+def spliceai_outputs(spliceai_recipe: dict) -> dict[str, dict]:
     return {
-        output["package"]["name"]: output for output in recipe["outputs"]}
+        output["package"]["name"]: output
+        for output in spliceai_recipe["outputs"]}
+
+
+def _spliceai_project() -> dict:
+    """Return the ``[project]`` table of the SpliceAI pyproject."""
+    pyproject = REPO_ROOT / "spliceai_annotator" / "pyproject.toml"
+    with pyproject.open("rb") as infile:
+        project: dict = tomllib.load(infile)["project"]
+    return project
 
 
 def _spliceai_extra(conda_env: ModuleType, extra: str) -> str:
@@ -825,10 +839,7 @@ def _spliceai_extra(conda_env: ModuleType, extra: str) -> str:
     The recipe takes each backend floor from the pip extra, so a test
     that derives it here fails when the two drift apart.
     """
-    pyproject = REPO_ROOT / "spliceai_annotator" / "pyproject.toml"
-    with pyproject.open("rb") as infile:
-        project = tomllib.load(infile)["project"]
-    (line,) = project["optional-dependencies"][extra]
+    (line,) = _spliceai_project()["optional-dependencies"][extra]
     requirement = Requirement(line)
     return f"{conda_env.conda_name(requirement.name)} {requirement.specifier}"
 
@@ -879,6 +890,51 @@ def test_spliceai_torch_metapackage_pins_the_base_version(
     ]
     # A metapackage has no files: it has no build script.
     assert "script" not in meta.get("build", {})
+
+
+# The code is MIT. The SpliceAI models that the package ships are
+# CC BY-NC 4.0, so the metadata must show the non-commercial limit (#2774).
+SPLICEAI_LICENSE = "MIT AND CC-BY-NC-4.0"
+
+
+def test_spliceai_recipe_and_pyproject_declare_both_licenses(
+    spliceai_recipe: dict,
+) -> None:
+    assert _spliceai_project()["license"] == SPLICEAI_LICENSE
+    assert spliceai_recipe["about"]["license"] == SPLICEAI_LICENSE
+
+
+def test_spliceai_recipe_ships_the_license_of_the_models(
+    spliceai_recipe: dict,
+) -> None:
+    assert spliceai_recipe["about"]["license_file"] == [
+        "LICENSE", "LICENSE.models"]
+    assert {
+        "path": "../spliceai_annotator/models/LICENSE",
+        "file_name": "LICENSE.models",
+    } in spliceai_recipe["source"]
+
+
+def test_no_spliceai_output_overrides_the_license(
+    spliceai_outputs: dict[str, dict],
+) -> None:
+    overrides = {
+        name: sorted({"license", "license_file"} & set(output["about"]))
+        for name, output in spliceai_outputs.items() if "about" in output}
+
+    assert not any(overrides.values()), overrides
+
+
+def test_spliceai_wheel_ships_both_license_files() -> None:
+    project = _spliceai_project()
+
+    assert project["license-files"] == [
+        "LICENSE", "spliceai_annotator/models/LICENSE"]
+    # PEP 639 forbids a license classifier beside a license expression.
+    assert [
+        classifier for classifier in project["classifiers"]
+        if classifier.startswith("License ::")
+    ] == []
 
 
 def _jenkinsfile_stage(path: pathlib.Path, stage: str) -> str:

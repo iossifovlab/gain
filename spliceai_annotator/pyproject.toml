@@ -6,7 +6,10 @@ build-backend = "hatchling.build"
 name = "gain-spliceai-annotator"
 description = "GAIn SpliceAI annotator plugin"
 requires-python = "<3.15,>=3.12"
-license = { text = "MIT" }
+# The code is MIT, and the models are CC BY-NC 4.0 (#2774). Keep the
+# expression in step with the `license` of conda-recipe/recipe.yaml.
+license = "MIT AND CC-BY-NC-4.0"
+license-files = ["LICENSE", "spliceai_annotator/models/LICENSE"]
 authors = [
     { name = "Lubomir Chorbadjiev", email = "lubomir.chorbadjiev@gmail.com" },
 ]
@@ -14,7 +17,6 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
 dependencies = [
