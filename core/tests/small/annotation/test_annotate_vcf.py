@@ -29,13 +29,18 @@ from gain.annotation.annotation_config import Attribute
 from gain.annotation.annotation_factory import (
     build_annotation_pipeline,
 )
-from gain.annotation.annotation_pipeline import AnnotationPipeline
+from gain.annotation.annotation_pipeline import (
+    AnnotationPipeline,
+    ReannotationPipeline,
+)
 from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.repository_factory import (
     build_genomic_resource_repository,
 )
 from gain.genomic_resources.testing import (
     build_http_test_protocol,
+    build_inmemory_test_repository,
+    convert_to_tab_separated,
     setup_denovo,
     setup_directories,
     setup_tabix,
@@ -1927,3 +1932,154 @@ def test_coerce_info_value_nan_float_fits() -> None:
 
     assert fits is True
     assert math.isnan(converted)
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_drops_old_string_value_when_new_one_is_missing(
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    grr = build_inmemory_test_repository({
+        "fragments": {
+            "genomic_resource.yaml": textwrap.dedent("""
+                type: fragment_score
+                table:
+                  filename: data.mem
+                scores:
+                - id: collection
+                  name: collection
+                  type: str
+            """),
+            "data.mem": convert_to_tab_separated("""
+                chrom  pos_begin  pos_end  collection
+                1      10         20       SSC
+            """),
+        },
+    })
+    pipeline = build_annotation_pipeline(
+        [{"fragment_score": {
+            "resource_id": "fragments", "attributes": ["count"]}}],
+        grr, work_dir=tmp_path)
+    in_file = tmp_path / "in.vcf"
+    setup_vcf(in_file, textwrap.dedent("""
+        ##fileformat=VCFv4.2
+        ##INFO=<ID=count,Number=A,Type=String,Description="Old count">
+        ##contig=<ID=1>
+        ##contig=<ID=9>
+        #CHROM POS ID REF ALT QUAL FILTER INFO
+        1      15  .  C   T   .    .      count=7
+        9      15  .  C   T   .    .      count=7
+    """))
+    out_file = tmp_path / "out.vcf"
+
+    annotate_vcf(
+        str(in_file), pipeline, str(out_file),
+        _build_annotate_vcf_args(batch_size=batch_size))
+
+    with pysam.VariantFile(str(out_file)) as vcf_file:
+        result = [
+            (rec.chrom, rec.info.get("count")) for rec in vcf_file.fetch()]
+    assert result == [("1", ("1",)), ("9", None)]
+
+
+@pytest.fixture
+def single_score_grr() -> GenomicResourceRepo:
+    """A position score with one value, at 1:15."""
+    return build_inmemory_test_repository({
+        "score": {
+            "genomic_resource.yaml": textwrap.dedent("""
+                type: position_score
+                table:
+                  filename: data.mem
+                scores:
+                - id: s
+                  name: s
+                  type: float
+            """),
+            "data.mem": convert_to_tab_separated("""
+                chrom  pos_begin  s
+                1      15         0.5
+            """),
+        },
+    })
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_reannotation_keeps_a_copied_multi_value_field(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    copied = {"position_score": {
+        "resource_id": "score",
+        "attributes": [{"source": "s", "name": "copied"}]}}
+    added = {"position_score": {
+        "resource_id": "score",
+        "attributes": [{"source": "s", "name": "added"}]}}
+    pipeline = ReannotationPipeline(
+        build_annotation_pipeline(
+            [copied, added], single_score_grr, work_dir=tmp_path),
+        build_annotation_pipeline(
+            [copied], single_score_grr, work_dir=tmp_path))
+    in_file = tmp_path / "in.vcf"
+    setup_vcf(in_file, textwrap.dedent("""
+        ##fileformat=VCFv4.2
+        ##INFO=<ID=copied,Number=.,Type=String,Description="Copied">
+        ##contig=<ID=1>
+        #CHROM POS ID REF ALT QUAL FILTER INFO
+        1      15  .  C   T   .    .      copied=0.7
+    """))
+    out_file = tmp_path / "out.vcf"
+
+    annotate_vcf(
+        str(in_file), pipeline, str(out_file),
+        _build_annotate_vcf_args(batch_size=batch_size))
+
+    with pysam.VariantFile(str(out_file)) as vcf_file:
+        result = [dict(rec.info) for rec in vcf_file.fetch()]
+    assert result == [{"copied": ("0.7",), "added": ("0.5",)}]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_reannotation_drops_a_rerun_value_that_is_now_missing(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    # The score annotator is the same in both pipelines.  It runs again
+    # because it reads the annotatable of the changed mapping, and the
+    # score has no contig 9.
+    rerun = {"position_score": {
+        "resource_id": "score",
+        "input_annotatable": "mapped",
+        "attributes": [{"source": "s", "name": "rerun"}]}}
+
+    def build_pipeline(contig: str) -> AnnotationPipeline:
+        mapping = {"chrom_mapping": {
+            "mapping": {"1": contig},
+            "attributes": [{
+                "source": "renamed_chromosome", "name": "mapped",
+                "internal": True}]}}
+        return build_annotation_pipeline(
+            [mapping, rerun], single_score_grr, work_dir=tmp_path)
+
+    pipeline = ReannotationPipeline(build_pipeline("9"), build_pipeline("1"))
+    in_file = tmp_path / "in.vcf"
+    setup_vcf(in_file, textwrap.dedent("""
+        ##fileformat=VCFv4.2
+        ##INFO=<ID=rerun,Number=A,Type=String,Description="Rerun">
+        ##contig=<ID=1>
+        #CHROM POS ID REF ALT QUAL FILTER INFO
+        1      15  .  C   T   .    .      rerun=0.5
+    """))
+    out_file = tmp_path / "out.vcf"
+
+    annotate_vcf(
+        str(in_file), pipeline, str(out_file),
+        _build_annotate_vcf_args(batch_size=batch_size))
+
+    assert [entry.name for entry in pipeline.plan.computed] == ["rerun"]
+    assert "rerun" not in pipeline.deleted_attributes
+    with pysam.VariantFile(str(out_file)) as vcf_file:
+        result = [rec.info.get("rerun") for rec in vcf_file.fetch()]
+    assert result == [None]

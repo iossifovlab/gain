@@ -7,7 +7,7 @@ import numbers
 import os
 import sys
 import traceback
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from contextlib import chdir, closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -266,6 +266,7 @@ class _VCFWriter(Filter):
         header: VariantHeader,
         annotation_attributes: Sequence[Attribute],
         attributes_to_delete: Sequence[str],
+        copied_attributes: Collection[str] = (),
     ):
         self.path = path
         self.output_file: VariantFile
@@ -273,6 +274,7 @@ class _VCFWriter(Filter):
             header, annotation_attributes, attributes_to_delete)
         self.annotation_attributes = annotation_attributes
         self.attributes_to_delete = attributes_to_delete
+        self.copied_attributes = copied_attributes
         self._overflow_warned: set[str] = set()
 
     @staticmethod
@@ -326,6 +328,7 @@ class _VCFWriter(Filter):
         attributes: Sequence[Attribute],
         attributes_to_delete: Sequence[str],
         overflow_warned: set[str] | None = None,
+        copied_attributes: Collection[str] = (),
     ) -> None:
         if overflow_warned is None:
             overflow_warned = set()
@@ -335,7 +338,8 @@ class _VCFWriter(Filter):
         _VCFWriter._fill_buffers(
             vcf_var, allele_annotations, attributes, buffers,
             overflow_warned)
-        _VCFWriter._write_buffers(vcf_var, attributes, buffers)
+        _VCFWriter._write_buffers(
+            vcf_var, attributes, buffers, copied_attributes)
 
     @staticmethod
     def _delete_attributes(
@@ -378,16 +382,24 @@ class _VCFWriter(Filter):
         vcf_var: VariantRecord,
         attributes: Sequence[Attribute],
         buffers: list[list],
+        copied_attributes: Collection[str],
     ) -> None:
-        # If the all values for a given attribute are
+        # If all the values for a given attribute are
         # empty (i.e. - "."), then that attribute has no
-        # values to be written and will be skipped in the output
+        # values to be written.  A value that the input carried under
+        # the name of a computed attribute is dropped, otherwise it would
+        # pass for a result of this annotation.  A copied attribute keeps
+        # its input value: the source does not read a ``Number=.`` field,
+        # so an empty buffer does not mean that the value is missing.
         has_value = {
             attr.name: len(list(filter(lambda x: x != ".", buffers[idx])))
             for idx, attr in enumerate(attributes)
         }
         for buff, attribute in zip(buffers, attributes, strict=True):
             if not has_value[attribute.name]:
+                if attribute.name in vcf_var.info \
+                        and attribute.name not in copied_attributes:
+                    del vcf_var.info[attribute.name]
                 continue
             vcf_var.info[attribute.name] = buff
 
@@ -418,6 +430,7 @@ class _VCFWriter(Filter):
             self.annotation_attributes,
             self.attributes_to_delete,
             self._overflow_warned,
+            self.copied_attributes,
         )
         self.output_file.write(data.source)
 
@@ -431,9 +444,11 @@ class _VCFBatchWriter(Filter):
         header: VariantHeader,
         annotation_attributes: Sequence[Attribute],
         attributes_to_delete: Sequence[str],
+        copied_attributes: Collection[str] = (),
     ):
         self.writer = _VCFWriter(
-            path, header, annotation_attributes, attributes_to_delete)
+            path, header, annotation_attributes, attributes_to_delete,
+            copied_attributes)
 
     def __enter__(self) -> _VCFBatchWriter:
         self.writer.__enter__()
@@ -761,6 +776,17 @@ def _annotate_vcf_helper(
         if not attr.internal
     ]
 
+    # A reannotation runs only some of the annotators.  The attributes of
+    # the others are copied from the input.
+    computed_attributes = {
+        attr.name
+        for annotator in pipeline.annotators
+        for attr in annotator.attributes
+    }
+    copied_attributes = {
+        attr.name for attr in annotation_attributes
+    } - computed_attributes
+
     attributes_to_delete = attributes_to_delete or []
     batch_size = cast(int, args.get("batch_size", DEFAULT_BATCH_SIZE))
 
@@ -775,7 +801,8 @@ def _annotate_vcf_helper(
             _VCFWriter(output_path,
                        header,
                        annotation_attributes,
-                       attributes_to_delete),
+                       attributes_to_delete,
+                       copied_attributes),
         ])
     else:
         source = _VCFBatchSource(
@@ -786,7 +813,8 @@ def _annotate_vcf_helper(
             _VCFBatchWriter(output_path,
                             header,
                             annotation_attributes,
-                            attributes_to_delete),
+                            attributes_to_delete,
+                            copied_attributes),
         ])
 
     with PipelineProcessor(source, filters) as processor:
