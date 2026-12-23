@@ -2186,6 +2186,22 @@ class _ContextReader(AnnotatorBase):
         return self._every("done")
 
 
+@pytest.fixture
+def copy_a_read_a(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+) -> tuple[_ContextReader, ReannotationPipeline]:
+    """A reader of ``a``, and a reannotation that copies ``a`` and runs it."""
+    reader = _ContextReader(tmp_path)
+    pipeline_new = build_annotation_pipeline(
+        [_score_annotator("a")], single_score_grr, work_dir=tmp_path)
+    pipeline_new.add_annotator(reader)
+    return reader, ReannotationPipeline(
+        pipeline_new,
+        build_annotation_pipeline(
+            [_score_annotator("a")], single_score_grr, work_dir=tmp_path))
+
+
 @pytest.mark.parametrize("batch_size", [0, 2])
 @pytest.mark.parametrize(
     ("number", "info_type", "alts", "copied", "expected", "n_warnings"), [
@@ -2228,7 +2244,7 @@ class _ContextReader(AnnotatorBase):
         ("A", "Character", "T,A", "a=\xe9", None, 1),
     ])
 def test_annotate_vcf_reannotation_gives_a_copied_value_to_an_annotator(
-    single_score_grr: GenomicResourceRepo,
+    copy_a_read_a: tuple[_ContextReader, ReannotationPipeline],
     tmp_path: pathlib.Path,
     caplog: pytest.LogCaptureFixture,
     number: str,
@@ -2239,14 +2255,7 @@ def test_annotate_vcf_reannotation_gives_a_copied_value_to_an_annotator(
     n_warnings: int,
     batch_size: int,
 ) -> None:
-    reader = _ContextReader(tmp_path)
-    pipeline_new = build_annotation_pipeline(
-        [_score_annotator("a")], single_score_grr, work_dir=tmp_path)
-    pipeline_new.add_annotator(reader)
-    pipeline = ReannotationPipeline(
-        pipeline_new,
-        build_annotation_pipeline(
-            [_score_annotator("a")], single_score_grr, work_dir=tmp_path))
+    reader, pipeline = copy_a_read_a
 
     with caplog.at_level("WARNING", logger="annotate_vcf"):
         out_file = _reannotate_info(
@@ -2262,18 +2271,11 @@ def test_annotate_vcf_reannotation_gives_a_copied_value_to_an_annotator(
 
 @pytest.mark.parametrize("batch_size", [0, 2])
 def test_annotate_vcf_reannotation_gives_each_allele_its_number_a_value(
-    single_score_grr: GenomicResourceRepo,
+    copy_a_read_a: tuple[_ContextReader, ReannotationPipeline],
     tmp_path: pathlib.Path,
     batch_size: int,
 ) -> None:
-    reader = _ContextReader(tmp_path)
-    pipeline_new = build_annotation_pipeline(
-        [_score_annotator("a")], single_score_grr, work_dir=tmp_path)
-    pipeline_new.add_annotator(reader)
-    pipeline = ReannotationPipeline(
-        pipeline_new,
-        build_annotation_pipeline(
-            [_score_annotator("a")], single_score_grr, work_dir=tmp_path))
+    reader, pipeline = copy_a_read_a
 
     _reannotate_info(
         pipeline, tmp_path,
