@@ -2030,3 +2030,64 @@ def test_annotate_vcf_reannotation_keeps_a_copied_multi_value_field(
     with pysam.VariantFile(str(out_file)) as vcf_file:
         result = [dict(rec.info) for rec in vcf_file.fetch()]
     assert result == [{"copied": ("0.7",), "added": ("0.5",)}]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_reannotation_drops_a_rerun_value_that_is_now_missing(
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    grr = build_inmemory_test_repository({
+        "score": {
+            "genomic_resource.yaml": textwrap.dedent("""
+                type: position_score
+                table:
+                  filename: data.mem
+                scores:
+                - id: s
+                  name: s
+                  type: float
+            """),
+            "data.mem": convert_to_tab_separated("""
+                chrom  pos_begin  s
+                1      15         0.5
+            """),
+        },
+    })
+    # The score annotator is the same in both pipelines.  It runs again
+    # because it reads the annotatable of the changed mapping, and the
+    # score has no contig 9.
+    rerun = {"position_score": {
+        "resource_id": "score",
+        "input_annotatable": "mapped",
+        "attributes": [{"source": "s", "name": "rerun"}]}}
+
+    def build_pipeline(contig: str) -> AnnotationPipeline:
+        mapping = {"chrom_mapping": {
+            "mapping": {"1": contig},
+            "attributes": [{
+                "source": "renamed_chromosome", "name": "mapped",
+                "internal": True}]}}
+        return build_annotation_pipeline(
+            [mapping, rerun], grr, work_dir=tmp_path)
+
+    pipeline = ReannotationPipeline(build_pipeline("9"), build_pipeline("1"))
+    in_file = tmp_path / "in.vcf"
+    setup_vcf(in_file, textwrap.dedent("""
+        ##fileformat=VCFv4.2
+        ##INFO=<ID=rerun,Number=A,Type=String,Description="Rerun">
+        ##contig=<ID=1>
+        #CHROM POS ID REF ALT QUAL FILTER INFO
+        1      15  .  C   T   .    .      rerun=0.5
+    """))
+    out_file = tmp_path / "out.vcf"
+
+    annotate_vcf(
+        str(in_file), pipeline, str(out_file),
+        _build_annotate_vcf_args(batch_size=batch_size))
+
+    assert [entry.name for entry in pipeline.plan.computed] == ["rerun"]
+    assert "rerun" not in pipeline.deleted_attributes
+    with pysam.VariantFile(str(out_file)) as vcf_file:
+        result = [rec.info.get("rerun") for rec in vcf_file.fetch()]
+    assert result == [None]
