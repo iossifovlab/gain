@@ -16,6 +16,7 @@ import { AnnotationPipelineService } from './annotation-pipeline.service';
 import { provideMonacoEditor } from 'ngx-monaco-editor-v2';
 import { AboutPageService } from './about-page/about-page.service';
 import { AppErrorHandler } from './app-error-handler';
+import { ignoreErrorsOfTerminatedWorkers } from './monaco-worker-errors';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -32,6 +33,9 @@ export const appConfig: ApplicationConfig = {
     provideMarkdown(),
     // The Monaco tree moved from assets/monaco/min, so that browsers that
     // cached the old files as immutable stop using them (gain#2426).
-    provideMonacoEditor({ baseUrl: './assets/monaco-editor/min/vs' })
+    provideMonacoEditor({
+      baseUrl: './assets/monaco-editor/min/vs',
+      onMonacoLoad: ignoreErrorsOfTerminatedWorkers,
+    })
   ]
 };
