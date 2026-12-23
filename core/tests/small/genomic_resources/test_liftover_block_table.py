@@ -1206,7 +1206,7 @@ def test_importing_the_grr_facade_loads_no_duckdb() -> None:
 @pytest.mark.parametrize(("chain_text", "message"), [
     (("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 1 1\n"
       "chain 10 chr1 20 + 10 20 chr1 20 + 10 20 2\n10\n"),
-     "chain 1 has no last block line"),
+     "chain '1' has no last block line"),
     ("10\n", "a block line comes before any chain header"),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 1\n",
      "invalid block line"),
@@ -1215,7 +1215,7 @@ def test_importing_the_grr_facade_loads_no_duckdb() -> None:
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 12 1\n10\n",
      "the blocks of chain 1 do not match its header"),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 1 1\n",
-     "chain 1 has no last block line"),
+     "chain '1' has no last block line"),
     ("chain 10 chr1 abc + 0 10 chr1 20 + 0 10 1\n10\n",
      re.escape("'chain 10 chr1 abc + 0 10 chr1 20 + 0 10 1'")),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\nabc 1 1\n5\n",
@@ -1228,12 +1228,21 @@ def test_importing_the_grr_facade_loads_no_duckdb() -> None:
      f"'5 {2 ** 63} 1'"),
     (f"chain 10 chr1 20 + 9 10 chr1 20 + 0 10 1\n{2 ** 63 - 1}\n",
      f"'{2 ** 63 - 1}'"),
+    (f"chain 10 chr1 20 + 0 10 chr1 20 + 9 10 1\n{2 ** 63 - 1}\n",
+     f"'{2 ** 63 - 1}'"),
+    (f"chain 10 chr1 20 + 0 10 chr1 0 - {2 ** 63 - 1} 10 1\n10\n",
+     "a block coordinate does not fit in 64 bits: '10'"),
+    ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n1_0\n", "'1_0'"),
+    ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 \x1b[2K\n5 1 1\n",
+     re.escape(r"chain '\x1b[2K' has no last block line")),
 ], ids=[
     "header-before-last-block", "block-before-header", "two-field-block",
     "short-source", "short-target", "file-ends-in-a-chain",
     "source-size-not-a-number", "block-size-not-a-number",
     "target-size-over-64-bits", "score-over-64-bits", "gap-over-64-bits",
-    "block-end-over-64-bits",
+    "block-end-over-64-bits", "target-block-end-over-64-bits",
+    "reverse-target-block-start-under-64-bits",
+    "block-size-with-an-underscore", "escape-sequence-in-the-chain-id",
 ])
 def test_read_chain_blocks_refuses_a_malformed_chain(
     chain_text: str, message: str,

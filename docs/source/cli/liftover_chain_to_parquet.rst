@@ -32,6 +32,9 @@ For a refused file, the tool prints a one-line error and exits with a status
 that is not zero. It creates no output file, and it does not change an output
 file that already exists.
 
+The tool also refuses an output file that is the input file. If a write fails, an
+existing output file does not change.
+
 Option reference
 ----------------
 

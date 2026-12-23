@@ -16,6 +16,7 @@ forward strand of the target. The rows are sorted by ``chrom, start``.
 from __future__ import annotations
 
 import functools
+import re
 import threading
 from array import array
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -67,6 +68,10 @@ BLOCK_TABLE_FORMAT_VERSION = 1
 _INT64_MIN = -2 ** 63
 _INT64_MAX = 2 ** 63 - 1
 
+#: A number of a chain file. ``int()`` alone also accepts other
+#: spellings, for example ``1_0``.
+_NUMBER = re.compile(r"-?[0-9]+")
+
 BLOCK_TABLE_SCHEMA = pa.schema([
     ("chrom", pa.string()),
     ("start", pa.int64()),
@@ -102,10 +107,16 @@ def _fit_in_64_bits(values: Sequence[int]) -> bool:
     return min(values) >= _INT64_MIN and max(values) <= _INT64_MAX
 
 
+def _parse_number(field: str) -> int:
+    if _NUMBER.fullmatch(field) is None:
+        raise ValueError(f"not a number: {field!r}")
+    return int(field)
+
+
 def _parse_numbers(fields: list[str], numeric: Sequence[str]) -> list[int]:
     """Parse the ``numeric`` fields of the line that has ``fields``."""
     try:
-        numbers = [int(field) for field in numeric]
+        numbers = [_parse_number(field) for field in numeric]
     except ValueError as error:
         raise ChainFormatError(
             f"a field is not a number: {' '.join(fields)!r}") from error
@@ -248,7 +259,7 @@ def read_chain_blocks(lines: Iterable[str]) -> pa.Table:
         if fields[0] == "chain":
             if header is not None:
                 raise ChainFormatError(
-                    f"chain {header.chain_id} has no last block line")
+                    f"chain {header.chain_id!r} has no last block line")
             header = _parse_header(fields)
             start, tstart = header.start, header.tstart
             continue
@@ -267,7 +278,7 @@ def read_chain_blocks(lines: Iterable[str]) -> pa.Table:
         header = None
     if header is not None:
         raise ChainFormatError(
-            f"chain {header.chain_id} has no last block line")
+            f"chain {header.chain_id!r} has no last block line")
     return columns.to_table()
 
 

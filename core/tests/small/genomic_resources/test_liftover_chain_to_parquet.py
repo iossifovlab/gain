@@ -1,13 +1,16 @@
 """Tests of the command ``liftover_chain_to_parquet``."""
+import errno
 import gzip
 import importlib.metadata
 import pathlib
 import tomllib
 from collections.abc import Callable
+from typing import IO
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from gain.genomic_resources import liftover_chain_to_parquet
 from gain.genomic_resources.cli import cli_manage
 from gain.genomic_resources.liftover_block_table import BLOCK_TABLE_SCHEMA
 from gain.genomic_resources.liftover_chain_to_parquet import main
@@ -220,6 +223,46 @@ def test_a_conversion_overwrites_an_existing_output_file(
 
     assert status == 0
     assert rows_of(pq.read_table(output)) == CHAIN_ROWS
+
+
+def test_a_failed_write_keeps_an_existing_output_file(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def write_a_part_then_fail(_table: pa.Table, outfile: IO[bytes]) -> None:
+        outfile.write(b"PAR1 and a part of the table")
+        outfile.flush()
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    chain = tmp_path / "in.chain"
+    write_plain(chain, CHAIN_TEXT)
+    output = tmp_path / "blocks.parquet"
+    output.write_bytes(b"the table of an earlier run")
+    monkeypatch.setattr(
+        liftover_chain_to_parquet, "write_block_table",
+        write_a_part_then_fail)
+
+    status = main([str(chain), str(output)])
+
+    assert status != 0
+    assert output.read_bytes() == b"the table of an earlier run"
+    assert sorted(tmp_path.iterdir()) == [output, chain]
+
+
+def test_the_command_refuses_an_output_that_is_the_input(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    chain = tmp_path / "in.chain"
+    write_plain(chain, CHAIN_TEXT)
+    output = tmp_path / "blocks.parquet"
+    output.symlink_to(chain)
+
+    status = main([str(chain), str(output)])
+
+    error = capsys.readouterr().err
+    assert status != 0
+    assert "the output is the input file" in error
+    assert error.count("\n") == 1
+    assert chain.read_text() == CHAIN_TEXT
 
 
 def test_an_output_that_cannot_be_written_gives_a_one_line_error(

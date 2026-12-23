@@ -8,7 +8,10 @@ from __future__ import annotations
 import argparse
 import gzip
 import pathlib
+import shutil
+import stat
 import sys
+import tempfile
 import zlib
 from typing import IO
 
@@ -71,15 +74,49 @@ def _read_block_table(filename: str) -> pa.Table:
     return table
 
 
+def _check_output_is_not_input(input_name: str, output_name: str) -> None:
+    """Refuse an output that is the input file, also through a link."""
+    output = pathlib.Path(output_name)
+    if output.exists() and output.samefile(input_name):
+        raise shutil.SameFileError("the output is the input file")
+
+
+def _write_output(table: pa.Table, filename: str) -> None:
+    """Write the block table to a file, and replace the file on success.
+
+    The function writes to a temporary directory next to the file, so a
+    failed write leaves an existing file as it is. The new file keeps
+    the mode of the file that it replaces. A symbolic link stays a link,
+    and the function replaces its target.
+    """
+    output = pathlib.Path(filename)
+    if output.exists() and not output.is_file():
+        # A device or a pipe, for example ``/dev/stdout``, holds no
+        # earlier table, and a rename must not replace it.
+        with output.open("wb") as outfile:
+            write_block_table(table, outfile)
+        return
+    output = output.resolve()
+    with tempfile.TemporaryDirectory(
+            prefix=".liftover_chain_to_parquet_", dir=output.parent,
+    ) as staging:
+        staged = pathlib.Path(staging) / output.name
+        with staged.open("wb") as outfile:
+            write_block_table(table, outfile)
+        if output.exists():
+            staged.chmod(stat.S_IMODE(output.stat().st_mode))
+        staged.replace(output)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Convert a UCSC chain file to a block table; return the exit code."""
     args = _build_argument_parser().parse_args(argv)
     try:
-        # The output file is opened only after the whole input is
-        # accepted, so a refused input leaves an existing output as it is.
+        _check_output_is_not_input(args.input_chain, args.output_parquet)
+        # The output is written only after the whole input is accepted,
+        # so a refused input leaves an existing output as it is.
         table = _read_block_table(args.input_chain)
-        with pathlib.Path(args.output_parquet).open("wb") as outfile:
-            write_block_table(table, outfile)
+        _write_output(table, args.output_parquet)
     except _CONVERSION_ERRORS as error:
         sys.stderr.write(
             f"liftover_chain_to_parquet: error: cannot convert "
