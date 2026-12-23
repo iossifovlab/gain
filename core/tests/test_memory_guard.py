@@ -467,8 +467,8 @@ def _as_the_cause(error: Exception) -> None:
 def _as_the_context(error: Exception) -> None:
     try:
         _run_away(error)
-    except Exception:  # ruff: ignore[blind-except]
-        raise ValueError("wrapped")  # ruff: ignore[raise-without-from-inside-except]
+    finally:
+        raise ValueError("wrapped")
 
 
 def _failed_call(
