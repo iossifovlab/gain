@@ -1,4 +1,5 @@
-# pylint: disable=W0621,C0114,C0116,W0212
+# W0621: a test takes a fixture by name. C0116: the test names say what holds.
+# pylint: disable=W0621,C0116
 """The gene models of a pipeline go when the pipeline leaves the cache.
 
 The gene-models memo holds its objects by weak reference, so an entry

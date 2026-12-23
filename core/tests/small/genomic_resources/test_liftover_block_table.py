@@ -536,6 +536,8 @@ def test_a_lookup_after_the_table_is_dropped_raises_the_named_error(
 def test_a_cached_chain_answers_from_its_copy_after_the_table_is_dropped(
     tmp_path: pathlib.Path,
 ) -> None:
+    # The repair drops the table in the GRR, not the copy in the cache, so
+    # this chain raises no MissingBlockTableError.
     chain = a_chain_whose_table_a_repair_dropped(
         tmp_path / "grr", tmp_path / "cache", cached=True)
 

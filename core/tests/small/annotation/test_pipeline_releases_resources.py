@@ -1,4 +1,5 @@
-# pylint: disable=W0621,C0114,C0116,W0212
+# W0621: a test takes a fixture by name. C0116: the test names say what holds.
+# pylint: disable=W0621,C0116
 """A pipeline lets go of its gene models and chains when it is dropped.
 
 Each test turns the cyclic garbage collector off: the release comes from
@@ -7,7 +8,7 @@ the last reference, not from a collection.
 import copy
 import gc
 import pathlib
-import pickle  # ruff: ignore[suspicious-pickle-import]
+import pickle  # ruff: ignore[suspicious-pickle-import] -- own data only
 from collections.abc import Callable, Iterator
 
 import pytest
