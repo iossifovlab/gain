@@ -119,6 +119,15 @@ class TestRunaway(unittest.TestCase):
         raise MemoryError
 """
 
+XFAIL_PROBE = """\
+import pytest
+
+
+@pytest.mark.xfail
+def test_runs_out_of_memory():
+    raise MemoryError
+"""
+
 ARMED_PROBE = """\
 import resource
 
@@ -967,6 +976,15 @@ def test_a_unittest_method_gets_the_wider_bound_and_the_note(
     # A bound that did not move is an error of the fixture's teardown.
     assert "= 1 failed in" in result.stdout, result.stdout
     assert result.stdout.count(NOTE_START) == 1, result.stdout
+
+
+def test_an_expected_failure_does_not_name_the_guard(tmp_path: Path) -> None:
+    result = _run_inner(tmp_path, XFAIL_PROBE, "--xfail-tb")
+
+    assert "1 xfailed" in result.stdout, result.stdout
+    # The text that would carry the note is on show.
+    assert "= XFAILURES =" in result.stdout, result.stdout
+    assert NOTE_START not in result.stdout, result.stdout
 
 
 def test_a_duckdb_runaway_under_xdist_is_reported_and_names_the_guard(
