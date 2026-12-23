@@ -36,6 +36,8 @@ from gain.genomic_resources.repository_factory import (
 )
 from gain.genomic_resources.testing import (
     build_http_test_protocol,
+    build_inmemory_test_repository,
+    convert_to_tab_separated,
     setup_denovo,
     setup_directories,
     setup_tabix,
@@ -1927,3 +1929,51 @@ def test_coerce_info_value_nan_float_fits() -> None:
 
     assert fits is True
     assert math.isnan(converted)
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_drops_old_string_value_when_new_one_is_missing(
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    grr = build_inmemory_test_repository({
+        "fragments": {
+            "genomic_resource.yaml": textwrap.dedent("""
+                type: fragment_score
+                table:
+                  filename: data.mem
+                scores:
+                - id: collection
+                  name: collection
+                  type: str
+            """),
+            "data.mem": convert_to_tab_separated("""
+                chrom  pos_begin  pos_end  collection
+                1      10         20       SSC
+            """),
+        },
+    })
+    pipeline = build_annotation_pipeline(
+        [{"fragment_score": {
+            "resource_id": "fragments", "attributes": ["count"]}}],
+        grr, work_dir=tmp_path)
+    in_file = tmp_path / "in.vcf"
+    setup_vcf(in_file, textwrap.dedent("""
+        ##fileformat=VCFv4.2
+        ##INFO=<ID=count,Number=A,Type=String,Description="Old count">
+        ##contig=<ID=1>
+        ##contig=<ID=9>
+        #CHROM POS ID REF ALT QUAL FILTER INFO
+        1      15  .  C   T   .    .      count=7
+        9      15  .  C   T   .    .      count=7
+    """))
+    out_file = tmp_path / "out.vcf"
+
+    annotate_vcf(
+        str(in_file), pipeline, str(out_file),
+        _build_annotate_vcf_args(batch_size=batch_size))
+
+    with pysam.VariantFile(str(out_file)) as vcf_file:
+        result = [
+            (rec.chrom, rec.info.get("count")) for rec in vcf_file.fetch()]
+    assert result == [("1", ("1",)), ("9", None)]

@@ -379,15 +379,19 @@ class _VCFWriter(Filter):
         attributes: Sequence[Attribute],
         buffers: list[list],
     ) -> None:
-        # If the all values for a given attribute are
+        # If all the values for a given attribute are
         # empty (i.e. - "."), then that attribute has no
-        # values to be written and will be skipped in the output
+        # values to be written and will be absent from the output.
+        # A value that the input carried under that name is dropped,
+        # otherwise it would pass for a result of this annotation.
         has_value = {
             attr.name: len(list(filter(lambda x: x != ".", buffers[idx])))
             for idx, attr in enumerate(attributes)
         }
         for buff, attribute in zip(buffers, attributes, strict=True):
             if not has_value[attribute.name]:
+                if attribute.name in vcf_var.info:
+                    del vcf_var.info[attribute.name]
                 continue
             vcf_var.info[attribute.name] = buff
 
