@@ -123,14 +123,14 @@ class _VCFSource(Source):
 
         return exc_type is None
 
-    def _read_multi_value(self, key: str, variant: VariantRecord) -> Any:
-        """Return the tuple of a ``Number=.`` field; ``None`` if missing."""
+    def _read_value(self, key: str, variant: VariantRecord) -> Any:
+        """Return the value of a field; warn and return ``None`` on failure."""
         # The output record keeps the bytes of a value that is not UTF-8,
         # so such a value does not stop the annotation.  pysam raises
         # ``UnicodeDecodeError`` for it, but a plain ``ValueError`` when
         # the value is a single byte.
         try:
-            value = variant.info[key]
+            return variant.info[key]
         except ValueError:
             if key not in self._unreadable_warned:
                 self._unreadable_warned.add(key)
@@ -140,6 +140,10 @@ class _VCFSource(Source):
                     "unreadable values of this field are not reported",
                     key, variant.chrom, variant.pos)
             return None
+
+    def _read_multi_value(self, key: str, variant: VariantRecord) -> Any:
+        """Return the tuple of a ``Number=.`` field; ``None`` if missing."""
+        value = self._read_value(key, variant)
         # pysam gives a missing value as one item: ``None`` for a number
         # and ``"."`` for a string.  A field that has only its key gives
         # an empty tuple.
@@ -148,14 +152,18 @@ class _VCFSource(Source):
     def _convert_info(self, alt_idx: int, variant: VariantRecord) -> dict:
         result = {}
         for k in variant.info:
-            if self.info[k].number == "A":
-                result[k] = variant.info[k][alt_idx]
-            elif self.info[k].number == "1":
+            number = self.info[k].number
+            if number == "G":
+                # pysam rejects each ``Number=G`` field with a ``ValueError``.
+                # The value is not unreadable, so the error must propagate.
                 result[k] = variant.info[k]
-            elif self.info[k].number == ".":
+            elif number == "A":
+                values = self._read_value(k, variant)
+                result[k] = None if values is None else values[alt_idx]
+            elif number == ".":
                 result[k] = self._read_multi_value(k, variant)
             else:
-                result[k] = variant.info[k]
+                result[k] = self._read_value(k, variant)
         return result
 
     def _convert(
