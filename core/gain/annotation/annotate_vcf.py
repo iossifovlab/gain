@@ -123,6 +123,28 @@ class _VCFSource(Source):
 
         return exc_type is None
 
+    def _read_multi_value(self, key: str, variant: VariantRecord) -> Any:
+        """Return the tuple of a ``Number=.`` field; ``None`` if missing."""
+        # The output record keeps the bytes of a value that is not UTF-8,
+        # so such a value does not stop the annotation.  pysam raises
+        # ``UnicodeDecodeError`` for it, but a plain ``ValueError`` when
+        # the value is a single byte.
+        try:
+            value = variant.info[key]
+        except ValueError:
+            if key not in self._unreadable_warned:
+                self._unreadable_warned.add(key)
+                logger.warning(
+                    "cannot read the value of INFO field %s at "
+                    "%s:%s; annotators get a missing value; further "
+                    "unreadable values of this field are not reported",
+                    key, variant.chrom, variant.pos)
+            return None
+        # pysam gives a missing value as one item: ``None`` for a number
+        # and ``"."`` for a string.  A field that has only its key gives
+        # an empty tuple.
+        return None if value in {(), (None,), (".",)} else value
+
     def _convert_info(self, alt_idx: int, variant: VariantRecord) -> dict:
         result = {}
         for k in variant.info:
@@ -131,25 +153,7 @@ class _VCFSource(Source):
             elif self.info[k].number == "1":
                 result[k] = variant.info[k]
             elif self.info[k].number == ".":
-                # The output record keeps the bytes of a value that is not
-                # UTF-8, so such a value does not stop the annotation.
-                # pysam raises ``UnicodeDecodeError`` for such a value, but a
-                # plain ``ValueError`` when the value is a single byte.
-                try:
-                    value = variant.info[k]
-                except ValueError:
-                    value = None
-                    if k not in self._unreadable_warned:
-                        self._unreadable_warned.add(k)
-                        logger.warning(
-                            "cannot read the value of INFO field %s at "
-                            "%s:%s; annotators get a missing value; further "
-                            "unreadable values of this field are not reported",
-                            k, variant.chrom, variant.pos)
-                # pysam gives a missing value as one item: ``None`` for a
-                # number and ``"."`` for a string. A field that has only its
-                # key gives an empty tuple.
-                result[k] = None if value in {(), (None,), (".",)} else value
+                result[k] = self._read_multi_value(k, variant)
             else:
                 result[k] = variant.info[k]
         return result
