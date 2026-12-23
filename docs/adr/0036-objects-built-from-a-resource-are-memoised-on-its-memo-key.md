@@ -8,6 +8,8 @@ resources collided in the resource memo, which put the config into
 `get_memo_key()`); [gain#857](https://github.com/iossifovlab/gain/issues/857)
 and [gain#1059](https://github.com/iossifovlab/gain/issues/1059) (the two
 resource-keyed caches that deliberately do not follow this rule);
+[gain#2655](https://github.com/iossifovlab/gain/issues/2655) (weak references for
+liftover chains and gene models);
 [ADR 0006](0006-resource-value-identity.md)
 
 ## Context
@@ -39,8 +41,10 @@ it, and in the amendment to ADR 0006 — never in one place.
 ## Decision
 
 **An object built from a resource is memoised on `get_memo_key()`** — the
-resource's full id, its repository url and its canonical config — under a
-strong reference that is never evicted. The config is in the key because a
+resource's full id, its repository url and its canonical config. The reference
+is strong and never evicted for gene scores and gene set collections, and weak
+for liftover chains and gene models (see "Weak references for liftover chains
+and gene models"). The config is in the key because a
 resource at the repository root takes its whole meaning from it (gain#912); the
 repository url is in it so that one resource reached through two repositories
 is built once per repository. The key is finer than value identity
@@ -53,12 +57,54 @@ key" for both. It lives in `gain.genomic_resources.memo`, beside the private
 canonicalisation it wraps.
 
 **The check → build → store sequence and its lock exist once**, in
-`gain.genomic_resources.memo.Memo`. All six memos are `Memo` instances. The
-build runs under the memo's lock, so two callers racing on one key build it once
-and receive the same object; a hit returns the stored object itself (`is`).
+`gain.genomic_resources.memo.Memo`. All six memos are `Memo` instances, three of
+them of its subclass `WeakMemo`. The build runs under the memo's lock, so two
+callers racing on one key build it once and receive the same object; a hit
+returns the stored object itself (`is`). A `WeakMemo` makes that promise only
+while the program holds the object.
 Each memo now owns its own lock — the resource and file memos of one module no
 longer share one — which serialises less and changes nothing observable, since
 no builder calls back into either memo.
+
+### Weak references for liftover chains and gene models
+
+**Amended in gain#2655.** The chain memo (`_INMEMORY_CACHE`) and the two
+gene-models memos (`_RESOURCE_CACHE`, `_FILE_CACHE`) are `WeakMemo` instances.
+An entry stays while code outside the memo holds the object, and goes when the
+last user drops it. The next build call builds the object again.
+
+The reason is size. One loaded gene-models resource adds from 112 MiB (MANE 1.5)
+to 2659 MiB (GENCODE 49 comprehensive ALL) to the process. A chain without a
+block table adds from 39 to 483 MiB. A web backend that once opened a pipeline
+kept these objects until it stopped, also after the pipeline left its cache.
+
+Reference counts must release the object, with no run of the cyclic garbage
+collector. Three references had to change for that:
+
+- `Annotator.pipeline` is weak. A pipeline holds its annotators, so a strong
+  reference back made a cycle.
+- `GeneModelsImpl.get_statistics` caches on the instance. An `lru_cache` on the
+  method belongs to the class and kept each instance with its gene models.
+- `LRUPipelineCache.put_pipeline` holds a replaced pipeline until the new build
+  under the same id ends, also when that build fails. A `Future` keeps its done
+  callbacks, so the callback holds only a list, which it empties.
+
+The alternatives, and why each lost:
+
+- *A count of users.* It needs a paired acquire and release in every annotator
+  and command-line tool. One missed release keeps the object forever.
+- *A size limit with LRU eviction.* The eviction of an object in use frees
+  nothing, and the next build makes a second copy of up to 2.7 GB.
+- *Annotators cleared in `close()`, in place of a weak `Annotator.pipeline`.* A
+  web request can still read attributes of a closed pipeline.
+- *`gc.collect()` after each close.* A full collection stops every thread of the
+  backend while it walks the heap.
+- *No hold in the pipeline cache.* Each edit of a temporary pipeline forces a
+  new build, which could then load the same gene models again. That load took
+  from 3 to 47 s.
+
+The removal of a dead entry does not take the memo's lock. An object can die on
+the thread that holds the lock, and the lock is not reentrant.
 
 ### Two deliberate exceptions
 
@@ -78,16 +124,15 @@ this rule's scope.
 
 ### Why it was scoped this way
 
-The rule existed already; this records it, and consolidates the code that
-follows it, without changing what any memo holds or for how long. Eviction, a
-size bound and weak references were each left out on purpose: the memos have
-always been strong and unbounded, callers rely on a repeat call returning the
-same object, and changing that is a behavioural decision of its own. `Memo`
-makes any of them a one-place change when someone makes that decision.
+The rule existed already; the original record consolidated the code that follows
+it, without changing what any memo held or for how long. Eviction, a size bound
+and weak references were each left out on purpose, as a behavioural decision of
+its own. gain#2655 made that decision for chains and gene models only. The gene
+score and gene set memos stay strong and unbounded.
 
 The tests keep reaching the memos by their module names (`_FILE_CACHE`,
 `_RESOURCE_CACHE`) through `Memo.clear()` and `len()`, and the gene-models test
-conftest patches a fresh `Memo` over each. A memo that captured its storage at
+conftest patches a fresh `WeakMemo` over each. A memo that captured its storage at
 construction would have let a patched-in attribute go unnoticed while the tests
 still passed; the factories therefore look the module attribute up at every
 call. Each of the three isolation fixtures was checked by disabling it and
@@ -101,6 +146,19 @@ watching a test go red.
 - A builder passed to `Memo.get_or_build` must not call back into the same memo:
   the lock is not reentrant, exactly as the hand-written blocks were not.
 - A builder that raises stores nothing, as before.
-- The memos still never evict. A long-lived process that builds from many
-  distinct resources or files holds every result; that is unchanged, and is now
-  visible in one class rather than six blocks.
+- The gene score and gene set memos never evict. A long-lived process that builds
+  from many distinct resources or files holds every result.
+- A caller that drops a chain or gene models and builds them again pays for a
+  second load, and receives a new object that is not loaded or open. Annotation
+  does not pay: a pipeline holds its objects while it is open.
+- An annotator does not keep its pipeline alive. `Annotator.pipeline` is `None`
+  after the last holder of the pipeline drops it.
+- A new strong reference cycle through an annotator, or a class-level cache of
+  one, brings the retention back. The release tests turn the garbage collector
+  off to catch it.
+- The first pipeline of a process can wait for one garbage collection. Its build
+  imports the annotator plugins, and the first import of `matplotlib` leaves
+  exceptions in a cycle that holds the frames of the build. The web backend
+  imports `matplotlib` at start, before it builds a pipeline.
+- A release does not return all memory to the system. After the last reference
+  to the 2659 MiB resource, 368 MiB stayed in the process.

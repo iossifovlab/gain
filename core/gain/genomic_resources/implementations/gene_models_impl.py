@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from dataclasses import asdict, dataclass
-from functools import lru_cache
 from typing import Any, ClassVar
 
 import yaml
@@ -84,6 +83,8 @@ class GeneModelsImpl(
     InfoImplementationMixin,
 ):
     """Provides class for gene models."""
+
+    _statistics: GeneModelsStatistics | None
 
     def __init__(self, resource: GenomicResource):
         super().__init__(resource)
@@ -179,13 +180,16 @@ class GeneModelsImpl(
             stats_file.write(gene_models_stats.serialize())
         return gene_models_stats
 
-    @lru_cache(maxsize=64)
     def get_statistics(self) -> GeneModelsStatistics | None:
-        try:
-            with self.resource.proto.open_raw_file(
-                    self.resource,
-                    "statistics/stats.yaml", "rt") as stats_file:
-                return GeneModelsStatistics.deserialize(
-                    stats_file.read())
-        except FileExistsError:
-            return None
+        # Cached on the instance. An ``lru_cache`` on the method belongs to
+        # the class, and it keeps each instance and its gene models.
+        if self._statistics is None:
+            try:
+                with self.resource.proto.open_raw_file(
+                        self.resource,
+                        "statistics/stats.yaml", "rt") as stats_file:
+                    self._statistics = GeneModelsStatistics.deserialize(
+                        stats_file.read())
+            except FileExistsError:
+                return None
+        return self._statistics

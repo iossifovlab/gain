@@ -4,7 +4,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from gain import logging
-from gain.genomic_resources.memo import Memo, config_memo_key
+from gain.genomic_resources.memo import WeakMemo, config_memo_key
 
 if TYPE_CHECKING:
     from gain.genomic_resources.gene_models.gene_models import GeneModels
@@ -15,11 +15,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Both builders return the cached instance: a second call with the same
-# key gets the object an earlier caller may have loaded. Use another path
-# or config, or GeneModels(resource), for a never-loaded model.
-_RESOURCE_CACHE: Memo[tuple[str, str, str], GeneModels] = Memo()
-_FILE_CACHE: Memo[tuple[str, str], GeneModels] = Memo()
+# While the program holds the object of a key, both builders return that
+# same object, which an earlier caller may have loaded. The entry goes with
+# the last reference to the object. Use another path or config, or
+# GeneModels(resource), for a never-loaded model.
+_RESOURCE_CACHE: WeakMemo[tuple[str, str, str], GeneModels] = WeakMemo()
+_FILE_CACHE: WeakMemo[tuple[str, str], GeneModels] = WeakMemo()
 
 
 def _root_relative(path: str) -> str:
@@ -41,7 +42,13 @@ def build_gene_models_from_file(
     gene_mapping_file_name: str | None = None,
     chrom_mapping_file_name: str | None = None,
 ) -> GeneModels:
-    """Load gene models from local filesystem."""
+    """Build the gene models of a file on the local filesystem.
+
+    The returned object may not be loaded. While the program holds the
+    object, calls with the same arguments return the same object, so an
+    earlier caller may have loaded it. A call after the program drops the
+    object builds a new one, which is not loaded.
+    """
     # pylint: disable=import-outside-toplevel
     from gain.genomic_resources.fsspec_protocol import (
         build_local_resource,
@@ -74,8 +81,10 @@ def build_gene_models_from_resource(
 ) -> GeneModels:
     """Build the gene models of a genomic resource.
 
-    The returned object may not be loaded. Calls with the same resource
-    return the same object, so an earlier caller may have loaded it.
+    The returned object may not be loaded. While the program holds the
+    object, calls with the same resource return the same object, so an
+    earlier caller may have loaded it. A call after the program drops the
+    object builds a new one, which is not loaded.
 
     Parameters
     ----------
@@ -114,8 +123,10 @@ def build_gene_models_from_resource_id(
 ) -> GeneModels:
     """Build the gene models of the resource with a given id.
 
-    The returned object may not be loaded. Calls that find the same
-    resource return the same object, so an earlier caller may have loaded it.
+    The returned object may not be loaded. While the program holds the
+    object, calls that find the same resource return the same object, so an
+    earlier caller may have loaded it. A call after the program drops the
+    object builds a new one, which is not loaded.
 
     Parameters
     ----------

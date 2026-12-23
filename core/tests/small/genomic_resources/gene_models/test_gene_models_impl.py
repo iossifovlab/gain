@@ -1,8 +1,10 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613,C0415
+import gc
 import pathlib
 import textwrap
 
 import pytest
+from gain.genomic_resources.gene_models import gene_models_factory
 from gain.genomic_resources.implementations.gene_models_impl import (
     GeneModelsImpl,
     GeneModelsStatistics,
@@ -60,6 +62,32 @@ chr19  HAVANA  UTR          408362  408401  .  -  .  gene_id||"ENSG00000183186.7
 
     task_graph_run(graph)
     assert gene_models_impl.get_statistics() is not None
+
+
+@pytest.mark.usefixtures("clean_gene_models_cache")
+def test_cached_statistics_do_not_keep_the_gene_models() -> None:
+    res = build_inmemory_test_resource(
+        content={
+            "genomic_resource.yaml":
+                "{type: gene_models, filename: genes.txt, format: refflat}",
+            "genes.txt": convert_to_tab_separated(REFFLAT_CONTENT),
+        })
+    impl = GeneModelsImpl(res)
+    graph = TaskGraph()
+    graph.add_tasks(impl.create_statistics_build_tasks())
+    task_graph_run(graph)
+    del graph
+
+    statistics = impl.get_statistics()
+    returned_again = impl.get_statistics() is statistics
+    entries_while_held = len(gene_models_factory._RESOURCE_CACHE)
+    del impl
+    gc.collect()
+
+    assert statistics is not None
+    assert returned_again
+    assert entries_while_held == 1
+    assert len(gene_models_factory._RESOURCE_CACHE) == 0
 
 
 def test_gene_models_impl_files_property() -> None:

@@ -25,7 +25,7 @@ If you already have a ``GenomicResource`` object, use :func:`~gain.genomic_resou
     resource = repo.get_resource("liftover/hg19_to_hg38")
     chain = grr.build_liftover_chain_from_resource(resource)
 
-Both builder functions are available through ``gain.grr``. GAIn reuses the same ``LiftoverChain`` object when a resource is requested more than once, so the returned object may already be open.
+Both builder functions are available through ``gain.grr``. While the program holds a ``LiftoverChain`` object, GAIn returns that same object each time the resource is requested, so the returned object may already be open. After the program drops its last reference to the object, the next call builds a new one, which must be opened again.
 
 Opening and closing a liftover chain
 ------------------------------------

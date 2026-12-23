@@ -1,0 +1,124 @@
+# pylint: disable=W0621,C0114,C0116,W0212
+"""A pipeline lets go of its gene models and chains when it is dropped.
+
+Each test turns the cyclic garbage collector off: the release comes from
+the last reference, not from a collection.
+"""
+import gc
+import pathlib
+from collections.abc import Callable, Iterator
+
+import pytest
+from gain.annotation.annotation_factory import load_pipeline_from_yaml
+from gain.annotation.annotation_pipeline import AnnotationPipeline
+from gain.genomic_resources import liftover_chain
+from gain.genomic_resources.gene_models import gene_models_factory
+from gain.genomic_resources.memo import Memo
+from gain.genomic_resources.repository import GenomicResourceRepo
+from gain.genomic_resources.testing.builders import a_grr
+from gain.genomic_resources.testing.gene_models_builder import a_gene_models
+from gain.genomic_resources.testing.liftover_chain_builder import (
+    a_liftover_chain,
+)
+from gain.genomic_resources.testing.reference_genome_builder import (
+    a_reference_genome,
+)
+
+OpenPipeline = Callable[[str], AnnotationPipeline]
+
+
+@pytest.fixture
+def no_cyclic_gc() -> Iterator[None]:
+    """Collect the garbage of earlier tests, then turn the collector off."""
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
+
+
+@pytest.fixture
+def grr(tmp_path: pathlib.Path) -> GenomicResourceRepo:
+    genome = a_reference_genome().with_chromosome("chr1", "ACGT" * 50)
+    return a_grr() \
+        .with_resource("genome", genome) \
+        .with_resource("genes", a_gene_models()) \
+        .with_resource("chain", a_liftover_chain()) \
+        .build_repo(tmp_path / "grr")
+
+
+@pytest.fixture
+def open_pipeline(
+    grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+) -> OpenPipeline:
+    def build(config: str) -> AnnotationPipeline:
+        return load_pipeline_from_yaml(
+            config, grr, work_dir=tmp_path / "work").open()
+    return build
+
+
+@pytest.mark.usefixtures("no_cyclic_gc")
+@pytest.mark.parametrize("config, attribute, memo", [
+    pytest.param(
+        "- effect_annotator: {gene_models: genes, genome: genome}",
+        "gene_models", gene_models_factory._RESOURCE_CACHE,
+        id="effect_annotator"),
+    pytest.param(
+        "- simple_effect_annotator: {gene_models: genes}",
+        "gene_models", gene_models_factory._RESOURCE_CACHE,
+        id="simple_effect_annotator"),
+    pytest.param(
+        "- liftover_annotator: "
+        "{chain: chain, source_genome: genome, target_genome: genome}",
+        "chain", liftover_chain._INMEMORY_CACHE,
+        id="liftover_annotator"),
+])
+def test_the_last_dropped_pipeline_releases_the_shared_object(
+    open_pipeline: OpenPipeline, config: str, attribute: str, memo: Memo,
+) -> None:
+    before = len(memo)
+
+    first, second = open_pipeline(config), open_pipeline(config)
+    shared = getattr(first.annotators[0], attribute) \
+        is getattr(second.annotators[0], attribute)
+    both_open = len(memo) - before
+    first.close()
+    del first
+    one_open = len(memo) - before
+    second.close()
+    del second
+    none_open = len(memo) - before
+
+    assert shared
+    assert (both_open, one_open, none_open) == (1, 1, 0)
+
+
+@pytest.mark.usefixtures("no_cyclic_gc")
+def test_an_annotator_outlives_its_pipeline_without_holding_it(
+    open_pipeline: OpenPipeline,
+) -> None:
+    pipeline = open_pipeline("- simple_effect_annotator: {gene_models: genes}")
+    annotator = pipeline.annotators[0]
+    held_by_the_test = annotator.pipeline is pipeline
+
+    pipeline.close()
+    del pipeline
+
+    assert held_by_the_test
+    assert annotator.pipeline is None
+
+
+def test_the_pipeline_of_an_annotator_can_be_replaced_and_removed(
+    open_pipeline: OpenPipeline,
+) -> None:
+    config = "- simple_effect_annotator: {gene_models: genes}"
+    first, second = open_pipeline(config), open_pipeline(config)
+    annotator = first.annotators[0]
+
+    annotator.pipeline = second
+    replaced = annotator.pipeline is second
+    annotator.pipeline = None
+
+    assert replaced
+    assert annotator.pipeline is None

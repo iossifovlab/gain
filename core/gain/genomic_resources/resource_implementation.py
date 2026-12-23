@@ -795,9 +795,9 @@ class _ConfigValidatorCache:
     This is not the convention the four ``get_memo_key()`` memos use
     (``gene_scores``, ``gene_set``, ``gene_models_factory``,
     ``liftover_chain``), and deliberately: those memoize an object built
-    *from* a resource, under a strong string key that never evicts, whereas
-    what is memoized here is the normalization of a config passed as an
-    argument -- which callers do supply independently of the resource.
+    *from* a resource, under a string key, whereas what is memoized here is
+    the normalization of a config passed as an argument -- which callers do
+    supply independently of the resource.
     """
 
     def __init__(self) -> None:

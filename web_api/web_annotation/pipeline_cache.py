@@ -5,7 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import CancelledError, Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock, RLock
 from types import TracebackType
@@ -467,11 +467,15 @@ class LoadingDetails:
 
     ``dropped`` is set once the entry leaves the cache. Its build may still
     be running; from then on it reports nothing.
+
+    ``replaced`` holds the builds that this entry replaced under the same
+    id. It is emptied when the build of this entry ends.
     """
     config_hash: int
     pipeline_id: str
     future: Future[ThreadSafePipeline]
     dropped: threading.Event
+    replaced: list[Future[ThreadSafePipeline]] = field(default_factory=list)
 
     def __hash__(self) -> int:
         return hash(self.pipeline_id)
@@ -680,6 +684,11 @@ class LRUPipelineCache:
         it announces the outcome of that entry's build if it has finished,
         and nothing while it is still in flight.
 
+        A put that replaces the pipeline of a cached id closes the old
+        pipeline at once, but holds a reference to it until the new build
+        ends, also when that build fails. The new build then reuses the
+        gene models and the liftover chains that both configs name.
+
         The callbacks are one-shot; nothing replays a status to a
         subscriber that missed it.
         """
@@ -691,6 +700,7 @@ class LRUPipelineCache:
         same_config = False
         same_config_future: Future[ThreadSafePipeline] | None = None
         detached: list[tuple[LoadingDetails, Callable | None]] = []
+        replaced: list[Future[ThreadSafePipeline]] = []
         with self._cache_lock:
             if pipeline_id in self._cache:
                 details = self._cache[pipeline_id]
@@ -709,6 +719,9 @@ class LRUPipelineCache:
                     same_config = True
                     same_config_future = details.future
                 else:
+                    # Copied before the detach: it cancels a queued build,
+                    # and the end of that build empties its own list.
+                    replaced = [details.future, *details.replaced]
                     detached.append(self._detach_pipeline_locked(pipeline_id))
 
             if not same_config:
@@ -746,7 +759,12 @@ class LRUPipelineCache:
                     config_hash=pipeline_config_hash,
                     future=pipeline_future,
                     dropped=dropped,
+                    replaced=replaced,
                 )
+                # The future keeps this callback after the build ends, so
+                # the callback holds only the list, which it empties.
+                pipeline_future.add_done_callback(
+                    lambda _built: replaced.clear())
 
                 self._pipeline_callbacks[pipeline_id] = delete_callback
                 self._cache[pipeline_id] = loading_details

@@ -4,16 +4,23 @@ Gene models, gene scores, gene set collections and liftover chains are
 expensive to build and are shared by every caller in a process. Each
 factory keeps one memo; a resource-built object is keyed on
 ``GenomicResource.get_memo_key()``, a file-built one on the file name and
-``config_memo_key()`` of the synthetic config it builds. The rule, and the
-two resource-keyed caches that deliberately do not follow it, are recorded
-in ADR 0036 (``docs/adr/``).
+``config_memo_key()`` of the synthetic config it builds.
+
+The memos of gene scores and gene set collections are a ``Memo``, which
+keeps each object for the life of the process. The memo of liftover chains
+and the two memos of gene models are a ``WeakMemo``: these objects take
+hundreds of MiB each, so a ``WeakMemo`` keeps one only while the program
+holds it. The rule, the reasons, and the two resource-keyed caches that
+deliberately do not follow it are recorded in ADR 0036 (``docs/adr/``).
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable, Mapping, MutableMapping
+from contextlib import suppress
 from operator import itemgetter
 from threading import Lock
 from typing import Any
+from weakref import WeakValueDictionary
 
 
 def _canonical_config(value: Any) -> Any:
@@ -62,12 +69,16 @@ class Memo[K: Hashable, V]:
     same object; a builder must therefore not call back into the same
     memo. The memo never evicts on its own: objects are held by strong
     reference until ``clear`` drops them all, or ``discard`` drops the
-    ones whose key a predicate accepts.
+    ones whose key a predicate accepts. ``WeakMemo`` is the variant that
+    holds its objects by weak reference.
     """
 
     def __init__(self) -> None:
-        self._built: dict[K, V] = {}
+        self._built: MutableMapping[K, V] = {}
         self._lock = Lock()
+
+    def _keys(self) -> list[K]:
+        return list(self._built)
 
     def get_or_build(self, key: K, build: Callable[[], V]) -> V:
         """Return the object memoised under ``key``, building it if absent.
@@ -75,7 +86,9 @@ class Memo[K: Hashable, V]:
         A builder that raises leaves nothing stored under ``key``.
         """
         with self._lock:
-            if key in self._built:
+            # One lookup, not a test and then a lookup: an entry of a
+            # WeakMemo can go between the two.
+            with suppress(KeyError):
                 return self._built[key]
             built = build()
             self._built[key] = built
@@ -95,10 +108,37 @@ class Memo[K: Hashable, V]:
             The number of objects dropped.
         """
         with self._lock:
-            keys = [key for key in self._built if doomed(key)]
-            for key in keys:
-                del self._built[key]
-            return len(keys)
+            dropped = 0
+            for key in [key for key in self._keys() if doomed(key)]:
+                # The entry of a WeakMemo can go after its key was listed.
+                with suppress(KeyError):
+                    del self._built[key]
+                    dropped += 1
+            return dropped
 
     def __len__(self) -> int:
         return len(self._built)
+
+
+class WeakMemo[K: Hashable, V](Memo[K, V]):
+    """A ``Memo`` that keeps an object only while the program holds it.
+
+    The memo holds its objects by weak reference. While any caller holds
+    an object, each ``get_or_build`` of its key returns that same object.
+    The entry goes when the last reference outside the memo goes, and the
+    next ``get_or_build`` builds the object again. ``V`` must support weak
+    references.
+
+    The removal of a dead entry does not take the memo's lock. An object
+    can die on the thread that holds the lock, for example inside a
+    builder, and the lock is not reentrant.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._built: WeakValueDictionary[K, V] = WeakValueDictionary()
+
+    def _keys(self) -> list[K]:
+        # ``valuerefs`` copies the entries in one step. An iteration over
+        # the keys can raise when an object dies on another thread.
+        return [ref.key for ref in self._built.valuerefs()]

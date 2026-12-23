@@ -4,15 +4,22 @@
 ``config_memo_key`` is the one spelling of "config -> memo key": both
 ``GenomicResource.get_memo_key()`` and the two ``build_*_from_file``
 factories use it (gain#938). ``Memo`` owns the check -> build -> store
-sequence and the lock around it for all six memos.
+sequence and the lock around it for all six memos. ``WeakMemo`` is the
+variant that lets go of an object with its last user (gain#2655).
 """
+import contextlib
 import datetime
+import gc
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import pytest
-from gain.genomic_resources.memo import Memo, config_memo_key
+from gain.genomic_resources.memo import Memo, WeakMemo, config_memo_key
+
+
+class Built:
+    """An object that a weak reference can point at."""
 
 
 def test_config_memo_key_accepts_a_config_json_cannot_spell() -> None:
@@ -39,27 +46,30 @@ def test_config_memo_key_ignores_the_order_keys_were_written_in() -> None:
     assert one_way == other_way
 
 
-def test_two_threads_racing_on_one_key_build_once() -> None:
+@pytest.mark.parametrize("memo_type", [Memo, WeakMemo])
+def test_two_threads_racing_on_one_key_build_once(
+    memo_type: type[Memo],
+) -> None:
     """The build runs under the memo's lock, so a racer waits for it.
 
     The first build does not return until the second thread is calling
     into the memo, and then lingers a little; were the build outside the
     lock, the second thread would start a build of its own meanwhile.
     """
-    memo: Memo[str, object] = Memo()
-    builds: list[object] = []
+    memo: Memo[str, Built] = memo_type()
+    builds: list[Built] = []
     first_build_started = threading.Event()
     second_caller_entering = threading.Event()
 
-    def build() -> object:
-        built = object()
+    def build() -> Built:
+        built = Built()
         builds.append(built)
         first_build_started.set()
         second_caller_entering.wait(timeout=5.0)
         time.sleep(0.2)
         return built
 
-    results: list[object] = []
+    results: list[Built] = []
 
     def first_call() -> None:
         results.append(memo.get_or_build("key", build))
@@ -81,11 +91,14 @@ def test_two_threads_racing_on_one_key_build_once() -> None:
     assert results[0] is results[1] is builds[0]
 
 
-def test_a_builder_that_raises_stores_nothing_and_a_retry_builds() -> None:
-    memo: Memo[str, object] = Memo()
-    built = object()
+@pytest.mark.parametrize("memo_type", [Memo, WeakMemo])
+def test_a_builder_that_raises_stores_nothing_and_a_retry_builds(
+    memo_type: type[Memo],
+) -> None:
+    memo: Memo[str, Built] = memo_type()
+    built = Built()
 
-    def raising_build() -> object:
+    def raising_build() -> Built:
         raise RuntimeError("build failed")
 
     with pytest.raises(RuntimeError, match="build failed"):
@@ -115,3 +128,106 @@ def test_discard_drops_only_the_keys_the_predicate_accepts() -> None:
     for key in ("keep-a", "keep-c", "drop-b", "drop-d"):
         memo.get_or_build(key, builder(key))
     assert built == ["drop-b", "drop-d"]
+
+
+@contextlib.contextmanager
+def no_cyclic_gc() -> Iterator[None]:
+    """Turn the cyclic garbage collector off for the block."""
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
+
+
+def test_a_weak_memo_returns_a_held_object_again() -> None:
+    memo: WeakMemo[str, Built] = WeakMemo()
+
+    held = memo.get_or_build("key", Built)
+
+    assert memo.get_or_build("key", Built) is held
+    assert len(memo) == 1
+
+
+def test_a_weak_memo_builds_a_dropped_object_again() -> None:
+    memo: WeakMemo[str, Built] = WeakMemo()
+    builds: list[str] = []
+
+    def build() -> Built:
+        builds.append("key")
+        return Built()
+
+    with no_cyclic_gc():
+        held = memo.get_or_build("key", build)
+        del held
+        entries_after_the_drop = len(memo)
+        rebuilt = memo.get_or_build("key", build)
+
+    assert entries_after_the_drop == 0
+    assert isinstance(rebuilt, Built)
+    assert builds == ["key", "key"]
+
+
+def test_a_weak_memo_clears_held_objects() -> None:
+    memo: WeakMemo[str, Built] = WeakMemo()
+    held = [memo.get_or_build(key, Built) for key in ("a", "b")]
+
+    memo.clear()
+
+    assert len(memo) == 0
+    assert memo.get_or_build("a", Built) is not held[0]
+
+
+def test_a_weak_memo_discards_only_the_keys_the_predicate_accepts() -> None:
+    memo: WeakMemo[str, Built] = WeakMemo()
+    keys = ("keep-a", "drop-b", "keep-c", "drop-d")
+    held = {key: memo.get_or_build(key, Built) for key in keys}
+
+    dropped = memo.discard(lambda key: key.startswith("drop-"))
+
+    assert dropped == 2
+    assert len(memo) == 2
+    again = {key: memo.get_or_build(key, Built) for key in keys}
+    assert [key for key in keys if again[key] is held[key]] == [
+        "keep-a", "keep-c"]
+
+
+def test_a_discard_survives_an_entry_that_goes_while_it_walks() -> None:
+    """The predicate drops an object whose key it has already accepted."""
+    memo: WeakMemo[str, Built] = WeakMemo()
+    keys = ("drop-a", "keep-b", "drop-c")
+    held = {key: memo.get_or_build(key, Built) for key in keys}
+
+    def doomed(key: str) -> bool:
+        if key == "drop-c":
+            del held["drop-a"]
+        return key.startswith("drop-")
+
+    with no_cyclic_gc():
+        dropped = memo.discard(doomed)
+
+    assert dropped == 1
+    assert len(memo) == 1
+    assert memo.get_or_build("keep-b", Built) is held["keep-b"]
+
+
+def test_a_builder_may_drop_the_last_reference_to_another_object() -> None:
+    """The object dies on the thread that holds the memo's lock."""
+    memo: WeakMemo[str, Built] = WeakMemo()
+    held = {"old": memo.get_or_build("old", Built)}
+
+    def build() -> Built:
+        del held["old"]
+        return Built()
+
+    def build_new() -> None:
+        held["new"] = memo.get_or_build("new", build)
+
+    builder = threading.Thread(target=build_new, daemon=True)
+    with no_cyclic_gc():
+        builder.start()
+        builder.join(timeout=5.0)
+
+    assert not builder.is_alive()
+    assert list(held) == ["new"]
+    assert len(memo) == 1
