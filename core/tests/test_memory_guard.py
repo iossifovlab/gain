@@ -11,12 +11,16 @@ running a genuinely runaway test in a subprocess.
 See ``docs/adr/0028-a-test-may-not-grow-the-heap-past-its-own-budget.md``.
 """
 import os
+import re
 import resource
 import subprocess
 import sys
+import traceback
 import types
+from collections.abc import Callable, Generator
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from tests import memory_guard
@@ -43,6 +47,9 @@ _RUNAWAY_LOOP = f"""\
         {RUNAWAY_ALLOCATION}
 """
 
+# How the note in the report of a failure begins; one per note.
+NOTE_START = "tests.memory_guard limits RLIMIT_DATA"
+
 RUNAWAY_TEST = "def test_allocates_without_bound():\n" + _RUNAWAY_LOOP + """\
 
 
@@ -57,6 +64,37 @@ def test_an_ordinary_test_after_it_still_passes():
 # leaves none, which is the case the guard's own recovery has to survive.
 NO_HEADROOM_RUNAWAY_TEST = RUNAWAY_TEST.replace(
     "bytearray(16 * 1024 * 1024)", "bytearray(64 * 1024)")
+
+# The same heap with no headroom, but the error that surfaces is DuckDB's. It is
+# raised outside the ``except`` block, so no ``MemoryError`` is in its context.
+# A stub, because importing the real module maps more than the whole budget on
+# a machine with many cores.
+DUCKDB_RUNAWAY_TEST = """\
+import sys
+import types
+
+
+class OutOfMemoryException(Exception):
+    pass
+
+
+sys.modules["duckdb"] = types.ModuleType("duckdb")
+sys.modules["duckdb"].OutOfMemoryException = OutOfMemoryException
+
+
+def test_duckdb_runs_out_of_memory():
+    chunks = []
+    try:
+        while True:
+            chunks.append(bytearray(64 * 1024))
+    except MemoryError:
+        pass
+    raise OutOfMemoryException("Allocation failure")
+
+
+def test_an_ordinary_test_after_it_still_passes():
+    assert sum(range(1000)) == 499500
+"""
 
 ARMED_PROBE = """\
 import resource
@@ -389,23 +427,134 @@ def test_a_refused_setrlimit_does_not_take_the_run_down(
     assert memory_guard.armed_limit() is None
 
 
-def _run_away() -> None:
-    """Raise a ``MemoryError`` from a frame with something in it to release."""
+def _run_away(error: Exception) -> None:
+    """Raise ``error`` from a frame with something in it to release."""
     hoard = bytearray(1)
-    raise MemoryError(len(hoard))
+    assert hoard
+    raise error
 
 
-def _memory_error_call() -> pytest.CallInfo[None]:
-    return pytest.CallInfo.from_call(_run_away, when="call")
+def _as_the_cause(error: Exception) -> None:
+    try:
+        _run_away(error)
+    except Exception as exc:
+        raise ValueError("wrapped") from exc
 
 
-def _deepest_frame(call: pytest.CallInfo[None]) -> types.FrameType:
-    assert call.excinfo is not None
-    return call.excinfo.traceback[-1].frame.raw
+def _as_the_context(error: Exception) -> None:
+    try:
+        _run_away(error)
+    except Exception:  # ruff: ignore[blind-except]
+        raise ValueError("wrapped")  # ruff: ignore[raise-without-from-inside-except]
 
 
-def test_a_memory_error_widens_our_own_bound_by_a_budget(
-    monkeypatch: pytest.MonkeyPatch,
+def _failed_call(
+    error: Exception,
+    surface: Callable[[Exception], None] = _run_away,
+) -> pytest.CallInfo[None]:
+    return pytest.CallInfo.from_call(lambda: surface(error), when="call")
+
+
+def _start_report(
+    call: pytest.CallInfo[None],
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Run the report hook up to where pytest builds the report."""
+    hook = memory_guard.pytest_runtest_makereport(call)
+    next(hook)
+    return hook
+
+
+def _report_text(call: pytest.CallInfo[None], item: pytest.Item) -> str:
+    """Return the failure text of the report that ``call`` ends up with."""
+    hook = _start_report(call)
+    with pytest.raises(StopIteration) as finished:
+        hook.send(pytest.TestReport.from_item_and_call(item, call))
+    report: pytest.TestReport = finished.value.value
+    return report.longreprtext
+
+
+def _frame_that_raised(error: Exception) -> types.FrameType:
+    """Return the frame of ``_run_away``, however ``error`` surfaced."""
+    *_, (frame, _lineno) = traceback.walk_tb(error.__traceback__)
+    return frame
+
+
+# Factories, not instances: a shared exception would carry the traceback, and
+# with it the frames, of one test into the next.
+each_error_of_the_limit = pytest.mark.parametrize("make_error", [
+    pytest.param(MemoryError, id="memory-error"),
+    pytest.param(
+        lambda: duckdb.OutOfMemoryException("Allocation failure"),
+        id="duckdb-out-of-memory"),
+    pytest.param(
+        lambda: RuntimeError("can't start new thread"), id="no-new-thread"),
+])
+
+each_way_to_surface = pytest.mark.parametrize("surface", [
+    pytest.param(_run_away, id="itself"),
+    pytest.param(_as_the_cause, id="cause"),
+    pytest.param(_as_the_context, id="context"),
+])
+
+each_ordinary_error = pytest.mark.parametrize("make_error", [
+    pytest.param(lambda: ValueError("not a memory error"), id="value-error"),
+    pytest.param(
+        lambda: RuntimeError("another message"), id="other-runtime-error"),
+])
+
+
+class _ArmedGuard:
+    """The guard under a budget of 100 bytes, and rlimits that only it sees.
+
+    ``/proc`` reads as missing by default, and ``read_at`` records the bound
+    at the time of each read.
+    """
+
+    BUDGET = 100
+    BOUND = 5100
+
+    def __init__(self) -> None:
+        self.data_limit = self.BOUND
+        self.stack_limit = 8 * (1 << 20)
+        self.read_at: list[int] = []
+
+    def getrlimit(self, which: int) -> tuple[int, int]:
+        soft = {
+            resource.RLIMIT_DATA: self.data_limit,
+            resource.RLIMIT_STACK: self.stack_limit,
+        }[which]
+        return soft, resource.RLIM_INFINITY
+
+    def setrlimit(self, which: int, limits: tuple[int, int]) -> None:
+        assert which == resource.RLIMIT_DATA
+        self.data_limit = limits[0]
+
+    def refuse_to_open(self, *_args: object, **_kwargs: object) -> None:
+        self.read_at.append(self.data_limit)
+        raise OSError("no /proc here")
+
+
+@pytest.fixture
+def armed_guard(monkeypatch: pytest.MonkeyPatch) -> _ArmedGuard:
+    guard = _ArmedGuard()
+    monkeypatch.setattr(memory_guard, "budget_bytes", lambda: guard.BUDGET)
+    monkeypatch.setattr(memory_guard.resource, "getrlimit", guard.getrlimit)
+    monkeypatch.setattr(memory_guard.resource, "setrlimit", guard.setrlimit)
+    monkeypatch.setattr(
+        memory_guard, "open", guard.refuse_to_open, raising=False)
+    monkeypatch.setattr(
+        memory_guard, "_ARMED", {"baseline": 5000, "limit": guard.BOUND})
+    # The guard exports each bound that it sets; keep these fake ones here.
+    monkeypatch.setenv(memory_guard.OWNED_ENV_VAR, str(guard.BOUND))
+    return guard
+
+
+@each_way_to_surface
+@each_error_of_the_limit
+def test_an_error_of_the_limit_widens_our_own_bound_by_a_budget(
+    armed_guard: _ArmedGuard,
+    make_error: Callable[[], Exception],
+    surface: Callable[[Exception], None],
 ) -> None:
     """The ceiling moves *before* the report is built, and without a read.
 
@@ -415,80 +564,119 @@ def test_a_memory_error_widens_our_own_bound_by_a_budget(
     (#1449). So the widening must not measure; it adds a budget to the bound
     it already knows.
     """
-    calls: list[tuple[int, int]] = []
-    monkeypatch.setattr(memory_guard, "budget_bytes", lambda: 100)
-    monkeypatch.setattr(
-        memory_guard, "read_vm_data_bytes",
-        lambda: pytest.fail("the widening must not read /proc"))
-    monkeypatch.setattr(
-        memory_guard.resource,
-        "getrlimit",
-        lambda _res: (5100, resource.RLIM_INFINITY))
-    monkeypatch.setattr(
-        memory_guard.resource,
-        "setrlimit",
-        lambda _res, limits: calls.append(limits))
-    monkeypatch.setattr(
-        memory_guard, "_ARMED", {"baseline": 5000, "limit": 5100})
+    call = _failed_call(make_error(), surface)
 
-    memory_guard.pytest_runtest_makereport(_memory_error_call())
+    _start_report(call)
 
-    assert calls == [(5200, resource.RLIM_INFINITY)]
+    assert armed_guard.data_limit == 5200
     assert memory_guard.armed_limit() == 5200
     assert memory_guard.armed_baseline() == 5100
+    assert not armed_guard.read_at
 
 
 def test_a_memory_error_under_a_foreign_bound_leaves_it_alone(
-    monkeypatch: pytest.MonkeyPatch,
+    armed_guard: _ArmedGuard,
 ) -> None:
-    calls: list[tuple[int, int]] = []
-    monkeypatch.setattr(memory_guard, "budget_bytes", lambda: 100)
-    monkeypatch.setattr(
-        memory_guard.resource,
-        "getrlimit",
-        lambda _res: (1500, resource.RLIM_INFINITY))
-    monkeypatch.setattr(
-        memory_guard.resource,
-        "setrlimit",
-        lambda _res, limits: calls.append(limits))
-    monkeypatch.setattr(
-        memory_guard, "_ARMED", {"baseline": 5000, "limit": 5100})
-    monkeypatch.delenv(memory_guard.OWNED_ENV_VAR, raising=False)
+    armed_guard.data_limit = 1500
 
-    memory_guard.pytest_runtest_makereport(_memory_error_call())
+    _start_report(_failed_call(MemoryError()))
 
-    assert not calls, f"a foreign bound was widened: {calls}"
+    assert armed_guard.data_limit == 1500
 
 
+@each_ordinary_error
 def test_an_ordinary_failure_does_not_touch_the_bound(
-    monkeypatch: pytest.MonkeyPatch,
+    armed_guard: _ArmedGuard,
+    make_error: Callable[[], Exception],
 ) -> None:
-    calls: list[tuple[int, int]] = []
-    monkeypatch.setattr(memory_guard, "budget_bytes", lambda: 100)
-    monkeypatch.setattr(
-        memory_guard.resource,
-        "getrlimit",
-        lambda _res: (5100, resource.RLIM_INFINITY))
-    monkeypatch.setattr(
-        memory_guard.resource,
-        "setrlimit",
-        lambda _res, limits: calls.append(limits))
-    monkeypatch.setattr(
-        memory_guard, "_ARMED", {"baseline": 5000, "limit": 5100})
+    _start_report(_failed_call(make_error()))
 
-    def _raise() -> None:
-        raise ValueError("not a memory error")
-
-    memory_guard.pytest_runtest_makereport(
-        pytest.CallInfo.from_call(_raise, when="call"))
-    memory_guard.pytest_runtest_makereport(
-        pytest.CallInfo.from_call(lambda: None, when="call"))
-
-    assert not calls
+    assert armed_guard.data_limit == armed_guard.BOUND
 
 
-def test_a_memory_error_has_its_frames_locals_released(
+def test_a_passing_phase_does_not_touch_the_bound(
+    armed_guard: _ArmedGuard,
+) -> None:
+    _start_report(pytest.CallInfo.from_call(lambda: None, when="call"))
+
+    assert armed_guard.data_limit == armed_guard.BOUND
+
+
+@each_way_to_surface
+@each_error_of_the_limit
+@pytest.mark.usefixtures("armed_guard")
+def test_the_report_of_an_error_of_the_limit_names_the_guard(
+    request: pytest.FixtureRequest,
+    make_error: Callable[[], Exception],
+    surface: Callable[[Exception], None],
+) -> None:
+    text = _report_text(_failed_call(make_error(), surface), request.node)
+
+    assert text.count(NOTE_START) == 1, text
+
+
+@each_ordinary_error
+@pytest.mark.usefixtures("armed_guard")
+def test_the_report_of_an_ordinary_failure_does_not_name_the_guard(
+    request: pytest.FixtureRequest,
+    make_error: Callable[[], Exception],
+) -> None:
+    text = _report_text(_failed_call(make_error()), request.node)
+
+    assert "memory_guard limits" not in text
+
+
+def test_a_disabled_guard_is_not_named_in_the_report(
+    request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
+    armed_guard: _ArmedGuard,
+) -> None:
+    monkeypatch.setattr(memory_guard, "budget_bytes", lambda: 0)
+
+    text = _report_text(_failed_call(MemoryError()), request.node)
+
+    assert NOTE_START not in text
+    assert armed_guard.data_limit == armed_guard.BOUND
+
+
+@pytest.mark.parametrize("foreign", [1500, resource.RLIM_INFINITY])
+def test_the_report_does_not_blame_the_guard_for_a_foreign_bound(
+    request: pytest.FixtureRequest,
+    armed_guard: _ArmedGuard,
+    foreign: int,
+) -> None:
+    armed_guard.data_limit = foreign
+
+    text = _report_text(_failed_call(MemoryError()), request.node)
+
+    assert NOTE_START not in text
+
+
+@pytest.mark.parametrize(("stack_limit", "stated"), [
+    (8 * (1 << 20), "8 MiB"),
+    (resource.RLIM_INFINITY, "unlimited"),
+])
+def test_the_note_states_the_stack_size_without_a_count_of_threads(
+    request: pytest.FixtureRequest,
+    armed_guard: _ArmedGuard,
+    stack_limit: int,
+    stated: str,
+) -> None:
+    """``/proc`` can be missing; the rest of the note does not need it."""
+    armed_guard.stack_limit = stack_limit
+
+    text = _report_text(_failed_call(MemoryError()), request.node)
+
+    assert f"soft limit of the stack size: {stated}" in text
+    assert "threads of this process" not in text
+
+
+@each_way_to_surface
+@each_error_of_the_limit
+def test_an_error_of_the_limit_has_its_frames_locals_released(
+    monkeypatch: pytest.MonkeyPatch,
+    make_error: Callable[[], Exception],
+    surface: Callable[[Exception], None],
 ) -> None:
     """The traceback survives, source and line still render; the data does not.
 
@@ -496,8 +684,9 @@ def test_a_memory_error_has_its_frames_locals_released(
     trap; the subprocess test reading ``VmRSS`` is what proves the release.
     """
     monkeypatch.setattr(memory_guard, "budget_bytes", lambda: 100)
-    call = _memory_error_call()
-    frame = _deepest_frame(call)
+    error = make_error()
+    call = _failed_call(error, surface)
+    frame = _frame_that_raised(error)
     assert "hoard" in frame.f_locals
 
     memory_guard.pytest_exception_interact(call)
@@ -506,20 +695,18 @@ def test_a_memory_error_has_its_frames_locals_released(
     assert frame.f_code.co_name == "_run_away"
 
 
+@each_ordinary_error
 def test_an_ordinary_failure_keeps_its_frames_locals(
     monkeypatch: pytest.MonkeyPatch,
+    make_error: Callable[[], Exception],
 ) -> None:
     monkeypatch.setattr(memory_guard, "budget_bytes", lambda: 100)
-
-    def _fail() -> None:
-        evidence = "kept"
-        raise ValueError(evidence)
-
-    call = pytest.CallInfo.from_call(_fail, when="call")
+    error = make_error()
+    call = _failed_call(error)
 
     memory_guard.pytest_exception_interact(call)
 
-    assert _deepest_frame(call).f_locals == {"evidence": "kept"}
+    assert "hoard" in _frame_that_raised(error).f_locals
 
 
 def test_a_disabled_guard_releases_nothing(
@@ -527,11 +714,12 @@ def test_a_disabled_guard_releases_nothing(
 ) -> None:
     """``0`` switches the whole plugin off, this half of it included."""
     monkeypatch.setattr(memory_guard, "budget_bytes", lambda: 0)
-    call = _memory_error_call()
+    error = MemoryError()
+    call = _failed_call(error)
 
     memory_guard.pytest_exception_interact(call)
 
-    assert "hoard" in _deepest_frame(call).f_locals
+    assert "hoard" in _frame_that_raised(error).f_locals
 
 
 def test_a_frame_that_refuses_to_be_cleared_is_skipped(
@@ -544,14 +732,14 @@ def test_a_frame_that_refuses_to_be_cleared_is_skipped(
     between the re-raise and the frame that first raised.
     """
     monkeypatch.setattr(memory_guard, "budget_bytes", lambda: 100)
-    with pytest.raises(MemoryError) as caught:
-        _run_away()
-    runaway = caught.value
+    runaway = MemoryError()
+    with pytest.raises(MemoryError):
+        _run_away(runaway)
 
-    def _reraise() -> None:
-        raise runaway
+    def _reraise(error: Exception) -> None:
+        raise error
 
-    call = pytest.CallInfo.from_call(_reraise, when="call")
+    call = _failed_call(runaway, _reraise)
     assert call.excinfo is not None
     assert sys._getframe() in [e.frame.raw for e in call.excinfo.traceback]
 
@@ -559,7 +747,7 @@ def test_a_frame_that_refuses_to_be_cleared_is_skipped(
 
     assert "runaway" in sys._getframe().f_locals
     # The refusal is per frame: the ones past it are still released.
-    assert _deepest_frame(call).f_locals == {}
+    assert _frame_that_raised(runaway).f_locals == {}
 
 
 def test_the_budgeted_limit_is_what_reaches_the_kernel(tmp_path: Path) -> None:
@@ -675,3 +863,81 @@ def test_the_debugger_still_gets_the_runaways_locals_under_pdb(
 
     assert "POST_MORTEM_LOCALS=['chunks']" in output, output
     assert "1 failed, 1 passed" in output, output
+
+
+def _assert_has_the_whole_note(output: str) -> None:
+    assert NOTE_START in output, output
+    assert "can be the cause" in output, output
+    assert "0.25 GiB" in output, output
+    assert "GAIN_PYTEST_MEMORY_LIMIT_GB" in output, output
+    assert "Thread stacks count against" in output, output
+    assert re.search(r"threads of this process: [1-9]\d*\b", output), output
+    assert re.search(
+        r"soft limit of the stack size: ([\d.]+ MiB|unlimited)", output), output
+
+
+@pytest.mark.parametrize("tb_style", ["auto", "line"])
+def test_a_runaways_report_names_the_guard(
+    tmp_path: Path, tb_style: str,
+) -> None:
+    result = _run_inner(tmp_path, RUNAWAY_TEST, f"--tb={tb_style}")
+
+    _assert_has_the_whole_note(result.stdout)
+
+
+def test_a_runaways_report_names_the_guard_under_xdist_and_in_junit(
+    tmp_path: Path,
+) -> None:
+    """The report crosses from the worker, and CI reads the JUnit file."""
+    result = _run_inner(
+        tmp_path, RUNAWAY_TEST,
+        "-p", "xdist", "-n", "1", "--junitxml=report.xml")
+    junit = (tmp_path / "report.xml").read_text(encoding="utf-8")
+
+    _assert_has_the_whole_note(result.stdout)
+    _assert_has_the_whole_note(junit)
+    assert junit.count(NOTE_START) == 1, junit
+
+
+def test_a_duckdb_runaway_under_xdist_is_reported_and_names_the_guard(
+    tmp_path: Path,
+) -> None:
+    """DuckDB's own error needs the recovery that a ``MemoryError`` gets.
+
+    Without it pytest builds the report at the ceiling, and in some runs that
+    fails with an ``INTERNALERROR`` that names no test (#2727).
+    """
+    result = _run_inner(
+        tmp_path, DUCKDB_RUNAWAY_TEST, "-p", "xdist", "-n", "1")
+    output = result.stdout + result.stderr
+
+    assert "INTERNALERROR" not in output, output
+    assert "1 failed, 1 passed" in output, output
+    _assert_has_the_whole_note(output)
+
+
+def test_each_report_of_a_cached_fixture_failure_has_the_note_once(
+    tmp_path: Path,
+) -> None:
+    """pytest raises the same exception object again for the second user."""
+    _run_inner(
+        tmp_path, RELEASED_AFTER_FIXTURE_RUNAWAY_PROBE,
+        "--junitxml=report.xml")
+    junit = (tmp_path / "report.xml").read_text(encoding="utf-8")
+    errors = re.findall(r"<error .*?</error>", junit, re.DOTALL)
+
+    assert [text.count(NOTE_START) for text in errors] == [1, 1], errors
+
+
+def test_importing_the_guard_does_not_import_duckdb() -> None:
+    """The guard loads in every pytest process, and DuckDB maps a lot."""
+    result = subprocess.run(
+        [
+            sys.executable, "-c",
+            "import sys, tests.memory_guard; print('duckdb' in sys.modules)",
+        ],
+        cwd=CORE_DIR, capture_output=True, text=True,
+        timeout=OUTER_TIMEOUT, check=True,
+    )
+
+    assert result.stdout.strip() == "False"
