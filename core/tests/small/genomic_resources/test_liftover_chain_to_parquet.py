@@ -1,0 +1,253 @@
+"""Tests of the command ``liftover_chain_to_parquet``."""
+import gzip
+import importlib.metadata
+import pathlib
+import tomllib
+from collections.abc import Callable
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from gain.genomic_resources.cli import cli_manage
+from gain.genomic_resources.liftover_block_table import BLOCK_TABLE_SCHEMA
+from gain.genomic_resources.liftover_chain_to_parquet import main
+from gain.genomic_resources.testing.builders import a_grr
+from gain.genomic_resources.testing.liftover_chain_builder import (
+    a_liftover_chain,
+)
+
+#: Two chains, out of order on purpose. The blocks of the chain of
+#: ``chr1`` have gaps, and the chain of ``chr2`` is on the ``-`` strand.
+CHAIN_TEXT = """\
+chain 4000 chr2 100 + 0 60 chr2 100 - 10 75 3
+20 10 15
+30
+
+chain 5000 chr1 200 + 10 150 chr1 300 + 20 135 1
+30 10 5
+40 20 0
+40
+"""
+
+#: The rows of the block table of ``CHAIN_TEXT``, worked out by hand.
+CHAIN_ROWS = [
+    ("chr1", 10, 40, "chr1", 20, 50, "+", 5000, "1"),
+    ("chr1", 50, 90, "chr1", 55, 95, "+", 5000, "1"),
+    ("chr1", 110, 150, "chr1", 95, 135, "+", 5000, "1"),
+    ("chr2", 0, 20, "chr2", 70, 90, "-", 4000, "3"),
+    ("chr2", 30, 60, "chr2", 25, 55, "-", 4000, "3"),
+]
+
+#: Three blocks of ``chr1`` that start inside an earlier block.
+OVERLAPPING_CHAIN_TEXT = """\
+chain 5000 chr1 200 + 0 100 chr1 200 + 0 100 1
+100
+
+chain 4000 chr1 200 + 10 60 chr2 200 + 10 60 2
+10 10 10
+10 10 10
+10
+"""
+
+
+def write_gzip(path: pathlib.Path, text: str) -> None:
+    path.write_bytes(gzip.compress(text.encode()))
+
+
+def write_plain(path: pathlib.Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8")
+
+
+def rows_of(table: pa.Table) -> list[tuple]:
+    return [tuple(row.values()) for row in table.to_pylist()]
+
+
+@pytest.mark.parametrize(("filename", "write"), [
+    ("mm39ToHg38.over.chain.gz", write_gzip),
+    ("mm39ToHg38.over.chain", write_plain),
+], ids=["gzip", "plain"])
+def test_the_command_writes_the_block_table_of_a_chain_file(
+    tmp_path: pathlib.Path, filename: str,
+    write: Callable[[pathlib.Path, str], None],
+) -> None:
+    chain = tmp_path / filename
+    write(chain, CHAIN_TEXT)
+    output = tmp_path / "blocks.parquet"
+
+    status = main([str(chain), str(output)])
+
+    assert status == 0
+    parquet = pq.ParquetFile(output)
+    assert parquet.schema_arrow.equals(BLOCK_TABLE_SCHEMA)
+    assert rows_of(parquet.read()) == CHAIN_ROWS
+    group = parquet.metadata.row_group(0)
+    assert {
+        group.column(i).compression for i in range(group.num_columns)
+    } == {"ZSTD"}
+
+
+def test_the_project_declares_the_command() -> None:
+    pyproject = tomllib.loads(
+        (pathlib.Path(__file__).parents[3] / "pyproject.toml").read_text())
+
+    target = pyproject["project"]["scripts"]["liftover_chain_to_parquet"]
+
+    entry_point = importlib.metadata.EntryPoint(
+        "liftover_chain_to_parquet", target, "console_scripts")
+    assert entry_point.load() is main
+
+
+def test_the_command_writes_the_rows_that_the_repair_writes(
+    tmp_path: pathlib.Path,
+) -> None:
+    a_grr().with_resource(
+        "chain", a_liftover_chain().with_chain(CHAIN_TEXT),
+    ).build_repo(tmp_path)
+    cli_manage(["repo-repair", "-R", str(tmp_path), "-j", "1"])
+    output = tmp_path / "blocks.parquet"
+
+    status = main([
+        str(tmp_path / "chain" / "liftover.chain.gz"), str(output)])
+
+    assert status == 0
+    repaired = pq.read_table(
+        tmp_path / "chain" / "statistics" / "blocks.parquet")
+    assert repaired.num_rows == len(CHAIN_ROWS)
+    assert rows_of(pq.read_table(output)) == rows_of(repaired)
+
+
+def test_the_command_refuses_a_chain_with_overlapping_source_blocks(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    chain = tmp_path / "overlaps.chain"
+    write_plain(chain, OVERLAPPING_CHAIN_TEXT)
+    output = tmp_path / "blocks.parquet"
+
+    status = main([str(chain), str(output)])
+
+    assert status != 0
+    assert "overlapping source blocks: 3" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def a_chain(
+    *, header: str = "chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1",
+    blocks: str = "4 1 1\n5",
+) -> bytes:
+    """Return the bytes of a chain file with one chain, valid by default."""
+    return f"{header}\n{blocks}\n".encode()
+
+
+#: The fixed 10 bytes of a gzip header.
+GZIP_HEADER = gzip.compress(b"")[:10]
+
+#: The name and the bytes of each malformed input, and a text that the
+#: error holds. For a bad number the text is the bad line.
+MALFORMED_INPUTS = {
+    "short-header": (
+        "in.chain", a_chain(header="chain 10 chr1 20 + 0 10"),
+        "invalid chain header"),
+    "header-field-not-a-number": (
+        "in.chain",
+        a_chain(header="chain 10 chr1 20 + abc 10 chr1 20 + 0 10 1"),
+        "'chain 10 chr1 20 + abc 10 chr1 20 + 0 10 1'"),
+    "block-field-not-a-number": (
+        "in.chain", a_chain(blocks="4 abc 1\n5"), "'4 abc 1'"),
+    "block-size-over-64-bits": (
+        "in.chain", a_chain(blocks=f"{2 ** 63}"), f"'{2 ** 63}'"),
+    "no-last-block-line": (
+        "in.chain", a_chain(blocks="4 1 1"), "has no last block line"),
+    "truncated-gzip": (
+        "in.chain.gz", gzip.compress(a_chain())[:-10], "ended before"),
+    "no-gzip-content": (
+        "in.chain.gz", a_chain(), "Not a gzipped file"),
+    "corrupt-gzip-data": (
+        "in.chain.gz", GZIP_HEADER + b"\xff" * 32, "decompressing data"),
+    "not-utf-8": (
+        "in.chain", b"#\xff\n" + a_chain(), "utf-8"),
+    "no-chains": ("in.chain", b"#comment\n", "no blocks"),
+    "only-zero-size-blocks": (
+        "in.chain", a_chain(blocks="0 10 10\n0"), "no blocks"),
+    "missing-file": ("in.chain", None, "No such file"),
+}
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "message"),
+    MALFORMED_INPUTS.values(), ids=MALFORMED_INPUTS.keys())
+def test_the_command_refuses_a_malformed_input_with_a_one_line_error(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str],
+    filename: str, content: bytes | None, message: str,
+) -> None:
+    chain = tmp_path / filename
+    if content is not None:
+        chain.write_bytes(content)
+    output = tmp_path / "blocks.parquet"
+
+    status = main([str(chain), str(output)])
+
+    error = capsys.readouterr().err
+    assert status != 0
+    assert error.startswith("liftover_chain_to_parquet: error: ")
+    assert error.count("\n") == 1
+    assert message in error
+    assert not output.exists()
+
+
+def test_a_refused_conversion_keeps_an_existing_output_file(
+    tmp_path: pathlib.Path,
+) -> None:
+    chain = tmp_path / "overlaps.chain"
+    write_plain(chain, OVERLAPPING_CHAIN_TEXT)
+    output = tmp_path / "blocks.parquet"
+    output.write_bytes(b"the table of an earlier run")
+
+    status = main([str(chain), str(output)])
+
+    assert status != 0
+    assert output.read_bytes() == b"the table of an earlier run"
+
+
+def test_a_conversion_overwrites_an_existing_output_file(
+    tmp_path: pathlib.Path,
+) -> None:
+    chain = tmp_path / "in.chain"
+    write_plain(chain, CHAIN_TEXT)
+    output = tmp_path / "blocks.parquet"
+    output.write_bytes(b"x" * 100_000)
+
+    status = main([str(chain), str(output)])
+
+    assert status == 0
+    assert rows_of(pq.read_table(output)) == CHAIN_ROWS
+
+
+def test_an_output_that_cannot_be_written_gives_a_one_line_error(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    chain = tmp_path / "in.chain"
+    write_plain(chain, CHAIN_TEXT)
+
+    status = main([str(chain), str(tmp_path / "missing" / "blocks.parquet")])
+
+    error = capsys.readouterr().err
+    assert status != 0
+    assert "No such file" in error
+    assert error.count("\n") == 1
+
+
+#: A copy of the arguments of the example of the docs page
+#: ``docs/source/cli/liftover_chain_to_parquet.rst``.
+DOCS_EXAMPLE = ["mm39ToHg38.over.chain.gz", "mm39ToHg38.parquet"]
+
+
+def test_the_example_of_the_docs_page_runs(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write_gzip(tmp_path / "mm39ToHg38.over.chain.gz", CHAIN_TEXT)
+
+    status = main(DOCS_EXAMPLE)
+
+    assert status == 0
+    assert rows_of(pq.read_table("mm39ToHg38.parquet")) == CHAIN_ROWS
