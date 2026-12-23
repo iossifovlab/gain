@@ -2,6 +2,8 @@ import { ErrorHandler } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { appConfig } from './app.config';
 import { AppErrorHandler } from './app-error-handler';
+import { NGX_MONACO_EDITOR_CONFIG, NgxMonacoEditorConfig } from 'ngx-monaco-editor-v2';
+import { ignoreErrorsOfTerminatedWorkers } from './monaco-worker-errors';
 
 describe('appConfig', () => {
   it('provides AppErrorHandler as the ErrorHandler', () => {
@@ -26,5 +28,13 @@ describe('appConfig', () => {
     window.dispatchEvent(Object.assign(new Event('unhandledrejection', { cancelable: true }), { reason: reason }));
 
     expect(handleError.mock.calls).toStrictEqual([[reason]]);
+  });
+
+  it('ignores the errors of terminated workers once Monaco loads', () => {
+    TestBed.configureTestingModule({ providers: appConfig.providers });
+
+    const config = TestBed.inject<NgxMonacoEditorConfig>(NGX_MONACO_EDITOR_CONFIG);
+
+    expect(config.onMonacoLoad).toBe(ignoreErrorsOfTerminatedWorkers);
   });
 });
