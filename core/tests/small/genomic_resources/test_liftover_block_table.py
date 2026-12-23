@@ -669,17 +669,17 @@ class UnreadFile(SizedFile):
 @pytest.fixture(params=["locked", "per-thread"])
 def positioned_file(
     request: pytest.FixtureRequest,
-) -> liftover_block_table._PositionedFile:  # pylint: disable=protected-access
+) -> liftover_block_table._PositionedFile:
     """A file of the bytes 0 to 255, in each mode of `_PositionedFile`."""
     data = bytes(range(256))
     if request.param == "locked":
-        return liftover_block_table._PositionedFile(io.BytesIO(data))  # pylint: disable=protected-access
-    return liftover_block_table._PositionedFile(  # pylint: disable=protected-access
+        return liftover_block_table._PositionedFile(io.BytesIO(data))
+    return liftover_block_table._PositionedFile(
         UnreadFile(data), lambda: SizedFile(data))
 
 
 def test_a_duckdb_file_seeks_from_its_position_and_from_the_end(
-    positioned_file: liftover_block_table._PositionedFile,  # pylint: disable=protected-access
+    positioned_file: liftover_block_table._PositionedFile,
 ) -> None:
     file = positioned_file
     other_positions: list[int] = []
@@ -703,7 +703,7 @@ def test_a_duckdb_file_seeks_from_its_position_and_from_the_end(
 
 
 def test_a_duckdb_file_reads_into_a_buffer_at_the_thread_position(
-    positioned_file: liftover_block_table._PositionedFile,  # pylint: disable=protected-access
+    positioned_file: liftover_block_table._PositionedFile,
 ) -> None:
     file = positioned_file
     buffer = bytearray(10)
@@ -720,7 +720,7 @@ def test_a_duckdb_file_reads_into_a_buffer_at_the_thread_position(
     (0, 3), (-1, 0), (-11, 1),
 ])
 def test_a_duckdb_file_refuses_a_bad_seek_and_keeps_the_position(
-    positioned_file: liftover_block_table._PositionedFile,  # pylint: disable=protected-access
+    positioned_file: liftover_block_table._PositionedFile,
     offset: int, whence: int,
 ) -> None:
     file = positioned_file
@@ -739,7 +739,7 @@ def test_the_http_filesystem_of_duckdb_reads_blocks_of_64_kib(
     filesystem = HTTPFileSystem(**options)
     block_size = filesystem.block_size
 
-    duckdb_fs = liftover_block_table._duckdb_filesystem(filesystem)  # pylint: disable=protected-access
+    duckdb_fs = liftover_block_table._duckdb_filesystem(filesystem)
 
     assert duckdb_fs.block_size == 65_536
     assert filesystem.block_size == block_size
@@ -785,7 +785,7 @@ def test_two_threads_read_one_http_duckdb_file_at_the_same_time(
 
     monkeypatch.setattr(
         HTTPFileSystem, "_open", lambda *_args, **_kwargs: WaitingFile(data))
-    filesystem = liftover_block_table._DuckDBHTTPFileSystem()  # pylint: disable=protected-access
+    filesystem = liftover_block_table._DuckDBHTTPFileSystem()
     file = filesystem.open("http://grr.example/blocks.parquet", "rb")
 
     def read_at(position: int) -> None:
@@ -824,11 +824,11 @@ def http_opens(monkeypatch: pytest.MonkeyPatch) -> FakeHttpOpens:
 
 def open_an_http_duckdb_file(
     **kwargs: Any,
-) -> liftover_block_table._PositionedFile:  # pylint: disable=protected-access
-    filesystem = liftover_block_table._DuckDBHTTPFileSystem()  # pylint: disable=protected-access
+) -> liftover_block_table._PositionedFile:
+    filesystem = liftover_block_table._DuckDBHTTPFileSystem()
     file = filesystem.open(
         "http://grr.example/blocks.parquet", "rb", **kwargs)
-    assert isinstance(file, liftover_block_table._PositionedFile)  # pylint: disable=protected-access
+    assert isinstance(file, liftover_block_table._PositionedFile)
     return file
 
 
@@ -881,6 +881,7 @@ def test_a_seek_and_a_readinto_each_open_the_file_of_their_thread(
 class FakeStreamFile(HTTPStreamFile):
     """A fake http file of a server without range reads."""
 
+    # The base ``__init__`` sends a GET request, and this fake has no server.
     def __init__(self, file: io.BytesIO) -> None:  # pylint: disable=super-init-not-called
         self._data = file
 
@@ -928,7 +929,7 @@ def test_the_other_duckdb_files_are_one_file_under_a_lock(
         return wrap(SlowFile(data))
 
     monkeypatch.setattr(filesystem_class, "_open", open_a_fake)
-    duckdb_fs = liftover_block_table._duckdb_filesystem(filesystem_class())  # pylint: disable=protected-access
+    duckdb_fs = liftover_block_table._duckdb_filesystem(filesystem_class())
     file = duckdb_fs.open("/blocks.parquet", "rb")
     reads: dict[int, bytes] = {}
 
@@ -943,6 +944,8 @@ def test_the_other_duckdb_files_are_one_file_under_a_lock(
     assert len(opens) == 1
 
 
+# fsspec leaves ``_rm`` and ``sign`` abstract in `LocalFileSystem` too, and
+# a query that only reads needs neither of them.
 class _RecordingLocalFileSystem(LocalFileSystem):  # pylint: disable=abstract-method
     """A local filesystem that records its opens and its reads.
 
@@ -971,8 +974,9 @@ class _RecordingLocalFileSystem(LocalFileSystem):  # pylint: disable=abstract-me
         return RecordingFile(pathlib.Path(path).read_bytes())
 
 
+# ``_rm`` and ``sign`` stay abstract, as in `_RecordingLocalFileSystem`.
 class _PerThreadLocalFileSystem(  # pylint: disable=abstract-method
-        liftover_block_table._PositionedReads,  # pylint: disable=protected-access
+        liftover_block_table._PositionedReads,
         _RecordingLocalFileSystem):
     """A local filesystem with a file for each thread that reads.
 
