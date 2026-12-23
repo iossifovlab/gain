@@ -868,6 +868,18 @@ def test_an_http_duckdb_file_closes_the_file_of_each_thread_on_exit(
     assert [fake.closed for fake in http_opens.files] == [True] * 3
 
 
+def test_a_closed_http_duckdb_file_opens_no_file_for_a_new_thread(
+    http_opens: FakeHttpOpens,
+) -> None:
+    file = open_an_http_duckdb_file()
+    file.close()
+
+    with pytest.raises(ValueError, match="closed file"):
+        file.read(4)
+
+    assert len(http_opens.calls) == 1
+
+
 def test_a_seek_and_a_readinto_each_open_the_file_of_their_thread(
     http_opens: FakeHttpOpens,
 ) -> None:

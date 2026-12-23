@@ -377,6 +377,8 @@ class _PositionedFile:
         with self._files_lock:
             file = self._files.get(ident)
         if file is None:
+            if self._file.closed:
+                raise ValueError("I/O operation on closed file.")
             file = self._open_file()
             with self._files_lock:
                 self._files[ident] = file
