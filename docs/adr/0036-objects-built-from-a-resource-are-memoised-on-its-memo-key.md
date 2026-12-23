@@ -14,12 +14,13 @@ liftover chains and gene models);
 
 ## Context
 
-Four factories memoise an object they build from a resource for the life of the
-process: `build_gene_models_from_resource`, `build_gene_score_from_resource`,
-`build_gene_set_collection_from_resource` and
-`build_liftover_chain_from_resource`. Two more memoise an object built from a
+Before this record, four factories memoised an object they built from a resource
+for the life of the process: `build_gene_models_from_resource`,
+`build_gene_score_from_resource`, `build_gene_set_collection_from_resource` and
+`build_liftover_chain_from_resource`. Two more memoised an object built from a
 local file through a synthetic resource: `build_gene_models_from_file` and
-`build_gene_set_collection_from_file`.
+`build_gene_set_collection_from_file`. The Decision states the lifetime that each
+memo has now: gain#2655 changed it for liftover chains and gene models.
 
 All six were written by hand, each as a module-level `dict`, a
 `threading.Lock` (shared, in the gene-models and gene-set modules, between the
