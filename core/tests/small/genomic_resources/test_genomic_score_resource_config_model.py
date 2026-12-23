@@ -164,6 +164,17 @@ def _column_key_pairs() -> list[Any]:
     return rows
 
 
+def _null_column_indexes(blocks: tuple[str, ...]) -> list[Any]:
+    """Return a row for each null column index in each of ``blocks``."""
+    return [
+        pytest.param(
+            _with_table(**{block: {key: None}}),
+            id=f"{block}-{key}-null")
+        for block in blocks
+        for key in ("index", "column_index")
+    ]
+
+
 def _single_column_keys() -> list[Any]:
     """Return a valid row for each column key alone, in each place."""
     rows = []
@@ -373,6 +384,7 @@ VALID = [
 #: The configs that each kind refuses.
 REFUSED = [
     *_column_key_pairs(),
+    *_null_column_indexes(COLUMN_BLOCKS),
     *_chrom_mapping_pairs(),
     pytest.param(_with_aggregator("join"), id="aggregator-bare-join"),
     pytest.param(_with_aggregator("count()"), id="aggregator-count-empty"),

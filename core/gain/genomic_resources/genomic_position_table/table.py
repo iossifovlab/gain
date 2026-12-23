@@ -461,21 +461,9 @@ class GenomicPositionTable(abc.ABC):
         key = self.get_column_key(self.POS_BEGIN)
         self.pos_begin_key = key if key is not None else 1
 
+        # pos_end is the pos_begin column by default
         key = self.get_column_key(self.POS_END)
-        if key is not None:
-            self.pos_end_key = key
-        else:
-            # Reachable, though it reads as dead: a null-valued 'index:' /
-            # 'column_index:' (an empty YAML value) is returned AS the key,
-            # so get_column_key can answer None with pos_end named in the
-            # header -- which is the one way past the check above.
-            if self.header and self.POS_END in self.header:
-                # 2 is right only when pos_end is the third column; any
-                # other header reads the wrong column here. The fix is
-                # header.index(POS_END), not deleting this branch.
-                self.pos_end_key = 2
-            else:
-                self.pos_end_key = self.pos_begin_key
+        self.pos_end_key = key if key is not None else self.pos_begin_key
 
         self.ref_key = self.get_column_key(self.REF)
         self.alt_key = self.get_column_key(self.ALT)

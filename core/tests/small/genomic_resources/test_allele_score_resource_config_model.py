@@ -27,6 +27,7 @@ from .test_genomic_score_resource_config_model import (
     A_RESOURCE_ID,
     COLUMN_KEYS,
     _a_score_config,
+    _null_column_indexes,
     _with_score,
     _with_table,
 )
@@ -215,6 +216,7 @@ REFUSED = [
             ("upper-case", "ONE"), ("empty", ""), ("newline", "one\n"))
     ],
     *_allele_column_key_pairs(),
+    *_null_column_indexes(ALLELE_COLUMN_BLOCKS),
     pytest.param(
         _with_score(id="s", index=2, column_name="s"),
         id="score-index-and-column-name"),
