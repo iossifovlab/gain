@@ -227,7 +227,7 @@ def _check_chain_end(header: _ChainHeader, end: int, tend: int) -> None:
     """Refuse a chain whose last block does not end where its header says."""
     if end != header.end or tend != header.tend:
         raise ChainFormatError(
-            f"the blocks of chain {header.chain_id} do not match "
+            f"the blocks of chain {header.chain_id!r} do not match "
             f"its header")
 
 

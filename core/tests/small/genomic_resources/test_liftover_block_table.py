@@ -1211,9 +1211,9 @@ def test_importing_the_grr_facade_loads_no_duckdb() -> None:
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 1\n",
      "invalid block line"),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n9\n",
-     "the blocks of chain 1 do not match its header"),
+     "the blocks of chain '1' do not match its header"),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 12 1\n10\n",
-     "the blocks of chain 1 do not match its header"),
+     "the blocks of chain '1' do not match its header"),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 1 1\n",
      "chain '1' has no last block line"),
     ("chain 10 chr1 abc + 0 10 chr1 20 + 0 10 1\n10\n",
@@ -1235,6 +1235,8 @@ def test_importing_the_grr_facade_loads_no_duckdb() -> None:
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n1_0\n", "'1_0'"),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 \x1b[2K\n5 1 1\n",
      re.escape(r"chain '\x1b[2K' has no last block line")),
+    ("chain 10 chr1 20 + 0 10 chr1 20 + 0 12 \x1b[2K\n10\n",
+     re.escape(r"the blocks of chain '\x1b[2K' do not match its header")),
 ], ids=[
     "header-before-last-block", "block-before-header", "two-field-block",
     "short-source", "short-target", "file-ends-in-a-chain",
@@ -1243,6 +1245,7 @@ def test_importing_the_grr_facade_loads_no_duckdb() -> None:
     "block-end-over-64-bits", "target-block-end-over-64-bits",
     "reverse-target-block-start-under-64-bits",
     "block-size-with-an-underscore", "escape-sequence-in-the-chain-id",
+    "escape-sequence-in-the-id-of-a-short-chain",
 ])
 def test_read_chain_blocks_refuses_a_malformed_chain(
     chain_text: str, message: str,

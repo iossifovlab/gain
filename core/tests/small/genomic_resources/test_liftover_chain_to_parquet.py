@@ -2,7 +2,9 @@
 import errno
 import gzip
 import importlib.metadata
+import os
 import pathlib
+import stat
 import tomllib
 from collections.abc import Callable
 from typing import IO
@@ -265,18 +267,100 @@ def test_the_command_refuses_an_output_that_is_the_input(
     assert chain.read_text() == CHAIN_TEXT
 
 
+@pytest.mark.skipif(
+    os.geteuid() == 0, reason="root writes to a file with mode 0444")
+@pytest.mark.parametrize("output_name", ["table.parquet", "link.parquet"])
+def test_the_command_refuses_a_write_protected_output_file(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str],
+    output_name: str,
+) -> None:
+    chain = tmp_path / "in.chain"
+    write_plain(chain, CHAIN_TEXT)
+    table = tmp_path / "table.parquet"
+    table.write_bytes(b"the table of an earlier run")
+    table.chmod(0o444)
+    (tmp_path / "link.parquet").symlink_to(table)
+    output = tmp_path / output_name
+
+    status = main([str(chain), str(output)])
+
+    error = capsys.readouterr().err
+    assert status != 0
+    assert f"Permission denied: {str(output)!r}" in error
+    assert error.count("\n") == 1
+    assert table.read_bytes() == b"the table of an earlier run"
+
+
 def test_an_output_that_cannot_be_written_gives_a_one_line_error(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
     chain = tmp_path / "in.chain"
     write_plain(chain, CHAIN_TEXT)
 
-    status = main([str(chain), str(tmp_path / "missing" / "blocks.parquet")])
+    output = tmp_path / "missing" / "blocks.parquet"
+
+    status = main([str(chain), str(output)])
 
     error = capsys.readouterr().err
     assert status != 0
-    assert "No such file" in error
+    assert f"No such file or directory: {str(output)!r}" in error
     assert error.count("\n") == 1
+
+
+def test_an_output_that_is_a_symlink_loop_gives_a_one_line_error(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    chain = tmp_path / "in.chain"
+    write_plain(chain, CHAIN_TEXT)
+    output = tmp_path / "loop.parquet"
+    output.symlink_to(output)
+
+    status = main([str(chain), str(output)])
+
+    error = capsys.readouterr().err
+    assert status != 0
+    assert "symbolic links" in error
+    assert error.count("\n") == 1
+
+
+def test_a_conversion_onto_a_symlink_replaces_the_target_and_keeps_its_mode(
+    tmp_path: pathlib.Path,
+) -> None:
+    chain = tmp_path / "in.chain"
+    write_plain(chain, CHAIN_TEXT)
+    target = tmp_path / "table.parquet"
+    target.write_bytes(b"the table of an earlier run")
+    target.chmod(0o640)
+    output = tmp_path / "link.parquet"
+    output.symlink_to(target)
+
+    status = main([str(chain), str(output)])
+
+    assert status == 0
+    assert output.is_symlink()
+    assert rows_of(pq.read_table(target)) == CHAIN_ROWS
+    assert stat.S_IMODE(target.stat().st_mode) == 0o640
+
+
+def test_a_conversion_onto_a_pipe_writes_the_table_to_the_pipe(
+    tmp_path: pathlib.Path,
+) -> None:
+    chain = tmp_path / "in.chain"
+    write_plain(chain, CHAIN_TEXT)
+    output = tmp_path / "pipe"
+    os.mkfifo(output)
+    # The open read end lets the command open the pipe without a wait.
+    # The table is smaller than the buffer of a pipe.
+    reader = os.open(output, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        status = main([str(chain), str(output)])
+        content = os.read(reader, 65536)
+    finally:
+        os.close(reader)
+
+    assert status == 0
+    assert output.is_fifo()
+    assert rows_of(pq.read_table(pa.BufferReader(content))) == CHAIN_ROWS
 
 
 #: A copy of the arguments of the example of the docs page

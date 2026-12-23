@@ -32,8 +32,13 @@ For a refused file, the tool prints a one-line error and exits with a status
 that is not zero. It creates no output file, and it does not change an output
 file that already exists.
 
-The tool also refuses an output file that is the input file. If a write fails, an
-existing output file does not change.
+The tool also refuses an output file that is the input file, and an existing
+output file that is write-protected. If a write fails, an existing output file
+does not change.
+
+The tool writes the table to a temporary directory next to the output file, and
+then replaces the output file. It therefore needs write permission on the
+directory of the output file, also when the output file already exists.
 
 Option reference
 ----------------

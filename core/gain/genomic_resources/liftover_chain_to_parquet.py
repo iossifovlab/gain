@@ -81,13 +81,46 @@ def _check_output_is_not_input(input_name: str, output_name: str) -> None:
         raise shutil.SameFileError("the output is the input file")
 
 
+def _check_file_is_writable(output: pathlib.Path) -> None:
+    """Raise ``OSError`` if the file exists and cannot be written.
+
+    A rename needs no write permission on the file that it replaces, so
+    without this check it replaces a write-protected file.
+    """
+    try:
+        with output.open("r+b"):
+            pass
+    except FileNotFoundError:
+        # A new file. The staging directory shows if it can be created.
+        pass
+
+
+def _make_staging_directory(
+    output: pathlib.Path, filename: str,
+) -> tempfile.TemporaryDirectory[str]:
+    """Create a temporary directory next to the output file.
+
+    The error names ``filename``, which the user gave, and not the
+    random name of the temporary directory.
+    """
+    try:
+        return tempfile.TemporaryDirectory(
+            prefix=".liftover_chain_to_parquet_", dir=output.parent)
+    except OSError as error:
+        raise OSError(
+            error.errno,
+            f"cannot create a file in the directory of the output: "
+            f"{error.strerror}", filename) from error
+
+
 def _write_output(table: pa.Table, filename: str) -> None:
     """Write the block table to a file, and replace the file on success.
 
     The function writes to a temporary directory next to the file, so a
     failed write leaves an existing file as it is. The new file keeps
     the mode of the file that it replaces. A symbolic link stays a link,
-    and the function replaces its target.
+    and the function replaces its target. A write-protected file is
+    refused.
     """
     output = pathlib.Path(filename)
     if output.exists() and not output.is_file():
@@ -96,10 +129,9 @@ def _write_output(table: pa.Table, filename: str) -> None:
         with output.open("wb") as outfile:
             write_block_table(table, outfile)
         return
+    _check_file_is_writable(output)
     output = output.resolve()
-    with tempfile.TemporaryDirectory(
-            prefix=".liftover_chain_to_parquet_", dir=output.parent,
-    ) as staging:
+    with _make_staging_directory(output, filename) as staging:
         staged = pathlib.Path(staging) / output.name
         with staged.open("wb") as outfile:
             write_block_table(table, outfile)
