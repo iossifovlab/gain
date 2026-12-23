@@ -130,9 +130,14 @@ class _VCFSource(Source):
             elif self.info[k].number == "1":
                 result[k] = variant.info[k]
             elif self.info[k].number == ".":
+                # The output record keeps the bytes of a value that is not
+                # UTF-8, so such a value does not stop the annotation.
+                try:
+                    value = variant.info[k]
+                except UnicodeDecodeError:
+                    value = None
                 # pysam gives a missing value as one item: ``None`` for a
                 # number and ``"."`` for a string.
-                value = variant.info[k]
                 result[k] = None if value in {(None,), (".",)} else value
             else:
                 result[k] = variant.info[k]

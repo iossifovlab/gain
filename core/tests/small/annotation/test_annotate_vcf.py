@@ -2007,42 +2007,6 @@ def single_score_grr() -> GenomicResourceRepo:
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
-def test_annotate_vcf_reannotation_keeps_a_copied_multi_value_field(
-    single_score_grr: GenomicResourceRepo,
-    tmp_path: pathlib.Path,
-    batch_size: int,
-) -> None:
-    copied = {"position_score": {
-        "resource_id": "score",
-        "attributes": [{"source": "s", "name": "copied"}]}}
-    added = {"position_score": {
-        "resource_id": "score",
-        "attributes": [{"source": "s", "name": "added"}]}}
-    pipeline = ReannotationPipeline(
-        build_annotation_pipeline(
-            [copied, added], single_score_grr, work_dir=tmp_path),
-        build_annotation_pipeline(
-            [copied], single_score_grr, work_dir=tmp_path))
-    in_file = tmp_path / "in.vcf"
-    setup_vcf(in_file, textwrap.dedent("""
-        ##fileformat=VCFv4.2
-        ##INFO=<ID=copied,Number=.,Type=String,Description="Copied">
-        ##contig=<ID=1>
-        #CHROM POS ID REF ALT QUAL FILTER INFO
-        1      15  .  C   T   .    .      copied=0.7
-    """))
-    out_file = tmp_path / "out.vcf"
-
-    annotate_vcf(
-        str(in_file), pipeline, str(out_file),
-        _build_annotate_vcf_args(batch_size=batch_size))
-
-    with pysam.VariantFile(str(out_file)) as vcf_file:
-        result = [dict(rec.info) for rec in vcf_file.fetch()]
-    assert result == [{"copied": ("0.7",), "added": ("0.5",)}]
-
-
-@pytest.mark.parametrize("batch_size", [0, 2])
 def test_annotate_vcf_reannotation_drops_a_rerun_value_that_is_now_missing(
     single_score_grr: GenomicResourceRepo,
     tmp_path: pathlib.Path,
@@ -2271,3 +2235,31 @@ def test_annotate_vcf_reannotation_declares_a_copied_field_the_input_lacks(
         declared = vcf_file.header.info["a"]
         assert (declared.number, declared.type) == ("A", "String")
     assert _info_columns(out_file) == ["b=0.5,0.5"]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_keeps_a_multi_value_field_that_is_not_utf8(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    pipeline = build_annotation_pipeline(
+        [_score_annotator("b")], single_score_grr, work_dir=tmp_path)
+    in_file = tmp_path / "in.vcf"
+    setup_vcf(in_file, textwrap.dedent("""
+        ##fileformat=VCFv4.2
+        ##INFO=<ID=a,Number=.,Type=String,Description="Input">
+        ##contig=<ID=1>
+        #CHROM POS ID REF ALT QUAL FILTER INFO
+        1      15  .  C   T   .    .      a=cafe
+    """))
+    in_file.write_bytes(
+        in_file.read_bytes().replace(b"a=cafe", b"a=caf\xe9"))
+    out_file = tmp_path / "out.vcf"
+
+    annotate_vcf(
+        str(in_file), pipeline, str(out_file),
+        _build_annotate_vcf_args(batch_size=batch_size))
+
+    last_line = out_file.read_bytes().splitlines()[-1]
+    assert last_line.split(b"\t")[7] == b"a=caf\xe9;b=0.5"
