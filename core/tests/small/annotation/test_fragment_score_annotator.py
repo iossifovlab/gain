@@ -4,7 +4,12 @@ import pathlib
 import textwrap
 
 import pytest
-from gain.annotation.annotatable import Annotatable, Position, Region
+from gain.annotation.annotatable import (
+    Annotatable,
+    Position,
+    Region,
+    VCFAllele,
+)
 from gain.annotation.annotation_config import AnnotationConfigurationError
 
 # VCFAllele
@@ -512,3 +517,66 @@ def test_a_value_that_is_no_fraction_is_refused_by_name(
                     {parameter}: {configured}
                 """),
             grr, work_dir=tmp_path)
+
+
+UNKNOWN_CONTIG_PIPELINE = textwrap.dedent("""
+    - fragment_score:
+        resource_id: fragments
+        attributes:
+        - count
+        - name: collection
+          source: collection
+          aggregator: list
+        - name: affected_status_count
+          source: affected_status
+          aggregator: count
+    """)
+
+
+@pytest.mark.parametrize("annotatable", [
+    pytest.param(VCFAllele("3", 15, "A", "C"), id="vcf-allele"),
+    pytest.param(Region("3", 15, 60), id="region"),
+    pytest.param(Position("3", 15), id="position"),
+])
+def test_an_unknown_contig_gives_none_for_every_attribute(
+    annotatable: Annotatable,
+    grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+) -> None:
+    """``None``, not the ``0`` and ``[]`` of a known but empty region.
+
+    The resource has no data for the contig, and a ``0`` would say that
+    the annotator looked and found no fragment.
+    """
+    pipeline = load_pipeline_from_yaml(
+        UNKNOWN_CONTIG_PIPELINE, grr, work_dir=tmp_path)
+
+    atts = pipeline.annotate(annotatable)
+
+    assert atts == {
+        "count": None,
+        "collection": None,
+        "affected_status_count": None,
+    }
+
+
+def test_an_unknown_contig_does_not_stop_a_batch(
+    grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+) -> None:
+    pipeline = load_pipeline_from_yaml(
+        UNKNOWN_CONTIG_PIPELINE, grr, work_dir=tmp_path)
+
+    known, unknown = pipeline.batch_annotate(
+        [Position("1", 15), Position("3", 15)])
+
+    assert known == {
+        "count": 1,
+        "collection": ["SSC"],
+        "affected_status_count": 1,
+    }
+    assert unknown == {
+        "count": None,
+        "collection": None,
+        "affected_status_count": None,
+    }

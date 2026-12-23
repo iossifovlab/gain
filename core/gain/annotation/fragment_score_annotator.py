@@ -286,6 +286,12 @@ class FragmentScoreAnnotator(AnnotatorBase):
         self, annotatable: Annotatable,
         context: dict[str, Any],  # ruff: ignore[unused-method-argument]
     ) -> AnnotatedValues:
+        # The score refuses a contig it does not have, so the annotator
+        # asks first.  The count is ``None`` too: a ``0`` would say that
+        # the annotator looked and found no fragment.
+        if not self.fragment_score.has_chromosome(annotatable.chromosome):
+            return self._empty_result()
+
         # The SCORE reduces (gain#1124).  What comes back is one value per
         # query and the number of fragments the walk saw, off a single pass
         # that never materialises the fragments -- which is what keeps peak

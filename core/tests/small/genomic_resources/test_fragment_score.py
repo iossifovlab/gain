@@ -279,6 +279,15 @@ def test_fragment_score_bad_chrom(fragments: FragmentScore) -> None:
         score.fetch_fragment_scores("3", 5, 15)
 
 
+def test_fragment_aggregate_read_refuses_an_unknown_contig(
+    fragments: FragmentScore,
+) -> None:
+    """The reducing read refuses the contig as the streaming read does."""
+    with fragments.open() as score, \
+            pytest.raises(ValueError, match="not among the available"):
+        score.get_fragment_scores_overlapping_region_agg("3", 5, 15)
+
+
 def test_fragment_score_unknown_score_id_is_refused_on_the_call(
     fragments: FragmentScore,
 ) -> None:
