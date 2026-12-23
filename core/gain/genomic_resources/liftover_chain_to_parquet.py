@@ -6,7 +6,9 @@ Parquet block table of the module ``liftover_block_table``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gzip
+import os
 import pathlib
 import shutil
 import stat
@@ -87,12 +89,11 @@ def _check_file_is_writable(output: pathlib.Path) -> None:
     A rename needs no write permission on the file that it replaces, so
     without this check it replaces a write-protected file.
     """
-    try:
-        with output.open("r+b"):
-            pass
-    except FileNotFoundError:
-        # A new file. The staging directory shows if it can be created.
-        pass
+    # A missing file is a new file. The staging directory shows if it can
+    # be created.
+    with contextlib.suppress(FileNotFoundError):
+        # Write-only: the file does not have to be readable.
+        os.close(os.open(str(output), os.O_WRONLY))
 
 
 def _make_staging_directory(
