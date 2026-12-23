@@ -102,6 +102,7 @@ class _VCFSource(Source):
             )
             for k, v in self.header.info.items()
         }
+        self._unreadable_warned: set[str] = set()
 
     def __enter__(self) -> _VCFSource:
         self.vcf = VariantFile(self.path, "r")
@@ -122,6 +123,28 @@ class _VCFSource(Source):
 
         return exc_type is None
 
+    def _read_multi_value(self, key: str, variant: VariantRecord) -> Any:
+        """Return the tuple of a ``Number=.`` field; ``None`` if missing."""
+        # The output record keeps the bytes of a value that is not UTF-8,
+        # so such a value does not stop the annotation.  pysam raises
+        # ``UnicodeDecodeError`` for it, but a plain ``ValueError`` when
+        # the value is a single byte.
+        try:
+            value = variant.info[key]
+        except ValueError:
+            if key not in self._unreadable_warned:
+                self._unreadable_warned.add(key)
+                logger.warning(
+                    "cannot read the value of INFO field %s at "
+                    "%s:%s; annotators get a missing value; further "
+                    "unreadable values of this field are not reported",
+                    key, variant.chrom, variant.pos)
+            return None
+        # pysam gives a missing value as one item: ``None`` for a number
+        # and ``"."`` for a string.  A field that has only its key gives
+        # an empty tuple.
+        return None if value in {(), (None,), (".",)} else value
+
     def _convert_info(self, alt_idx: int, variant: VariantRecord) -> dict:
         result = {}
         for k in variant.info:
@@ -130,7 +153,7 @@ class _VCFSource(Source):
             elif self.info[k].number == "1":
                 result[k] = variant.info[k]
             elif self.info[k].number == ".":
-                result[k] = None
+                result[k] = self._read_multi_value(k, variant)
             else:
                 result[k] = variant.info[k]
         return result
@@ -272,9 +295,15 @@ class _VCFWriter(Filter):
         self.output_file: VariantFile
         self.header = self._update_header(
             header, annotation_attributes, attributes_to_delete)
-        self.annotation_attributes = annotation_attributes
+        # The output record already holds the input value of a copied
+        # attribute.  The context has one value for each allele, and that
+        # does not fit every declared ``Number``, so a second write could
+        # only lose or change the input value.
+        self.computed_attributes = [
+            attr for attr in annotation_attributes
+            if attr.name not in copied_attributes
+        ]
         self.attributes_to_delete = attributes_to_delete
-        self.copied_attributes = copied_attributes
         self._overflow_warned: set[str] = set()
 
     @staticmethod
@@ -328,7 +357,6 @@ class _VCFWriter(Filter):
         attributes: Sequence[Attribute],
         attributes_to_delete: Sequence[str],
         overflow_warned: set[str] | None = None,
-        copied_attributes: Collection[str] = (),
     ) -> None:
         if overflow_warned is None:
             overflow_warned = set()
@@ -338,8 +366,7 @@ class _VCFWriter(Filter):
         _VCFWriter._fill_buffers(
             vcf_var, allele_annotations, attributes, buffers,
             overflow_warned)
-        _VCFWriter._write_buffers(
-            vcf_var, attributes, buffers, copied_attributes)
+        _VCFWriter._write_buffers(vcf_var, attributes, buffers)
 
     @staticmethod
     def _delete_attributes(
@@ -382,23 +409,19 @@ class _VCFWriter(Filter):
         vcf_var: VariantRecord,
         attributes: Sequence[Attribute],
         buffers: list[list],
-        copied_attributes: Collection[str],
     ) -> None:
         # If all the values for a given attribute are
         # empty (i.e. - "."), then that attribute has no
         # values to be written.  A value that the input carried under
         # the name of a computed attribute is dropped, otherwise it would
-        # pass for a result of this annotation.  A copied attribute keeps
-        # its input value: the source does not read a ``Number=.`` field,
-        # so an empty buffer does not mean that the value is missing.
+        # pass for a result of this annotation.
         has_value = {
             attr.name: len(list(filter(lambda x: x != ".", buffers[idx])))
             for idx, attr in enumerate(attributes)
         }
         for buff, attribute in zip(buffers, attributes, strict=True):
             if not has_value[attribute.name]:
-                if attribute.name in vcf_var.info \
-                        and attribute.name not in copied_attributes:
+                if attribute.name in vcf_var.info:
                     del vcf_var.info[attribute.name]
                 continue
             vcf_var.info[attribute.name] = buff
@@ -427,10 +450,9 @@ class _VCFWriter(Filter):
         _VCFWriter._update_variant(
             data.source,
             [annotation.context for annotation in data.annotations],
-            self.annotation_attributes,
+            self.computed_attributes,
             self.attributes_to_delete,
             self._overflow_warned,
-            self.copied_attributes,
         )
         self.output_file.write(data.source)
 
