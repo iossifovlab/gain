@@ -506,24 +506,45 @@ def test_a_repair_drops_the_table_when_blocks_start_to_overlap(
     assert not chain.has_block_table()
 
 
-@pytest.mark.parametrize("cached", [False, True], ids=["direct", "cached"])
-def test_a_lookup_after_the_table_is_dropped_raises_the_named_error(
-    tmp_path: pathlib.Path, cached: bool,
-) -> None:
-    root, cache = tmp_path / "grr", tmp_path / "cache"
+def a_chain_whose_table_a_repair_dropped(
+    root: pathlib.Path, cache: pathlib.Path, *, cached: bool,
+) -> LiftoverChain:
+    """Read the block table of a chain, then drop the table in the GRR."""
     a_grr().with_resource("chain", a_liftover_chain()).build_repo(root)
     repair(root)
     chain = build_liftover_chain_from_resource(
         chain_repo(root, cache, cached=cached).get_resource("chain"))
-    assert chain.lookup_coordinate("chr1", 5) is not None
+    assert chain.lookup_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
 
     a_chain_with_overlapping_blocks().realize_into(root / "chain")
     repair(root)
+    assert not (root / "chain" / BLOCK_TABLE).exists()
+    return chain
+
+
+def test_a_lookup_after_the_table_is_dropped_raises_the_named_error(
+    tmp_path: pathlib.Path,
+) -> None:
+    chain = a_chain_whose_table_a_repair_dropped(
+        tmp_path / "grr", tmp_path / "cache", cached=False)
 
     with pytest.raises(MissingBlockTableError, match="<chain>"):
         chain.lookup_coordinate("chr1", 5)
     with pytest.raises(MissingBlockTableError, match="<chain>"):
         chain.lookup_coordinates([("chr1", 5)])
+
+
+def test_a_cached_chain_answers_from_its_copy_after_the_table_is_dropped(
+    tmp_path: pathlib.Path,
+) -> None:
+    # The repair drops the table in the GRR, not the copy in the cache, so
+    # this chain raises no MissingBlockTableError.
+    chain = a_chain_whose_table_a_repair_dropped(
+        tmp_path / "grr", tmp_path / "cache", cached=True)
+
+    assert chain.lookup_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
+    assert chain.lookup_coordinates([("chr1", 5)]) == [
+        ("chr1", 15, "+", 1000)]
 
 
 def a_chain_of_unit_blocks(chrom: str, blocks: int, chain_id: int) -> str:

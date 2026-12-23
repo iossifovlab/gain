@@ -1,5 +1,6 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613
 """Tests for gain.genomic_resources.gene_models.gene_models_factory module."""
+import gc
 import pathlib
 from typing import Any
 from unittest.mock import Mock, patch
@@ -146,6 +147,25 @@ def test_build_from_file_caching(
     # Should be the same object
     assert gene_models1 is gene_models2
     assert len(_FILE_CACHE) == 1
+
+
+def test_dropped_gene_models_of_a_file_leave_the_cache(
+    temp_gene_file: pathlib.Path,
+) -> None:
+    gc.disable()
+    try:
+        held = build_gene_models_from_file(str(temp_gene_file))
+        returned_again = build_gene_models_from_file(
+            str(temp_gene_file)) is held
+        entries_while_held = len(_FILE_CACHE)
+        del held
+        entries_after_the_drop = len(_FILE_CACHE)
+    finally:
+        gc.enable()
+
+    assert returned_again
+    assert entries_while_held == 1
+    assert entries_after_the_drop == 0
 
 
 def test_build_from_file_different_files_different_cache(
@@ -353,10 +373,11 @@ def test_build_from_resource_different_resources_different_cache(
             "genes2.txt": convert_to_tab_separated(REFFLAT_CONTENT),
         })
 
-    build_gene_models_from_resource(res1)
-    build_gene_models_from_resource(res2)
+    gene_models1 = build_gene_models_from_resource(res1)
+    gene_models2 = build_gene_models_from_resource(res2)
 
     # Different resources should create different cache entries
+    assert gene_models1 is not gene_models2
     assert len(_RESOURCE_CACHE) == 2
 
 
@@ -503,10 +524,11 @@ def test_cache_key_includes_filename_and_repo_url(
             "genes2.txt": convert_to_tab_separated(REFFLAT_CONTENT),
         })
 
-    build_gene_models_from_resource(res1)
-    build_gene_models_from_resource(res2)
+    gene_models1 = build_gene_models_from_resource(res1)
+    gene_models2 = build_gene_models_from_resource(res2)
 
     # Different resources create different cache entries
+    assert gene_models1 is not gene_models2
     assert len(_RESOURCE_CACHE) == 2
 
 

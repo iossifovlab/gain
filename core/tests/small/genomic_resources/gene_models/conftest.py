@@ -18,7 +18,7 @@ from gain.genomic_resources.gene_models.gene_models_factory import (
     build_gene_models_from_file,
     build_gene_models_from_resource,
 )
-from gain.genomic_resources.memo import Memo
+from gain.genomic_resources.memo import WeakMemo
 from gain.genomic_resources.testing import build_inmemory_test_resource
 
 
@@ -117,15 +117,15 @@ def clean_gene_models_cache(
 ) -> None:
     """Empty both gene-models caches for this test.
 
-    The factories memoise what they build for the lifetime of the
-    process, so without this a module gets back an instance another test
-    already loaded.
+    The factories memoise what they build while anything holds it, so
+    without this a module can get back an instance that another test
+    loaded and still holds.
     """
     mocker.patch(
         "gain.genomic_resources.gene_models."
         "gene_models_factory._FILE_CACHE",
-        Memo())
+        WeakMemo())
     mocker.patch(
         "gain.genomic_resources.gene_models."
         "gene_models_factory._RESOURCE_CACHE",
-        Memo())
+        WeakMemo())

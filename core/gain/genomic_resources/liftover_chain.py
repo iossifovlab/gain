@@ -15,7 +15,7 @@ from gain.genomic_resources.liftover_block_table import (
     BLOCK_TABLE_FILENAME,
     BlockTableReader,
 )
-from gain.genomic_resources.memo import Memo
+from gain.genomic_resources.memo import WeakMemo
 from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.repository_factory import (
     build_genomic_resource_repository,
@@ -334,7 +334,7 @@ class LiftoverChain(ResourceConfigValidationMixin):
             tpos + 1, strand, score)
 
 
-_INMEMORY_CACHE: Memo[tuple[str, str, str], LiftoverChain] = Memo()
+_INMEMORY_CACHE: WeakMemo[tuple[str, str, str], LiftoverChain] = WeakMemo()
 
 
 def build_liftover_chain_from_resource(
@@ -342,8 +342,10 @@ def build_liftover_chain_from_resource(
 ) -> LiftoverChain:
     """Build the liftover chain of a resource.
 
-    The chain is memoized for each resource. A second call for the same
-    resource returns the same chain, which may already be open.
+    The chain is memoized for each resource while the program holds it. A
+    second call for the same resource then returns the same chain, which
+    may already be open. A call after the program drops the chain builds a
+    new one.
 
     Parameters
     ----------
@@ -390,7 +392,8 @@ def build_liftover_chain_from_resource_id(
     Returns
     -------
     LiftoverChain
-        The memoized chain. It may already be open.
+        The chain, memoized while the program holds it. It may already be
+        open.
 
     Raises
     ------

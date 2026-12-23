@@ -27,7 +27,7 @@ If you already have a ``GenomicResource`` object, you can use :func:`~gain.genom
     resource = repo.get_resource("hg38/gene_models/MANE/1.5")
     genes = grr.build_gene_models_from_resource(resource)
 
-Both builder functions are available through ``gain.grr``. Calls that resolve to the same resource return the same ``GeneModels`` object, which may already have been loaded by another part of the program.
+Both builder functions are available through ``gain.grr``. While the program holds a ``GeneModels`` object, calls that resolve to the same resource return that same object, which may already have been loaded by another part of the program. After the program drops its last reference to the object, the next call builds a new one, which must be loaded again.
 
 Loading gene models
 -------------------

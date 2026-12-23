@@ -6,6 +6,7 @@ import abc
 import itertools
 import sys
 import traceback
+import weakref
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
@@ -288,6 +289,40 @@ class Annotator(abc.ABC):
         self.pipeline = pipeline
         self._info = info
         self._is_open = False
+
+    @property
+    def pipeline(self) -> AnnotationPipeline | None:
+        """The pipeline of this annotator, or ``None``.
+
+        The annotator holds its pipeline by weak reference, so this is
+        ``None`` for an annotator outside a pipeline and also after the
+        program drops the pipeline.
+        """
+        if self._pipeline_ref is None:
+            return None
+        return self._pipeline_ref()
+
+    @pipeline.setter
+    def pipeline(self, pipeline: AnnotationPipeline | None) -> None:
+        # A strong reference makes a cycle with the pipeline's annotators.
+        # The cycle keeps the gene models and chains of a dropped pipeline
+        # in memory until a garbage collection (ADR 0036).
+        self._pipeline_ref = None if pipeline is None \
+            else weakref.ref(pipeline)
+
+    def __getstate__(self) -> dict[str, Any]:
+        # A weak reference does not pickle, and a deep copy shares it. The
+        # state holds the pipeline itself, so a copied pipeline gets
+        # annotators that point at the copy.
+        state = self.__dict__.copy()
+        del state["_pipeline_ref"]
+        state["pipeline"] = self.pipeline
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        state = state.copy()
+        self.pipeline = state.pop("pipeline")
+        self.__dict__.update(state)
 
     def get_info(self) -> AnnotatorInfo:
         """The annotator info this annotator was built from.
