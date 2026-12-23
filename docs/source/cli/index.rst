@@ -69,6 +69,8 @@ Resource utilities
 
     draw_score_histograms
     to_gpf_gene_models_format
+    liftover_chain_to_parquet
 
 * :doc:`draw_score_histograms`: draw the histograms of the scores of a resource.
 * :doc:`to_gpf_gene_models_format`: convert gene models to the GPF format.
+* :doc:`liftover_chain_to_parquet`: convert a UCSC chain file to a Parquet block table.

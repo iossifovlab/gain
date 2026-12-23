@@ -8,6 +8,7 @@ import json
 import logging
 import pathlib
 import random
+import re
 import subprocess
 import sys
 import threading
@@ -1205,19 +1206,49 @@ def test_importing_the_grr_facade_loads_no_duckdb() -> None:
 @pytest.mark.parametrize(("chain_text", "message"), [
     (("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 1 1\n"
       "chain 10 chr1 20 + 10 20 chr1 20 + 10 20 2\n10\n"),
-     "chain 1 has no last block line"),
+     "chain '1' has no last block line"),
     ("10\n", "a block line comes before any chain header"),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 1\n",
      "invalid block line"),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n9\n",
-     "the blocks of chain 1 do not match its header"),
+     "the blocks of chain '1' do not match its header"),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 12 1\n10\n",
-     "the blocks of chain 1 do not match its header"),
+     "the blocks of chain '1' do not match its header"),
     ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 1 1\n",
-     "chain 1 has no last block line"),
+     "chain '1' has no last block line"),
+    ("chain 10 chr1 abc + 0 10 chr1 20 + 0 10 1\n10\n",
+     re.escape("'chain 10 chr1 abc + 0 10 chr1 20 + 0 10 1'")),
+    ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\nabc 1 1\n5\n",
+     "'abc 1 1'"),
+    (f"chain 10 chr1 20 + 0 10 chr1 {2 ** 63} + 0 10 1\n10\n",
+     re.escape(f"'chain 10 chr1 20 + 0 10 chr1 {2 ** 63} + 0 10 1'")),
+    (f"chain {2 ** 63} chr1 20 + 0 10 chr1 20 + 0 10 1\n10\n",
+     re.escape(f"'chain {2 ** 63} chr1 20 + 0 10 chr1 20 + 0 10 1'")),
+    (f"chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 {2 ** 63} 1\n4\n",
+     f"'5 {2 ** 63} 1'"),
+    (f"chain 10 chr1 20 + 9 10 chr1 20 + 0 10 1\n{2 ** 63 - 1}\n",
+     f"'{2 ** 63 - 1}'"),
+    (f"chain 10 chr1 20 + 0 10 chr1 20 + 9 10 1\n{2 ** 63 - 1}\n",
+     f"'{2 ** 63 - 1}'"),
+    (f"chain 10 chr1 20 + 0 10 chr1 0 - {2 ** 63 - 1} 10 1\n10\n",
+     "a block coordinate does not fit in 64 bits: '10'"),
+    ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n1_0\n", "'1_0'"),
+    (f"chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n{'9' * 5000}\n",
+     f"a number does not fit in 64 bits: '{'9' * 5000}'"),
+    ("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 \x1b[2K\n5 1 1\n",
+     re.escape(r"chain '\x1b[2K' has no last block line")),
+    ("chain 10 chr1 20 + 0 10 chr1 20 + 0 12 \x1b[2K\n10\n",
+     re.escape(r"the blocks of chain '\x1b[2K' do not match its header")),
 ], ids=[
     "header-before-last-block", "block-before-header", "two-field-block",
     "short-source", "short-target", "file-ends-in-a-chain",
+    "source-size-not-a-number", "block-size-not-a-number",
+    "target-size-over-64-bits", "score-over-64-bits", "gap-over-64-bits",
+    "block-end-over-64-bits", "target-block-end-over-64-bits",
+    "reverse-target-block-start-under-64-bits",
+    "block-size-with-an-underscore", "block-size-of-5000-digits",
+    "escape-sequence-in-the-chain-id",
+    "escape-sequence-in-the-id-of-a-short-chain",
 ])
 def test_read_chain_blocks_refuses_a_malformed_chain(
     chain_text: str, message: str,

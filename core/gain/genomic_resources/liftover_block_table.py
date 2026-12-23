@@ -4,7 +4,8 @@ The block table is a Parquet file with one row for each aligned block of
 a UCSC chain file (ADR 0051). The repair writes it to
 ``statistics/blocks.parquet`` of the chain resource, and
 `gain.genomic_resources.liftover_chain.LiftoverChain` reads it with
-DuckDB.
+DuckDB. The command ``liftover_chain_to_parquet`` writes the same table
+to a file that the caller names.
 
 A row holds ``chrom, start, end, tchrom, tstart, tend, strand, score,
 chain_id``. ``[start, end)`` is the 0-based half-open source interval.
@@ -15,6 +16,7 @@ forward strand of the target. The rows are sorted by ``chrom, start``.
 from __future__ import annotations
 
 import functools
+import re
 import threading
 from array import array
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -63,6 +65,13 @@ BLOCK_TABLE_COMPRESSION: Final = "zstd"
 #: carries it, so a change of the format rebuilds each table.
 BLOCK_TABLE_FORMAT_VERSION = 1
 
+_INT64_MIN = -2 ** 63
+_INT64_MAX = 2 ** 63 - 1
+
+#: A number of a chain file. ``int()`` alone also accepts other
+#: spellings, for example ``1_0``.
+_NUMBER = re.compile(r"-?[0-9]+")
+
 BLOCK_TABLE_SCHEMA = pa.schema([
     ("chrom", pa.string()),
     ("start", pa.int64()),
@@ -94,6 +103,26 @@ class _ChainHeader:
     chain_id: str | None
 
 
+def _fit_in_64_bits(values: Sequence[int]) -> bool:
+    return min(values) >= _INT64_MIN and max(values) <= _INT64_MAX
+
+
+def _parse_numbers(fields: list[str], numeric: Sequence[str]) -> list[int]:
+    """Parse the ``numeric`` fields of the line that has ``fields``."""
+    if not all(_NUMBER.fullmatch(field) for field in numeric):
+        raise ChainFormatError(
+            f"a field is not a number: {' '.join(fields)!r}")
+    try:
+        numbers = [int(field) for field in numeric]
+    except ValueError:
+        # ``int()`` refuses a number with thousands of digits.
+        numbers = []
+    if not numbers or not _fit_in_64_bits(numbers):
+        raise ChainFormatError(
+            f"a number does not fit in 64 bits: {' '.join(fields)!r}")
+    return numbers
+
+
 def _parse_header(fields: list[str]) -> _ChainHeader:
     line = " ".join(fields)
     if len(fields) not in {12, 13}:
@@ -104,16 +133,20 @@ def _parse_header(fields: list[str]) -> _ChainHeader:
     if fields[9] not in {"+", "-"}:
         raise ChainFormatError(
             f"the target strand of a chain must be + or -: {line!r}")
+    # The table does not hold the source size, but the line is malformed
+    # when the source size is not a number.
+    score, _size, start, end, tsize, tstart, tend = _parse_numbers(
+        fields, [fields[i] for i in (1, 3, 5, 6, 8, 10, 11)])
     return _ChainHeader(
-        score=int(fields[1]),
+        score=score,
         chrom=fields[2],
-        start=int(fields[5]),
-        end=int(fields[6]),
+        start=start,
+        end=end,
         tchrom=fields[7],
-        tsize=int(fields[8]),
+        tsize=tsize,
         strand=fields[9],
-        tstart=int(fields[10]),
-        tend=int(fields[11]),
+        tstart=tstart,
+        tend=tend,
         chain_id=fields[12] if len(fields) == 13 else None,
     )
 
@@ -134,18 +167,27 @@ class _BlockColumns:
 
     def add(
         self, header: _ChainHeader, start: int, tstart: int, size: int,
+        fields: list[str],
     ) -> None:
         """Add one block; ``tstart`` is on the strand of the chain.
+
+        ``fields`` are the fields of the block line, for the error of a
+        coordinate that does not fit in 64 bits.
 
         A block of size zero or less adds no row, as in ``pyliftover``,
         which lifts no position through such a block.
         """
-        if size <= 0:
-            return
         if header.strand == "-":
             forward_tstart = header.tsize - tstart - size
         else:
             forward_tstart = tstart
+        if not _fit_in_64_bits((
+                start, start + size, forward_tstart, forward_tstart + size)):
+            raise ChainFormatError(
+                f"a block coordinate does not fit in 64 bits: "
+                f"{' '.join(fields)!r}")
+        if size <= 0:
+            return
         self.chrom.append(header.chrom)
         self.start.append(start)
         self.end.append(start + size)
@@ -182,7 +224,7 @@ def _check_chain_end(header: _ChainHeader, end: int, tend: int) -> None:
     """Refuse a chain whose last block does not end where its header says."""
     if end != header.end or tend != header.tend:
         raise ChainFormatError(
-            f"the blocks of chain {header.chain_id} do not match "
+            f"the blocks of chain {header.chain_id!r} do not match "
             f"its header")
 
 
@@ -203,8 +245,9 @@ def read_chain_blocks(lines: Iterable[str]) -> pa.Table:
     Raises
     ------
     ChainFormatError
-        If a line of the file does not fit the chain format, or the
-        blocks of a chain do not end where its header says.
+        If a line of the file does not fit the chain format, a number
+        or a block coordinate does not fit in 64 bits, or the blocks of
+        a chain do not end where its header says.
     """
     columns = _BlockColumns()
     header: _ChainHeader | None = None
@@ -213,26 +256,26 @@ def read_chain_blocks(lines: Iterable[str]) -> pa.Table:
         if fields[0] == "chain":
             if header is not None:
                 raise ChainFormatError(
-                    f"chain {header.chain_id} has no last block line")
+                    f"chain {header.chain_id!r} has no last block line")
             header = _parse_header(fields)
             start, tstart = header.start, header.tstart
             continue
         if header is None:
             raise ChainFormatError(
                 f"a block line comes before any chain header: {fields}")
-        size = int(fields[0])
-        columns.add(header, start, tstart, size)
-        if len(fields) == 3:
-            start += size + int(fields[1])
-            tstart += size + int(fields[2])
-            continue
-        if len(fields) != 1:
+        if len(fields) not in {1, 3}:
             raise ChainFormatError(f"invalid block line: {fields}")
+        size, *gaps = _parse_numbers(fields, fields)
+        columns.add(header, start, tstart, size, fields)
+        if gaps:
+            start += size + gaps[0]
+            tstart += size + gaps[1]
+            continue
         _check_chain_end(header, start + size, tstart + size)
         header = None
     if header is not None:
         raise ChainFormatError(
-            f"chain {header.chain_id} has no last block line")
+            f"chain {header.chain_id!r} has no last block line")
     return columns.to_table()
 
 

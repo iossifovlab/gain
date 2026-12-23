@@ -75,6 +75,8 @@ Each lookup gives the same result as ``convert_coordinate()``: the same tuple, t
 
 The repair builds no table for a chain whose source blocks overlap, and logs a warning. A lookup on a chain with no table raises ``MissingBlockTableError`` of the module ``gain.genomic_resources.liftover_block_table``. Such a chain converts only with ``convert_coordinate()``.
 
+The command :doc:`liftover_chain_to_parquet </cli/liftover_chain_to_parquet>` converts a UCSC chain file to a block table outside a repository.
+
 Chromosome naming conventions
 -----------------------------
 
