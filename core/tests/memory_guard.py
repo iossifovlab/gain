@@ -40,7 +40,9 @@ locals are cleared, so the data goes back to the allocator right away instead
 of at the next full collection -- or, for a scoped fixture whose failure
 pytest caches for the rest of its scope, never.  The data of a module that ran
 away at import is in its globals, which no frame owns.  So a full collection
-frees it, before the next re-arm measures (#2798).
+frees it, before the re-arm for the next module's import or the next test
+(#2798).  The re-arm right after the failed import still counts that data; the
+later one replaces its bound.
 
 Registered from ``pytest.ini``'s ``addopts`` (``-p tests.memory_guard``),
 alongside the dask guard.

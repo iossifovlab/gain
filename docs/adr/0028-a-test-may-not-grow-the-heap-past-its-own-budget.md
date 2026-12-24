@@ -261,8 +261,11 @@ silent no-ops — a best-effort guard must not be the thing that takes a run dow
   `frame.clear()` does not free those. Without a release, each such module adds
   one budget of resident memory: with a budget of 0.25 GiB, RSS was 268, 508 and
   748 MiB before modules 2, 3 and 4. The guard therefore runs a full garbage
-  collection before the next re-arm, but only after such a failure. It does not
-  clear the globals, because an object that outlives the import can use them.
+  collection before the re-arm for the next module's import or the next test,
+  but only after such a failure. The re-arm right after the failed import still
+  counts the data of the runaway, and the later re-arm replaces that bound. The
+  guard does not clear the globals, because an object that outlives the import
+  can use them.
   One module that needs more than one budget still fails, for example on a
   host with many more cores
   ([gain#2799](https://github.com/iossifovlab/gain/issues/2799)).
