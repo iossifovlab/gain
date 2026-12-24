@@ -252,10 +252,11 @@ silent no-ops — a best-effort guard must not be the thing that takes a run dow
   failure inside one hook, so code after the `yield` of a wrapper is too late.
   The guard therefore puts the widening in front of `collector.repr_failure()`.
   A module can also fill its budget and catch the `MemoryError` itself. Its
-  collection then succeeds, and nothing widens the bound. The re-arm before
-  the next import can then fail, and an error in that hook ends the session.
-  So the guard catches the `MemoryError` there, widens the bound and measures
-  again.
+  collection then succeeds, and nothing widens the bound. pytest allocates
+  after each import, also after the last one, and an error there ends the
+  session. So the guard also sets the bound again after the import of each
+  module. That re-arm can fail itself. The guard then catches the
+  `MemoryError`, widens the bound and measures again.
   The data of a module that ran away at import is in its globals, and
   `frame.clear()` does not free those. Without a release, each such module adds
   one budget of resident memory: with a budget of 0.25 GiB, RSS was 268, 508 and
@@ -265,8 +266,8 @@ silent no-ops — a best-effort guard must not be the thing that takes a run dow
   One module that needs more than one budget still fails, for example on a
   host with many more cores
   ([gain#2799](https://github.com/iossifovlab/gain/issues/2799)).
-- Re-arming costs one `/proc/self/status` read and one `setrlimit` per test
-  and per test module.
+- Re-arming costs one `/proc/self/status` read and one `setrlimit` per test,
+  and two of each per test module.
   Against ~7900 items it is not visible in the suite's wall time (74s at `-n 5`).
 - Child processes inherit the limit. That is usually right — a runaway in a
   task-graph subprocess is still a runaway — but a test that deliberately shells

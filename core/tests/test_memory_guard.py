@@ -10,6 +10,7 @@ running a genuinely runaway test in a subprocess.
 
 See ``docs/adr/0028-a-test-may-not-grow-the-heap-past-its-own-budget.md``.
 """
+import gc
 import io
 import os
 import re
@@ -243,8 +244,8 @@ NO_HEADROOM_RUNAWAY_MODULE = RUNAWAY_MODULE.replace(
     "bytearray(16 * 1024 * 1024)", "bytearray(16 * 1024)")
 
 # This one swallows its error, so its collection succeeds and nothing widens
-# the bound after it. The chunks are small enough to leave no room for the
-# read of ``/proc`` before the next import.
+# the bound for it. The chunks are small enough to leave no room for the read
+# of ``/proc``, or for what pytest does after the last import.
 SWALLOWED_RUNAWAY_MODULE = """\
 chunks = []
 try:
@@ -1048,18 +1049,24 @@ def test_a_module_that_leaves_no_headroom_still_lets_the_next_one_run(
     assert "1 passed" in output, output
 
 
+@pytest.mark.parametrize("order", [
+    pytest.param(["test_swallows.py", "test_healthy.py"], id="first"),
+    pytest.param(["test_healthy.py", "test_swallows.py"], id="last"),
+])
 @serially_and_under_xdist
-def test_a_module_that_swallows_its_runaway_still_lets_the_next_one_run(
-    tmp_path: Path, mode: list[str],
+def test_a_module_that_swallows_its_runaway_does_not_end_the_session(
+    tmp_path: Path, mode: list[str], order: list[str],
 ) -> None:
-    """The re-arm can fail itself, where no failed import has widened."""
+    """The re-arm can fail itself, where no failed import has widened.
+
+    After the last module no import follows, but pytest still allocates.
+    """
+    bodies = {
+        "test_swallows.py": SWALLOWED_RUNAWAY_MODULE,
+        "test_healthy.py": "def test_passes():\n    pass\n",
+    }
     result = _run_inner_files(
-        tmp_path,
-        {
-            "test_swallows.py": SWALLOWED_RUNAWAY_MODULE,
-            "test_healthy.py": "def test_passes():\n    pass\n",
-        },
-        "--tb=short", *mode)
+        tmp_path, {name: bodies[name] for name in order}, "--tb=short", *mode)
     output = result.stdout + result.stderr
 
     assert result.returncode == 0, output
@@ -1083,24 +1090,40 @@ def test_a_refused_read_before_an_import_does_not_take_the_run_down(
     assert armed_guard.data_limit == 1500
 
 
+@pytest.fixture
+def full_collections() -> Generator[list[None], None, None]:
+    """Record each full collection that code asks for.
+
+    The interpreter's own collections are off, so none of them counts.
+    """
+    seen: list[None] = []
+
+    def record(phase: str, info: dict[str, int]) -> None:
+        if phase == "start" and info["generation"] == 2:
+            seen.append(None)
+
+    was_enabled = gc.isenabled()
+    gc.disable()
+    gc.callbacks.append(record)
+    yield seen
+    gc.callbacks.remove(record)
+    if was_enabled:
+        gc.enable()
+
+
 def test_a_runaway_at_import_costs_one_full_collection(
     request: pytest.FixtureRequest,
     armed_guard: _ArmedGuard,
-    monkeypatch: pytest.MonkeyPatch,
+    full_collections: list[None],
 ) -> None:
     """One before each module and each test would slow the whole suite."""
-    collections: list[None] = []
-    monkeypatch.setattr(memory_guard, "_RUNAWAY_MODULE", {"pending": False})
-    monkeypatch.setattr(
-        memory_guard.gc, "collect", lambda: collections.append(None))
-
     _fail_a_collection(
         lambda: _run_away(MemoryError()), armed_guard, request.session)
-    assert not collections, "collected with no runaway before it"
+    assert not full_collections, "collected with no runaway before it"
 
     memory_guard.pytest_runtest_setup()
     memory_guard.pytest_runtest_setup()
-    assert len(collections) == 1
+    assert len(full_collections) == 1
 
 
 def test_runaways_at_import_do_not_add_up(tmp_path: Path) -> None:

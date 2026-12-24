@@ -158,9 +158,15 @@ def pytest_make_collect_report(
     the reasons in ``pytest_runtest_makereport``.  Here pytest does both
     inside the ``yield``, and ``repr_failure()`` is the first thing it calls
     after the failure.  So the widening goes in front of that method.
+
+    A module that swallows its own runaway has no failure to widen for.  So
+    the bound is set again after the import too: pytest allocates before the
+    next one, and also after the last one.
     """
-    if isinstance(collector, pytest.Module):
-        _arm_before_import()
+    is_module = isinstance(collector, pytest.Module)
+    if is_module:
+        _free_runaway_modules()
+        _arm_in_collection()
     render = collector.repr_failure
 
     def widen_and_render(
@@ -173,7 +179,10 @@ def pytest_make_collect_report(
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(collector, "repr_failure", widen_and_render)
-        return (yield)
+        report = yield
+        if is_module:
+            _arm_in_collection()
+        return report
 
 
 def pytest_runtest_setup() -> None:
@@ -380,15 +389,14 @@ def _free_runaway_modules() -> None:
         gc.collect()
 
 
-def _arm_before_import() -> None:
+def _arm_in_collection() -> None:
     """Re-arm from the collection hook, where an error would end the session.
 
     A module that fills its budget and swallows the ``MemoryError`` is
     collected without a failure.  So nothing has widened the bound, and the
     read of ``/proc`` can fail here.  When it fails again after the widening,
-    the bound is not this guard's, and the import runs under it as it is.
+    the bound is not this guard's, and collection goes on under it as it is.
     """
-    _free_runaway_modules()
     try:
         _arm()
     except MemoryError:
