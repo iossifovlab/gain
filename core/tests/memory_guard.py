@@ -15,7 +15,9 @@ the hang diagnostic in ``pytest.ini`` (ADR 0004): both turn a run that
 destroys its own evidence into a named failing test.
 
 The bound is re-armed before every test at ``VmData_now + budget``, so the
-budget is what one *test* may add rather than an absolute ceiling. See
+budget is what one *test* may add rather than an absolute ceiling.  In
+collection it is re-armed before the import of every test module, so there the
+budget is what one *module* may add (#2798).  See
 ``docs/adr/0028-a-test-may-not-grow-the-heap-past-its-own-budget.md`` for why
 ``RLIMIT_DATA`` and not ``RLIMIT_AS`` or an RSS watchdog, and why a measured
 budget beats a flat number.
@@ -25,7 +27,8 @@ budget, before pytest builds the report (#1449).  The runaway's frame stays
 pinned by the traceback until the next test's call phase, so the process sits
 at the ceiling through the next test's setup -- and the re-arm there has to
 open ``/proc`` before it can raise anything, which is exactly the allocation
-that fails.  Widening from the bound already known needs no read.
+that fails.  Widening from the bound already known needs no read.  A module
+that trips the bound at import gets the same widening, for the next module.
 
 DuckDB's ``OutOfMemoryException`` and Python's refusal to start a thread are
 the same trip under other names, so they get the same treatment.  The report
@@ -48,8 +51,9 @@ from collections.abc import Generator, Iterator
 
 import pytest
 
-#: Budget in GiB that any one test may add to the memory already mapped when
-#: it starts. ``0`` disables the guard entirely.
+#: Budget in GiB that any one test, or the import of any one test module, may
+#: add to the memory already mapped when it starts. ``0`` disables the guard
+#: entirely.
 BUDGET_ENV_VAR = "GAIN_PYTEST_MEMORY_LIMIT_GB"
 
 #: Ownership token, carrying the limit this guard last armed. rlimits are
@@ -124,12 +128,44 @@ def _read_proc_status(field: str) -> str | None:
 
 
 def pytest_configure() -> None:
-    """Arm a first bound covering collection.
+    """Arm a first bound, for what pytest does before it imports a module.
+
+    ``pytest_make_collect_report()`` sets the bound again for each module.
 
     Declared without ``config``: pluggy passes a hook only the arguments its
     signature asks for, and this one needs none.
     """
     _arm()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_make_collect_report(
+    collector: pytest.Collector,
+) -> Generator[None, pytest.CollectReport, pytest.CollectReport]:
+    """Give each test module a budget, and recover from one that trips it.
+
+    pytest imports a module inside the ``yield``, so the bound is set before
+    it.
+
+    A failure has to widen the bound before pytest formats the report, for
+    the reasons in ``pytest_runtest_makereport``.  Here pytest does both
+    inside the ``yield``, and ``repr_failure()`` is the first thing it calls
+    after the failure.  So the widening goes in front of that method.
+    """
+    if isinstance(collector, pytest.Module):
+        _arm()
+    render = collector.repr_failure
+
+    def widen_and_render(
+        excinfo: pytest.ExceptionInfo[BaseException],
+    ) -> object:
+        if _runaway_of(excinfo) is not None:
+            _widen()
+        return render(excinfo)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(collector, "repr_failure", widen_and_render)
+        return (yield)
 
 
 def pytest_runtest_setup() -> None:
@@ -169,11 +205,11 @@ def pytest_runtest_makereport(
     the ``yield``, where pytest's own hook puts it.  So its bound is widened
     after the report, still in time for the next test's setup.
     """
-    widened = _runaway_of(call) is not None
+    widened = _runaway_of(call.excinfo) is not None
     if widened:
         _widen()
     report = yield
-    if _runaway_of(call) is None:
+    if _runaway_of(call.excinfo) is None:
         return report
     if not widened:
         _widen()
@@ -190,21 +226,23 @@ def pytest_exception_interact(call: pytest.CallInfo[object]) -> None:
     and after ``--pdb`` has run its post-mortem on the same frames, which is
     why ``trylast`` and not a wrapper around the report hook (#1451).
     """
-    runaway = _runaway_of(call)
+    runaway = _runaway_of(call.excinfo)
     if runaway is not None:
         _release_frames(runaway)
 
 
-def _runaway_of(call: pytest.CallInfo[object]) -> BaseException | None:
-    """Return the exception a phase tripped the guard with, if it did.
+def _runaway_of(
+    excinfo: pytest.ExceptionInfo[BaseException] | None,
+) -> BaseException | None:
+    """Return the exception that tripped the guard, if one did.
 
     That is one raised from an error that the bound can cause -- as itself or
     as the cause or context of what surfaced -- while the guard is switched on
     at all.
     """
-    if call.excinfo is None or budget_bytes() == 0:
+    if excinfo is None or budget_bytes() == 0:
         return None
-    exc = call.excinfo.value
+    exc = excinfo.value
     if any(_can_come_from_the_bound(e) for e in _exception_chain(exc)):
         return exc
     return None
@@ -326,8 +364,8 @@ def _widen() -> None:
 
     Reading ``/proc/self/status`` is the allocation that fails at the
     ceiling, so this works from the soft limit already armed instead.  The
-    next test's re-arm measures again and settles the ceiling where it
-    would have put it anyway.
+    re-arm for the next test or module measures again and settles the ceiling
+    where it would have put it anyway.
     """
     limits = _own_limits()
     if limits is None:
