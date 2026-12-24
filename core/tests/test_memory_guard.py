@@ -1083,6 +1083,26 @@ def test_a_refused_read_before_an_import_does_not_take_the_run_down(
     assert armed_guard.data_limit == 1500
 
 
+def test_a_runaway_at_import_costs_one_full_collection(
+    request: pytest.FixtureRequest,
+    armed_guard: _ArmedGuard,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One before each module and each test would slow the whole suite."""
+    collections: list[None] = []
+    monkeypatch.setattr(memory_guard, "_RUNAWAY_MODULE", {"pending": False})
+    monkeypatch.setattr(
+        memory_guard.gc, "collect", lambda: collections.append(None))
+
+    _fail_a_collection(
+        lambda: _run_away(MemoryError()), armed_guard, request.session)
+    assert not collections, "collected with no runaway before it"
+
+    memory_guard.pytest_runtest_setup()
+    memory_guard.pytest_runtest_setup()
+    assert len(collections) == 1
+
+
 def test_runaways_at_import_do_not_add_up(tmp_path: Path) -> None:
     """The data of a runaway module is in its globals, not in a frame."""
     result = _run_inner_files(
