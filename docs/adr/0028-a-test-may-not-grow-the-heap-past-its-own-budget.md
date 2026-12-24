@@ -251,6 +251,17 @@ silent no-ops — a best-effort guard must not be the thing that takes a run dow
   names no module in 15 of 15 runs. pytest imports the module and formats the
   failure inside one hook, so code after the `yield` of a wrapper is too late.
   The guard therefore puts the widening in front of `collector.repr_failure()`.
+  A module can also fill its budget and catch the `MemoryError` itself. Its
+  collection then succeeds, and nothing widens the bound. The re-arm before
+  the next import can then fail, and an error in that hook ends the session.
+  So the guard catches the `MemoryError` there, widens the bound and measures
+  again.
+  The data of a module that ran away at import is in its globals, and
+  `frame.clear()` does not free those. Without a release, each such module adds
+  one budget of resident memory: with a budget of 0.25 GiB, RSS was 268, 508 and
+  748 MiB before modules 2, 3 and 4. The guard therefore runs a full garbage
+  collection before the next re-arm, but only after such a failure. It does not
+  clear the globals, because an object that outlives the import can use them.
   One module that needs more than one budget still fails, for example on a
   host with many more cores
   ([gain#2799](https://github.com/iossifovlab/gain/issues/2799)).

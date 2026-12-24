@@ -38,11 +38,15 @@ the bare error reads like a machine short of RAM (#2731).
 Once the report exists the runaway's frames are *released* (#1451): their
 locals are cleared, so the data goes back to the allocator right away instead
 of at the next full collection -- or, for a scoped fixture whose failure
-pytest caches for the rest of its scope, never.
+pytest caches for the rest of its scope, never.  The data of a module that ran
+away at import is in its globals, which no frame owns.  So a full collection
+frees it, before the next re-arm measures (#2798).
 
 Registered from ``pytest.ini``'s ``addopts`` (``-p tests.memory_guard``),
 alongside the dask guard.
 """
+import contextlib
+import gc
 import os
 import resource
 import sys
@@ -77,6 +81,9 @@ _MIB = 1 << 20
 # mis-cased constant), so tests can assert on what was actually armed rather
 # than on the guard merely having run.
 _ARMED: dict[str, int | None] = {"baseline": None, "limit": None}
+
+# Whether a module ran away at import since the last full collection.
+_RUNAWAY_MODULE: dict[str, bool] = {"pending": False}
 
 
 def armed_limit() -> int | None:
@@ -153,7 +160,7 @@ def pytest_make_collect_report(
     after the failure.  So the widening goes in front of that method.
     """
     if isinstance(collector, pytest.Module):
-        _arm()
+        _arm_before_import()
     render = collector.repr_failure
 
     def widen_and_render(
@@ -161,6 +168,7 @@ def pytest_make_collect_report(
     ) -> object:
         if _runaway_of(excinfo) is not None:
             _widen()
+            _RUNAWAY_MODULE["pending"] = True
         return render(excinfo)
 
     with pytest.MonkeyPatch.context() as patch:
@@ -184,6 +192,7 @@ def pytest_runtest_setup() -> None:
     and the shape of the failure being guarded, which was a single test
     growing without bound.
     """
+    _free_runaway_modules()
     _arm()
 
 
@@ -357,6 +366,35 @@ def _release_frames(exc: BaseException) -> None:
             except RuntimeError:
                 continue
             _ = frame.f_locals
+
+
+def _free_runaway_modules() -> None:
+    """Free the globals of the modules that ran away at import, if any did.
+
+    pytest has dropped the failure by now, so only reference cycles hold them.
+    A full collection rather than ``clear()`` on the globals: an object that
+    outlives the failed import may still use them.
+    """
+    if _RUNAWAY_MODULE["pending"]:
+        _RUNAWAY_MODULE["pending"] = False
+        gc.collect()
+
+
+def _arm_before_import() -> None:
+    """Re-arm from the collection hook, where an error would end the session.
+
+    A module that fills its budget and swallows the ``MemoryError`` is
+    collected without a failure.  So nothing has widened the bound, and the
+    read of ``/proc`` can fail here.  When it fails again after the widening,
+    the bound is not this guard's, and the import runs under it as it is.
+    """
+    _free_runaway_modules()
+    try:
+        _arm()
+    except MemoryError:
+        _widen()
+        with contextlib.suppress(MemoryError):
+            _arm()
 
 
 def _widen() -> None:

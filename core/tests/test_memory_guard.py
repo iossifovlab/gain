@@ -242,6 +242,38 @@ while True:
 NO_HEADROOM_RUNAWAY_MODULE = RUNAWAY_MODULE.replace(
     "bytearray(16 * 1024 * 1024)", "bytearray(16 * 1024)")
 
+# This one swallows its error, so its collection succeeds and nothing widens
+# the bound after it. The chunks are small enough to leave no room for the
+# read of ``/proc`` before the next import.
+SWALLOWED_RUNAWAY_MODULE = """\
+chunks = []
+try:
+    while True:
+        chunks.append(bytearray(4000))
+except MemoryError:
+    pass
+
+
+def test_the_module_was_imported():
+    assert chunks
+"""
+
+# Resident memory when each module is imported, and when its test runs.
+RSS_AT_IMPORT_MODULE = """\
+from tests.memory_guard import read_proc_status_bytes
+
+
+def _rss_mb():
+    return read_proc_status_bytes("VmRSS") // (1 << 20)
+
+
+AT_IMPORT = _rss_mb()
+
+
+def test_reports_rss():
+    print(f"RSS={AT_IMPORT},{_rss_mb()}")
+"""
+
 
 def _run_inner(
     tmp_path: Path,
@@ -661,7 +693,9 @@ def _fail_a_collection(
     module = pytest.Module.from_parent(session, path=Path(__file__))
     hook = memory_guard.pytest_make_collect_report(module)
     next(hook)
-    # The read before the import; the tests ask about reads after the failure.
+    # The re-arm reads before the import, and only there. The tests ask about
+    # reads after the failure.
+    assert guard.read_at
     guard.read_at.clear()
     call = pytest.CallInfo.from_call(raise_error, when="collect")
     assert call.excinfo is not None
@@ -1012,6 +1046,63 @@ def test_a_module_that_leaves_no_headroom_still_lets_the_next_one_run(
     assert "ERROR collecting test_fills_the_budget.py" in output, output
     assert "MemoryError" in output, output
     assert "1 passed" in output, output
+
+
+@serially_and_under_xdist
+def test_a_module_that_swallows_its_runaway_still_lets_the_next_one_run(
+    tmp_path: Path, mode: list[str],
+) -> None:
+    """The re-arm can fail itself, where no failed import has widened."""
+    result = _run_inner_files(
+        tmp_path,
+        {
+            "test_swallows.py": SWALLOWED_RUNAWAY_MODULE,
+            "test_healthy.py": "def test_passes():\n    pass\n",
+        },
+        "--tb=short", *mode)
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "2 passed" in output, output
+
+
+def test_a_refused_read_before_an_import_does_not_take_the_run_down(
+    request: pytest.FixtureRequest,
+    armed_guard: _ArmedGuard,
+) -> None:
+    """Under a foreign bound nothing widens, so the read fails for good.
+
+    The import then fails by itself, in a report that names the module.
+    """
+    armed_guard.data_limit = 1500
+    armed_guard.open_error = MemoryError
+    module = pytest.Module.from_parent(request.session, path=Path(__file__))
+
+    next(memory_guard.pytest_make_collect_report(module))
+
+    assert armed_guard.data_limit == 1500
+
+
+def test_runaways_at_import_do_not_add_up(tmp_path: Path) -> None:
+    """The data of a runaway module is in its globals, not in a frame."""
+    result = _run_inner_files(
+        tmp_path,
+        {
+            "test_before.py": RSS_AT_IMPORT_MODULE,
+            "test_runaway_1.py": RUNAWAY_MODULE,
+            "test_runaway_2.py": RUNAWAY_MODULE,
+            "test_between.py": RSS_AT_IMPORT_MODULE,
+            "test_runaway_3.py": RUNAWAY_MODULE,
+        },
+        "--continue-on-collection-errors", "-s")
+    output = result.stdout + result.stderr
+
+    assert "2 passed, 3 errors" in output, output
+    before, *later = [
+        int(mb)
+        for pair in re.findall(r"RSS=(\d+),(\d+)", output) for mb in pair]
+    assert len(later) == 3, output
+    assert max(later) < before + 64, (before, later)
 
 
 def test_a_runaways_memory_is_released_once_it_is_reported(
