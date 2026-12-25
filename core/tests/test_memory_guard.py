@@ -10,6 +10,7 @@ running a genuinely runaway test in a subprocess.
 
 See ``docs/adr/0028-a-test-may-not-grow-the-heap-past-its-own-budget.md``.
 """
+import gc
 import io
 import os
 import re
@@ -223,6 +224,58 @@ class RecordingPdb(pdb.Pdb):
 """ + RUNAWAY_TEST
 
 
+# Three of these are more than one budget, and one is well inside it.
+HOLDS_100_MIB_MODULE = """\
+HELD = bytearray(100 * 1024 * 1024)
+
+
+def test_the_module_was_imported():
+    assert len(HELD) == 100 * 1024 * 1024
+"""
+
+# A runaway at import, and the same one without headroom under the ceiling.
+RUNAWAY_MODULE = f"""\
+chunks = []
+while True:
+    {RUNAWAY_ALLOCATION}
+"""
+
+NO_HEADROOM_RUNAWAY_MODULE = RUNAWAY_MODULE.replace(
+    "bytearray(16 * 1024 * 1024)", "bytearray(16 * 1024)")
+
+# This one swallows its error, so its collection succeeds and nothing widens
+# the bound for it. The chunks are small enough to leave no room for the read
+# of ``/proc``, or for what pytest does after the last import.
+SWALLOWED_RUNAWAY_MODULE = """\
+chunks = []
+try:
+    while True:
+        chunks.append(bytearray(4000))
+except MemoryError:
+    pass
+
+
+def test_the_module_was_imported():
+    assert chunks
+"""
+
+# Resident memory when each module is imported, and when its test runs.
+RSS_AT_IMPORT_MODULE = """\
+from tests.memory_guard import read_proc_status_bytes
+
+
+def _rss_mb():
+    return read_proc_status_bytes("VmRSS") // (1 << 20)
+
+
+AT_IMPORT = _rss_mb()
+
+
+def test_reports_rss():
+    print(f"RSS={AT_IMPORT},{_rss_mb()}")
+"""
+
+
 def _run_inner(
     tmp_path: Path,
     body: str,
@@ -230,7 +283,20 @@ def _run_inner(
     budget_gb: str = INNER_BUDGET_GB,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``body`` as a test file in a child pytest with the guard armed."""
-    (tmp_path / "test_memory_probe.py").write_text(body)
+    return _run_inner_files(
+        tmp_path, {"test_memory_probe.py": body}, *extra_args,
+        budget_gb=budget_gb)
+
+
+def _run_inner_files(
+    tmp_path: Path,
+    bodies: dict[str, str],
+    *extra_args: str,
+    budget_gb: str = INNER_BUDGET_GB,
+) -> subprocess.CompletedProcess[str]:
+    """Run test files, collected in the order given, in one child pytest."""
+    for name, body in bodies.items():
+        (tmp_path / name).write_text(body)
     env = {
         **os.environ,
         "GAIN_PYTEST_MEMORY_LIMIT_GB": budget_gb,
@@ -251,7 +317,7 @@ def _run_inner(
         # the counts becomes a test of the terminal rather than the guard.
         "--color=no",
         *extra_args,
-        "test_memory_probe.py",
+        *bodies,
     ]
     try:
         return subprocess.run(
@@ -529,6 +595,12 @@ each_way_to_surface = pytest.mark.parametrize("surface", [
 ])
 
 
+serially_and_under_xdist = pytest.mark.parametrize("mode", [
+    pytest.param([], id="serial"),
+    pytest.param(["-p", "xdist", "-n", "2"], id="xdist"),
+])
+
+
 class _UnprintableError(RuntimeError):
     def __str__(self) -> str:
         raise AttributeError("no message to give")
@@ -601,12 +673,51 @@ def armed_guard(monkeypatch: pytest.MonkeyPatch) -> _ArmedGuard:
     return guard
 
 
+def _fail_a_test(
+    raise_error: Callable[[], None],
+    _guard: _ArmedGuard,
+    _session: pytest.Session,
+) -> None:
+    _start_report(pytest.CallInfo.from_call(raise_error, when="call"))
+
+
+def _fail_a_collection(
+    raise_error: Callable[[], None],
+    guard: _ArmedGuard,
+    session: pytest.Session,
+) -> None:
+    """Fail an import, up to where pytest has the text of the failure.
+
+    The hook does not get past its ``yield``, so a bound that moves only after
+    the report is built counts as one that did not move.
+    """
+    module = pytest.Module.from_parent(session, path=Path(__file__))
+    hook = memory_guard.pytest_make_collect_report(module)
+    next(hook)
+    # The re-arm reads before the import, and only there. The tests ask about
+    # reads after the failure.
+    assert guard.read_at
+    guard.read_at.clear()
+    call = pytest.CallInfo.from_call(raise_error, when="collect")
+    assert call.excinfo is not None
+    module.repr_failure(call.excinfo)
+
+
+each_place_to_fail = pytest.mark.parametrize("fail", [
+    pytest.param(_fail_a_test, id="test"),
+    pytest.param(_fail_a_collection, id="collection"),
+])
+
+
+@each_place_to_fail
 @each_way_to_surface
 @each_error_of_the_limit
 def test_an_error_of_the_limit_widens_our_own_bound_by_a_budget(
+    request: pytest.FixtureRequest,
     armed_guard: _ArmedGuard,
     make_error: Callable[[], Exception],
     surface: Callable[[Exception], None],
+    fail: Callable[..., None],
 ) -> None:
     """The ceiling moves *before* the report is built, and without a read.
 
@@ -616,9 +727,7 @@ def test_an_error_of_the_limit_widens_our_own_bound_by_a_budget(
     (#1449). So the widening must not measure; it adds a budget to the bound
     it already knows.
     """
-    call = _failed_call(make_error(), surface)
-
-    _start_report(call)
+    fail(lambda: surface(make_error()), armed_guard, request.session)
 
     assert armed_guard.data_limit == 5200
     assert memory_guard.armed_limit() == 5200
@@ -626,22 +735,28 @@ def test_an_error_of_the_limit_widens_our_own_bound_by_a_budget(
     assert not armed_guard.read_at
 
 
+@each_place_to_fail
 def test_a_memory_error_under_a_foreign_bound_leaves_it_alone(
+    request: pytest.FixtureRequest,
     armed_guard: _ArmedGuard,
+    fail: Callable[..., None],
 ) -> None:
     armed_guard.data_limit = 1500
 
-    _start_report(_failed_call(MemoryError()))
+    fail(lambda: _run_away(MemoryError()), armed_guard, request.session)
 
     assert armed_guard.data_limit == 1500
 
 
+@each_place_to_fail
 @each_ordinary_error
 def test_an_ordinary_failure_does_not_touch_the_bound(
+    request: pytest.FixtureRequest,
     armed_guard: _ArmedGuard,
     make_error: Callable[[], Exception],
+    fail: Callable[..., None],
 ) -> None:
-    _start_report(_failed_call(make_error()))
+    fail(lambda: _run_away(make_error()), armed_guard, request.session)
 
     assert armed_guard.data_limit == armed_guard.BOUND
 
@@ -881,6 +996,156 @@ def test_a_runaway_test_under_xdist_is_caught_in_the_worker(
     assert "test_allocates_without_bound" in output, output
     assert "MemoryError" in output, output
     assert "1 failed, 1 passed" in output, output
+
+
+@serially_and_under_xdist
+def test_each_module_has_a_budget_of_its_own_in_collection(
+    tmp_path: Path, mode: list[str],
+) -> None:
+    """The imports of a whole suite may add up to more than one budget."""
+    modules = {
+        f"test_holds_memory_{n}.py": HOLDS_100_MIB_MODULE for n in range(3)}
+
+    result = _run_inner_files(tmp_path, modules, *mode)
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "3 passed" in output, output
+
+
+def test_a_runaway_at_import_fails_collection_and_names_the_module(
+    tmp_path: Path,
+) -> None:
+    result = _run_inner(tmp_path, RUNAWAY_MODULE)
+    output = result.stdout + result.stderr
+
+    assert result.returncode != 0, output
+    assert "ERROR collecting test_memory_probe.py" in output, output
+    assert RUNAWAY_ALLOCATION in output, output
+    assert "MemoryError" in output, output
+
+
+@serially_and_under_xdist
+def test_a_module_that_leaves_no_headroom_still_lets_the_next_one_run(
+    tmp_path: Path, mode: list[str],
+) -> None:
+    """The import of the next module starts with a read that allocates.
+
+    So does the report of the failure, before that. ``--tb=short`` is the
+    style that ends in an ``INTERNALERROR`` when the bound moves too late.
+    """
+    result = _run_inner_files(
+        tmp_path,
+        {
+            "test_fills_the_budget.py": NO_HEADROOM_RUNAWAY_MODULE,
+            "test_healthy.py": "def test_passes():\n    pass\n",
+        },
+        "--continue-on-collection-errors", "--tb=short", *mode)
+    output = result.stdout + result.stderr
+
+    assert "INTERNALERROR" not in output, output
+    assert "ERROR collecting test_fills_the_budget.py" in output, output
+    assert "MemoryError" in output, output
+    assert "1 passed" in output, output
+
+
+@pytest.mark.parametrize("order", [
+    pytest.param(["test_swallows.py", "test_healthy.py"], id="first"),
+    pytest.param(["test_healthy.py", "test_swallows.py"], id="last"),
+])
+@serially_and_under_xdist
+def test_a_module_that_swallows_its_runaway_does_not_end_the_session(
+    tmp_path: Path, mode: list[str], order: list[str],
+) -> None:
+    """The re-arm can fail itself, where no failed import has widened.
+
+    After the last module no import follows, but pytest still allocates.
+    """
+    bodies = {
+        "test_swallows.py": SWALLOWED_RUNAWAY_MODULE,
+        "test_healthy.py": "def test_passes():\n    pass\n",
+    }
+    result = _run_inner_files(
+        tmp_path, {name: bodies[name] for name in order}, "--tb=short", *mode)
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "2 passed" in output, output
+
+
+def test_a_refused_read_before_an_import_does_not_take_the_run_down(
+    request: pytest.FixtureRequest,
+    armed_guard: _ArmedGuard,
+) -> None:
+    """Under a foreign bound nothing widens, so the read fails for good.
+
+    The import then fails by itself, in a report that names the module.
+    """
+    armed_guard.data_limit = 1500
+    armed_guard.open_error = MemoryError
+    module = pytest.Module.from_parent(request.session, path=Path(__file__))
+
+    next(memory_guard.pytest_make_collect_report(module))
+
+    assert armed_guard.data_limit == 1500
+
+
+@pytest.fixture
+def full_collections() -> Generator[list[None], None, None]:
+    """Record each full collection that code asks for.
+
+    The interpreter's own collections are off, so none of them counts.
+    """
+    seen: list[None] = []
+
+    def record(phase: str, info: dict[str, int]) -> None:
+        if phase == "start" and info["generation"] == 2:
+            seen.append(None)
+
+    was_enabled = gc.isenabled()
+    gc.disable()
+    gc.callbacks.append(record)
+    yield seen
+    gc.callbacks.remove(record)
+    if was_enabled:
+        gc.enable()
+
+
+def test_a_runaway_at_import_costs_one_full_collection(
+    request: pytest.FixtureRequest,
+    armed_guard: _ArmedGuard,
+    full_collections: list[None],
+) -> None:
+    """One before each module and each test would slow the whole suite."""
+    _fail_a_collection(
+        lambda: _run_away(MemoryError()), armed_guard, request.session)
+    assert not full_collections, "collected with no runaway before it"
+
+    memory_guard.pytest_runtest_setup()
+    memory_guard.pytest_runtest_setup()
+    assert len(full_collections) == 1
+
+
+def test_runaways_at_import_do_not_add_up(tmp_path: Path) -> None:
+    """The data of a runaway module is in its globals, not in a frame."""
+    result = _run_inner_files(
+        tmp_path,
+        {
+            "test_before.py": RSS_AT_IMPORT_MODULE,
+            "test_runaway_1.py": RUNAWAY_MODULE,
+            "test_runaway_2.py": RUNAWAY_MODULE,
+            "test_between.py": RSS_AT_IMPORT_MODULE,
+            "test_runaway_3.py": RUNAWAY_MODULE,
+        },
+        "--continue-on-collection-errors", "-s")
+    output = result.stdout + result.stderr
+
+    assert "2 passed, 3 errors" in output, output
+    before, *later = [
+        int(mb)
+        for pair in re.findall(r"RSS=(\d+),(\d+)", output) for mb in pair]
+    assert len(later) == 3, output
+    assert max(later) < before + 64, (before, later)
 
 
 def test_a_runaways_memory_is_released_once_it_is_reported(

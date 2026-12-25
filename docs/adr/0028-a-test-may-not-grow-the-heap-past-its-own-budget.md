@@ -230,7 +230,47 @@ silent no-ops — a best-effort guard must not be the thing that takes a run dow
   exception for two reasons. pytest repeats the message of the exception in
   the JUnit file, so the file has such a note twice. pytest also raises a
   cached fixture failure again as the same object, so the notes pile up.
-- Re-arming costs one `/proc/self/status` read and one `setrlimit` per test.
+- **In collection the budget covers one test module** (amended 2026-12-24,
+  [gain#2798](https://github.com/iossifovlab/gain/issues/2798)). Before this
+  amendment, the bound that `pytest_configure` sets covered the whole
+  collection, so the imports of all test modules shared one budget. Those
+  imports start the thread pools of numpy, scipy and DuckDB, and the cost of
+  the BLAS pools grows with the core count. At 40 CPUs, collection of the
+  `core` tests needs 3967 MiB, and the bound was 3822 MiB. All three `core`
+  cells of build 278 of `gain-python-matrix` died in collection on a host with
+  40 cores. `pytest_make_collect_report` now measures `VmData` and sets the
+  bound again before the import of each `pytest.Module`. A larger budget for
+  collection was rejected: it fails again when a module adds a pool or a host
+  has more cores.
+  A collection that fails with an error of the limit also widens the bound by
+  one budget. The next module needs this, because its re-arm reads
+  `/proc/self/status`, and the read allocates. A module that fills its budget
+  with small chunks leaves no memory for that read. The widening comes before
+  pytest formats the report, because the format allocates too. With the
+  widening after the report, Python 3.12 ended with an `INTERNALERROR` that
+  names no module in 15 of 15 runs. pytest imports the module and formats the
+  failure inside one hook, so code after the `yield` of a wrapper is too late.
+  The guard therefore puts the widening in front of `collector.repr_failure()`.
+  A module can also fill its budget and catch the `MemoryError` itself. Its
+  collection then succeeds, and nothing widens the bound. pytest allocates
+  after each import, also after the last one, and an error there ends the
+  session. So the guard also sets the bound again after the import of each
+  module. That re-arm can fail itself. The guard then catches the
+  `MemoryError`, widens the bound and measures again.
+  The data of a module that ran away at import is in its globals, and
+  `frame.clear()` does not free those. Without a release, each such module adds
+  one budget of resident memory: with a budget of 0.25 GiB, RSS was 268, 508 and
+  748 MiB before modules 2, 3 and 4. The guard therefore runs a full garbage
+  collection before the re-arm for the next module's import or the next test,
+  but only after such a failure. The re-arm right after the failed import still
+  counts the data of the runaway, and the later re-arm replaces that bound. The
+  guard does not clear the globals, because an object that outlives the import
+  can use them.
+  One module that needs more than one budget still fails, for example on a
+  host with many more cores
+  ([gain#2799](https://github.com/iossifovlab/gain/issues/2799)).
+- Re-arming costs one `/proc/self/status` read and one `setrlimit` per test,
+  and two of each per test module.
   Against ~7900 items it is not visible in the suite's wall time (74s at `-n 5`).
 - Child processes inherit the limit. That is usually right — a runaway in a
   task-graph subprocess is still a runaway — but a test that deliberately shells
