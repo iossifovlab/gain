@@ -1212,18 +1212,6 @@ def test_a_duckdb_connection_fits_in_half_of_the_memory_guard_budget(
         f"{headroom >> 20} MiB left under the bound")
 
 
-def test_importing_the_grr_facade_loads_no_duckdb() -> None:
-    probe = (
-        "import sys, gain.grr; "
-        "print('duckdb' in sys.modules)")
-
-    result = subprocess.run(
-        [sys.executable, "-c", probe],
-        capture_output=True, text=True, check=True)
-
-    assert result.stdout.strip() == "False"
-
-
 @pytest.mark.parametrize(("chain_text", "message"), [
     (("chain 10 chr1 20 + 0 10 chr1 20 + 0 10 1\n5 1 1\n"
       "chain 10 chr1 20 + 10 20 chr1 20 + 10 20 2\n10\n"),

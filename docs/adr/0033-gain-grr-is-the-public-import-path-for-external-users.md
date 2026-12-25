@@ -63,6 +63,31 @@ each spelled out half a dozen deep paths.
    (2174 modules in `sys.modules`). That is below the point where lazy
    loading machinery pays for itself. Revisit if anndata gets materially
    heavier.
+
+   *Amended 2026-12-25 by
+   [gain#2802](https://github.com/iossifovlab/gain/issues/2802):* the ban on
+   `__getattr__` stays, and `gain/grr/__init__.py` still imports each name
+   eagerly. A defining module may import a heavy package inside a function
+   when one resource type alone needs that package. Such an import needs no
+   lazy loading machinery, and each name of the facade stays the object of
+   its defining module. The `ann_data` loaders and the 10x readers now
+   import anndata in this way. The first load of an `ann_data` resource
+   pays for the import, so only the users of `ann_data` resources pay.
+   Outside type checking, `AnnData` is not a name of these modules, so
+   `typing.get_type_hints()` cannot resolve the return type of the loaders.
+   Measured warm on 2026-12-25 with Python 3.12 on a host with 32 CPUs, in
+   alternating runs:
+
+   | `from gain import grr` | Before | After |
+   | --- | --- | --- |
+   | Import time | 1.35--1.50 s | 0.89--0.96 s |
+   | Resident memory (`VmRSS`) | 224--226 MiB | 194 MiB |
+   | Address space (`VmData`) | 2734--2735 MiB | 1439 MiB |
+   | Threads | 64 | 33 |
+   | Modules in `sys.modules` | 2210 | 1815 |
+
+   `tests/small/grr/test_grr_facade.py` asserts that the import loads none
+   of `anndata`, `dask.array`, `scipy.linalg` and `duckdb`.
 7. **Two architecture rules** in `core/tests/test_architecture.py`, both on
    the AST import graph through `_imported_modules`:
    - inbound: no module under `gain` imports `gain.grr`, except `gain.grr`
@@ -103,8 +128,9 @@ change, if it is ever wanted.
 - Two spellings of every exported name are supported indefinitely. Docs that
   describe internals keep naming the defining module, so a reader can meet
   both.
-- `import gain.grr` costs about 1.4 s warm, mostly anndata and the plugin
-  load above. A script that needs only the repository can still import
+- `import gain.grr` costs about 0.9 s warm, mostly the plugin load above.
+  It cost about 1.4 s before gain#2802 took anndata out of the import (see
+  the amendment of decision 6). A script that needs only the repository can still import
   `repository_factory` directly.
 - Nothing inside `gain` can use the facade, so it cannot become the reason
   for an import cycle.

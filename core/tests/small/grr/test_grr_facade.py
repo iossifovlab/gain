@@ -8,6 +8,9 @@ with it.  A diff to ``EXPECTED`` is a public-API change and is reviewed as
 one (ADR 0033).
 """
 import importlib
+import json
+import subprocess
+import sys
 
 import gain.grr
 import pytest
@@ -81,3 +84,35 @@ def test_each_name_is_the_object_its_defining_module_holds(name: str) -> None:
     defining = importlib.import_module(EXPECTED[name])
 
     assert getattr(gain.grr, name) is getattr(defining, name)
+
+
+@pytest.fixture(scope="module")
+def modules_loaded_by_the_facade() -> frozenset[str]:
+    """Return the modules that ``import gain.grr`` loads in a fresh process.
+
+    A fresh process, because other tests of this process load the same
+    packages.
+    """
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "import json, sys, gain.grr; print(json.dumps(list(sys.modules)))"],
+        capture_output=True, text=True, check=True)
+
+    return frozenset(json.loads(result.stdout))
+
+
+def test_importing_the_grr_facade_loads_no_duckdb(
+    modules_loaded_by_the_facade: frozenset[str],
+) -> None:
+    """A DuckDB 2 build stops with SIGILL on a CPU without AVX2."""
+    assert "gain.grr" in modules_loaded_by_the_facade
+    assert "duckdb" not in modules_loaded_by_the_facade
+
+
+@pytest.mark.parametrize("name", ["anndata", "dask.array", "scipy.linalg"])
+def test_importing_the_grr_facade_loads_no_anndata_stack(
+    modules_loaded_by_the_facade: frozenset[str], name: str,
+) -> None:
+    """Only a user of an ``ann_data`` resource pays for anndata (ADR 0033)."""
+    assert "gain.grr" in modules_loaded_by_the_facade
+    assert name not in modules_loaded_by_the_facade

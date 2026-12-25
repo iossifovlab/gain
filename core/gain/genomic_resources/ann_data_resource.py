@@ -1,10 +1,10 @@
 """Loading helpers for ``ann_data`` genomic resources."""
 
+from __future__ import annotations
+
 import dataclasses
 from collections.abc import Callable, Mapping
-from typing import Any
-
-import anndata as ad
+from typing import TYPE_CHECKING, Any
 
 from gain import logging
 from gain.genomic_resources.ann_data_10x import (
@@ -19,6 +19,11 @@ from gain.genomic_resources.repository import (
 )
 from gain.genomic_resources.repository_manifest import Manifest
 from gain.utils.url_redaction import strip_url_userinfo
+
+if TYPE_CHECKING:
+    # anndata is imported at the first read: it loads ``dask.array`` and
+    # ``scipy.linalg``, and ``import gain.grr`` must not (ADR 0033).
+    import anndata as ad
 
 logger = logging.getLogger(__name__)
 
@@ -315,6 +320,8 @@ def load_ann_data_from_resource(
     params = dict(config.get("parameters", {}))
 
     file_path = _local_file_path(resource, file_name)
+
+    import anndata as ad  # pylint: disable=import-outside-toplevel
 
     result: Any
     if file_format == "h5ad":
