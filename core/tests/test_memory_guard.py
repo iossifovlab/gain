@@ -1294,3 +1294,17 @@ def test_importing_the_guard_does_not_import_duckdb() -> None:
     )
 
     assert result.stdout.strip() == "False"
+
+
+def test_the_root_conftest_loads_scipys_blas_pool() -> None:
+    """No test module pays for that pool out of its own budget (#2799)."""
+    result = subprocess.run(
+        [
+            sys.executable, "-c",
+            "import sys, tests.conftest; print('scipy.linalg' in sys.modules)",
+        ],
+        cwd=CORE_DIR, capture_output=True, text=True,
+        timeout=OUTER_TIMEOUT, check=True,
+    )
+
+    assert result.stdout.strip() == "True"
