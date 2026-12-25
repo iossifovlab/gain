@@ -112,14 +112,20 @@ three, and gain#2808 added the last four:
   It also clears the traceback of the original exception, for the same `sync`
   frame.
 - `_load_annotator_factory_plugins` runs one `gc.collect()` after it loads the
-  plugins. The first build of a process imports them, and third-party code, for
-  example `pyparsing`, leaves exceptions in cycles during these imports. Their
-  tracebacks kept the frames of the build, and these frames held the first
-  pipeline. This repo cannot change those cycles, so the collection removes them.
+  plugins. The first build of a process usually imports them, and third-party
+  code, for example `pyparsing`, leaves exceptions in cycles during these imports.
+  When a build ran the imports, the tracebacks kept its frames, and these frames
+  held the first pipeline. This repo cannot change those cycles, so the collection
+  removes them.
 
-The collection after the plugin load runs only at the first build of a process.
-The plugin load has no lock, so parallel first builds can each run one. Five
-parallel first builds ran three collections, and each took at most 0.13 s.
+The collection runs when a process first loads the plugins, and not again after
+that load. The first build usually loads them. The first call of
+`get_available_annotator_types` or `register_annotator_factory` also loads them
+when it comes before any build. The web editor calls
+`get_available_annotator_types` in its requests, so an editor request can run
+the collection. The plugin load has no lock, so parallel first loads can each run
+one collection. Five parallel first builds ran three collections, and each took
+at most 0.13 s.
 
 The alternatives, and why each lost:
 
@@ -193,8 +199,9 @@ watching a test go red.
 - A new strong reference cycle through an annotator, or a class-level cache of
   one, brings the retention back. The release tests turn the garbage collector
   off to catch it.
-- The first build of a process pays for one full garbage collection, after it
-  imports the annotator plugins. In return, reference counts also free the first
-  pipeline of a process.
+- The call that first loads the annotator plugins in a process pays for one full
+  garbage collection. This call is usually the first build, but it can also be a
+  call that lists or registers annotator types. In return, reference counts also
+  free the first pipeline of a process.
 - A release does not return all memory to the system. After the last reference
   to the 2659 MiB resource, 368 MiB stayed in the process.
