@@ -10,8 +10,8 @@ and [gain#1059](https://github.com/iossifovlab/gain/issues/1059) (the two
 resource-keyed caches that deliberately do not follow this rule);
 [gain#2655](https://github.com/iossifovlab/gain/issues/2655) (weak references for
 liftover chains and gene models);
-[gain#2808](https://github.com/iossifovlab/gain/issues/2808) (two reference
-cycles that kept a closed pipeline);
+[gain#2808](https://github.com/iossifovlab/gain/issues/2808) (the
+reference cycles that kept a closed pipeline);
 [ADR 0006](0006-resource-value-identity.md)
 
 ## Context
@@ -82,8 +82,8 @@ block table adds from 39 to 483 MiB. A web backend that once opened a pipeline
 kept these objects until it stopped, also after the pipeline left its cache.
 
 Reference counts must release the object, with no run of the cyclic garbage
-collector. Five things had to change for that. gain#2655 changed the first three,
-and gain#2808 added the last two:
+collector. Six things had to change for that. gain#2655 changed the first three,
+and gain#2808 added the last three:
 
 - `Annotator.pipeline` is weak. A pipeline holds its annotators, so a strong
   reference back made a cycle.
@@ -96,6 +96,9 @@ and gain#2808 added the last two:
   when it raises. The traceback of the exception holds the frame, so the local
   closed a cycle. The `StopIteration` at the end of each resource file ran this
   code, and the cycle kept the frames up to `AnnotationPipeline.open`.
+- `copy_resource_file` keeps the exception of a failed download only when no
+  retry is left, and deletes the local when it raises. Before, a download that
+  succeeded on a retry left the same cycle.
 - `_load_annotator_factory_plugins` runs one `gc.collect()` after it loads the
   plugins. The first build of a process imports them, and third-party code, for
   example `pyparsing`, leaves exceptions in cycles during these imports. Their

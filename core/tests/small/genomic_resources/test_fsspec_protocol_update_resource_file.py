@@ -1,6 +1,7 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613
 import os
 import time
+import weakref
 from collections.abc import Callable
 from typing import Any, Literal
 
@@ -703,6 +704,53 @@ def test_copy_resource_file_raises_after_retries_exhausted(
     # When / Then
     with pytest.raises(FSTimeoutError):
         proto.copy_resource_file(src_res, dst_res, "genes.gtf")
+
+
+class _Held:
+    """An object that a caller of the download holds in a local variable."""
+
+
+def _download_while_a_local_holds_an_object(
+    src_res: GenomicResource, proto: FsspecReadWriteProtocol,
+) -> tuple[weakref.ref[_Held], str]:
+    """Download the file, drop any failure, and say how the download ended."""
+    held = _Held()
+    dst_res = GenomicResource(src_res.resource_id, src_res.version, proto)
+    try:
+        proto.copy_resource_file(src_res, dst_res, "genes.gtf")
+        outcome = "downloaded"
+    except FSTimeoutError:
+        outcome = "failed"
+    return weakref.ref(held), outcome
+
+
+@pytest.mark.usefixtures("no_cyclic_gc")
+@pytest.mark.parametrize("stalled_attempts, expected", [
+    pytest.param(1, "downloaded", id="a retry succeeds"),
+    pytest.param(4, "failed", id="every attempt fails"),
+])
+def test_a_retried_download_frees_the_locals_of_the_caller(
+        content_fixture: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+        stalled_attempts: int, expected: str) -> None:
+    src_res = build_inmemory_test_protocol(
+        content_fixture).get_resource("sub/two")
+    real_open = src_res.open_raw_file
+    stalls = [_StallingFile() for _ in range(stalled_attempts)]
+
+    def flaky_open(*args: Any, **kwargs: Any) -> Any:
+        return stalls.pop() if stalls else real_open(*args, **kwargs)
+
+    monkeypatch.setattr(src_res, "open_raw_file", flaky_open)
+    monkeypatch.setattr(
+        "gain.genomic_resources.fsspec_protocol.time.sleep", lambda _: None)
+
+    ref, outcome = _download_while_a_local_holds_an_object(
+        src_res, build_inmemory_test_protocol({}))
+
+    assert outcome == expected
+    assert not stalls
+    assert ref() is None
 
 
 @pytest.mark.grr_rw

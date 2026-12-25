@@ -5,6 +5,7 @@
 
 import contextlib
 import functools
+import gc
 import gzip
 import hashlib
 import http.server
@@ -64,6 +65,17 @@ from gain.genomic_resources.testing.vcf_info_score_builder import (
 from tests.small.templates.conftest import make_entry_point
 
 logger = logging.getLogger(__name__)
+
+
+@pytest.fixture
+def no_cyclic_gc() -> Iterator[None]:
+    """Collect the garbage of earlier tests, then turn the collector off."""
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
 
 
 @pytest.fixture(scope="session")

@@ -23,6 +23,8 @@ from gain.annotation.annotation_factory import (
 )
 from gain.annotation.annotation_pipeline import AnnotationPipeline
 from gain.genomic_resources import liftover_chain
+from gain.genomic_resources.cached_repository import GenomicResourceCachedRepo
+from gain.genomic_resources.fsspec_protocol import FsspecReadWriteProtocol
 from gain.genomic_resources.gene_models import gene_models_factory
 from gain.genomic_resources.memo import Memo
 from gain.genomic_resources.repository import GenomicResourceRepo
@@ -148,6 +150,36 @@ def test_a_dropped_pipeline_that_read_a_mapping_file_is_freed(
     pipeline.close()
     del pipeline
 
+    assert ref() is None
+
+
+@pytest.mark.usefixtures("no_cyclic_gc")
+def test_a_dropped_pipeline_whose_download_was_retried_is_freed(
+    score_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    download = FsspecReadWriteProtocol._download_resource_file
+    failures = [ConnectionResetError("simulated drop")]
+
+    def flaky_download(*args: Any, **kwargs: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return download(*args, **kwargs)
+
+    monkeypatch.setattr(
+        FsspecReadWriteProtocol, "_download_resource_file", flaky_download)
+    monkeypatch.setattr(
+        "gain.genomic_resources.fsspec_protocol.time.sleep", lambda _: None)
+    cached = GenomicResourceCachedRepo(score_grr, str(tmp_path / "cache"))
+    pipeline = load_pipeline_from_yaml(
+        "- position_score: score", cached, work_dir=tmp_path / "work")
+    pipeline.open()
+    ref = weakref.ref(pipeline)
+
+    pipeline.close()
+    del pipeline
+
+    assert not failures
     assert ref() is None
 
 

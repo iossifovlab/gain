@@ -1,8 +1,6 @@
 # pylint: disable=C0116
 """A failure that passes the credential redaction leaves no garbage behind."""
-import gc
 import weakref
-from collections.abc import Iterator
 
 import pytest
 from gain.genomic_resources.fsspec_redaction import (
@@ -12,17 +10,6 @@ from gain.genomic_resources.fsspec_redaction import (
 
 class _Held:
     """An object that a caller of the redaction holds in a local variable."""
-
-
-@pytest.fixture
-def no_cyclic_gc() -> Iterator[None]:
-    """Collect the garbage of earlier tests, then turn the collector off."""
-    gc.collect()
-    gc.disable()
-    try:
-        yield
-    finally:
-        gc.enable()
 
 
 def _drop_a_failure(message: str) -> tuple[weakref.ref[_Held], str]:

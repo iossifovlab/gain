@@ -2260,6 +2260,8 @@ class FsspecReadWriteProtocol(
         if self.filesystem.exists(statepath):
             self.filesystem.delete(statepath)
 
+    # R1710: pylint does not see that the last ``try`` of the method raises.
+    # pylint: disable-next=inconsistent-return-statements
     def copy_resource_file(
             self,
             remote_resource: GenomicResource,
@@ -2331,11 +2333,15 @@ class FsspecReadWriteProtocol(
                     expected_size=manifest_entry.size,
                     on_bytes=wrapped_on_bytes)
             except _RETRYABLE_COPY_ERRORS as error:
-                last_error = error
                 if on_bytes is not None and attempt_bytes:
                     # roll back the partially-credited bytes of this attempt
                     on_bytes(-attempt_bytes)
                 if attempt >= _COPY_MAX_ATTEMPTS:
+                    # Only a spent budget keeps the error. Its traceback holds
+                    # this frame, so a local that still names it on return
+                    # closes a cycle, which keeps the frames of every caller
+                    # until a garbage collection (ADR 0036).
+                    last_error = error
                     break
                 delay = _COPY_BACKOFF_BASE * (3 ** (attempt - 1))
                 # A read failure arrives already redacted by the handle; a
@@ -2369,7 +2375,10 @@ class FsspecReadWriteProtocol(
         # preserves retryability, rebuilding a transient failure it cannot
         # reconstruct as ``RetryableCopyError`` rather than ``OSError``. The
         # retry budget survives redaction wherever redaction happens.
-        raise _error_without_url_credentials(last_error)
+        try:
+            raise _error_without_url_credentials(last_error)
+        finally:
+            del last_error
 
     def _download_resource_file(
             self,
