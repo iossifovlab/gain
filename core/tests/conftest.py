@@ -6,6 +6,11 @@ from collections.abc import Callable, Generator, Iterable
 
 import pytest
 import pytest_mock
+
+# Not used here: the import starts the BLAS thread pool of SciPy before the
+# memory guard measures ``VmData``. Otherwise the first test module that
+# imports SciPy pays for the pool out of its own budget (ADR 0028, #2799).
+import scipy.linalg  # ruff: ignore[unused-import]
 from gain.gene_scores import gene_scores
 from gain.gene_sets import gene_set
 from gain.genomic_resources import fsspec_protocol, liftover_chain

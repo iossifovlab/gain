@@ -266,9 +266,27 @@ silent no-ops — a best-effort guard must not be the thing that takes a run dow
   counts the data of the runaway, and the later re-arm replaces that bound. The
   guard does not clear the globals, because an object that outlives the import
   can use them.
-  One module that needs more than one budget still fails, for example on a
-  host with many more cores
-  ([gain#2799](https://github.com/iossifovlab/gain/issues/2799)).
+  One module that needs more than one budget still fails. The next amendment
+  says when a host with many more cores can cause this failure.
+- **The root `conftest.py` loads `scipy.linalg` before the guard measures**
+  (amended 2026-12-25,
+  [gain#2799](https://github.com/iossifovlab/gain/issues/2799)). SciPy has its
+  own copy of OpenBLAS, so `scipy.linalg` starts a second pool of BLAS threads.
+  The first module in collection that imports `gain.grr` loads `anndata`,
+  `dask.array` and then `scipy.linalg`, and it paid for the whole pool. That
+  module, `test_docs_annotators.py`, added 1616 MiB to `VmData` at 40 CPUs and
+  2576 MiB at 64 CPUs. Collection failed at 56 and at 64 CPUs.
+  The root `conftest.py` now imports `scipy.linalg`. pytest loads that file
+  before it calls `pytest_configure`, so the pool is in the first measurement
+  and no module pays for it. The budget and the number of BLAS threads do not
+  change, so each numeric test runs as before. The import is not in
+  `tests.memory_guard`, because the child pytest runs in the tests of the guard
+  load the guard and do not need SciPy.
+  With the import, collection passes at 40, 56, 64 and 128 CPUs. Triage set
+  these CPU counts with a fake count. The largest growth in one module is
+  321 MiB at 40 CPUs, 513 MiB at 64 CPUs and 1031 MiB at 128 CPUs. This growth
+  is about 8 MiB for each CPU, so it can still use up a budget on a host with
+  many more than 128 CPUs.
 - Re-arming costs one `/proc/self/status` read and one `setrlimit` per test,
   and two of each per test module.
   Against ~7900 items it is not visible in the suite's wall time (74s at `-n 5`).
