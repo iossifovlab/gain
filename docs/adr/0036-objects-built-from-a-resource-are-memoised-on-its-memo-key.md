@@ -98,9 +98,13 @@ three, and gain#2808 added the last four:
   code, and the cycle kept the frames up to `AnnotationPipeline.open`.
 - `copy_resource_file` keeps the exception of a failed download only when no
   retry is left, and deletes the local when it raises. Before, a download that
-  succeeded on a retry left the same cycle.
+  succeeded on a retry left the same cycle. It also clears the traceback of the
+  exception before each retry. The `sync` function of `fsspec` keeps the
+  exception in its own frame, so a real HTTP failure closed a second cycle.
 - `_fetch_index_to_local` deletes its local reference to the converted exception
   when it raises. Before, a failed fetch of a remote index left the same cycle.
+  It also clears the traceback of the original exception, for the same `sync`
+  frame.
 - `_load_annotator_factory_plugins` runs one `gc.collect()` after it loads the
   plugins. The first build of a process imports them, and third-party code, for
   example `pyparsing`, leaves exceptions in cycles during these imports. Their

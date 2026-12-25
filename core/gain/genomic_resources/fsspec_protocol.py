@@ -1256,6 +1256,9 @@ class FsspecReadOnlyProtocol(
                 f"could not fetch index '{index_filename}' of resource "
                 f"'{resource.resource_id}': "
                 f"{_error_without_url_credentials(exc)}")
+            # The ``sync`` of fsspec keeps the original error in its own
+            # frame, and the traceback of that error holds the frame.
+            exc.__traceback__ = None
         # The traceback of the raised error holds this frame, so a local that
         # still names the error closes a cycle (ADR 0036).
         try:
@@ -2357,6 +2360,10 @@ class FsspecReadWriteProtocol(
                     dest_resource.resource_id, filename,
                     strip_url_credentials(str(error)),
                     delay, attempt + 1, _COPY_MAX_ATTEMPTS)
+                # The ``sync`` of fsspec keeps the error in its own frame, and
+                # the traceback holds that frame: a cycle that this loop can
+                # only break here (ADR 0036).
+                error.__traceback__ = None
                 time.sleep(delay)
 
         assert last_error is not None

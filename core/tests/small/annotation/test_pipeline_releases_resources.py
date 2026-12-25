@@ -6,13 +6,12 @@ Each test turns the cyclic garbage collector off: the release comes from
 the last reference, not from a collection.
 """
 import copy
-import gc
 import importlib
 import importlib.metadata
 import pathlib
 import pickle  # ruff: ignore[suspicious-pickle-import] -- own data only
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -40,17 +39,6 @@ from gain.genomic_resources.testing.table_score_builder import (
 )
 
 OpenPipeline = Callable[[str], AnnotationPipeline]
-
-
-@pytest.fixture
-def no_cyclic_gc() -> Iterator[None]:
-    """Collect the garbage of earlier tests, then turn the collector off."""
-    gc.collect()
-    gc.disable()
-    try:
-        yield
-    finally:
-        gc.enable()
 
 
 @pytest.fixture

@@ -1,9 +1,10 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613
 import os
+import pathlib
 import time
 import weakref
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 import pytest
 from fsspec.exceptions import FSTimeoutError
@@ -11,12 +12,20 @@ from gain.genomic_resources.fsspec_errors import (
     ChecksumMismatchError,
     TruncatedDownloadError,
 )
-from gain.genomic_resources.fsspec_protocol import FsspecReadWriteProtocol
+from gain.genomic_resources.fsspec_protocol import (
+    FsspecReadWriteProtocol,
+    build_fsspec_protocol,
+)
 from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.testing import build_inmemory_test_protocol
+from gain.genomic_resources.testing.builders import a_basic_resource, a_grr
 from pytest_mock import MockerFixture
 
-from .conftest import assert_state_matches_accessors
+from .conftest import (
+    CutShortHTTPRequestHandler,
+    assert_state_matches_accessors,
+    serving_http,
+)
 
 
 def _grr_dir_entries(
@@ -750,6 +759,30 @@ def test_a_retried_download_frees_the_locals_of_the_caller(
 
     assert outcome == expected
     assert not stalls
+    assert ref() is None
+
+
+@pytest.mark.usefixtures("no_cyclic_gc")
+def test_a_download_retried_after_a_cut_body_frees_the_locals_of_the_caller(
+        tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A real server: the ``sync`` of fsspec keeps the error in its own frame,
+    # which an error raised from a patched ``open`` never passes.
+    class Handler(CutShortHTTPRequestHandler):
+        cuts: ClassVar = {"/genes.gtf": 1}
+
+    a_grr().with_resource(
+        "res", a_basic_resource().with_file("genes.gtf", "gene\n" * 100),
+    ).build_repo(tmp_path)
+    monkeypatch.setattr(
+        "gain.genomic_resources.fsspec_protocol.time.sleep", lambda _: None)
+
+    with serving_http(tmp_path, Handler) as base_url:
+        remote = build_fsspec_protocol("i2808-cut-download", base_url)
+        ref, outcome = _download_while_a_local_holds_an_object(
+            remote.get_resource("res"), build_inmemory_test_protocol({}))
+
+    assert outcome == "downloaded"
+    assert Handler.cuts == {"/genes.gtf": 0}
     assert ref() is None
 
 

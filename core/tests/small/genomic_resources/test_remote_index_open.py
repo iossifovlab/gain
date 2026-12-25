@@ -18,7 +18,7 @@ import sys
 import tempfile
 import weakref
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, ClassVar
 
 import aiohttp
 import pysam
@@ -44,7 +44,7 @@ from gain.genomic_resources.testing.vcf_info_score_builder import (
     a_vcf_info_score,
 )
 
-from .conftest import serving_http
+from .conftest import CutShortHTTPRequestHandler, serving_http
 
 
 @contextlib.contextmanager
@@ -336,6 +336,28 @@ def test_a_dropped_index_fetch_failure_frees_the_locals_of_the_caller(
 
         monkeypatch.setattr(proto.filesystem, "open", failing_open)
 
+        ref, caught = _drop_a_failed_open(proto, opener, filename)
+
+    assert f"could not fetch index '{filename}.tbi'" in caught
+    assert ref() is None
+
+
+@_ONE_ROW_OPENS
+@pytest.mark.usefixtures("no_cyclic_gc")
+def test_a_dropped_index_fetch_cut_short_frees_the_locals_of_the_caller(
+    builder: PositionScoreBuilder | VcfInfoScoreBuilder, filename: str,
+    opener: str, pysam_class: str, tmp_path: pathlib.Path,
+) -> None:
+    # A real server: the ``sync`` of fsspec keeps the error in its own frame,
+    # which an error raised from a patched ``open`` never passes.
+    # Every GET is cut, because the existence check of a VCF open is a GET too.
+    class Handler(CutShortHTTPRequestHandler):
+        cuts: ClassVar = {".tbi": 100}
+
+    a_grr().with_resource("res", builder).build_repo(tmp_path)
+
+    with serving_http(tmp_path, Handler) as base_url:
+        proto = build_fsspec_protocol(f"i2808-cut-{filename}", base_url)
         ref, caught = _drop_a_failed_open(proto, opener, filename)
 
     assert f"could not fetch index '{filename}.tbi'" in caught

@@ -1,5 +1,7 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613
+import gc
 import textwrap
+from collections.abc import Iterator
 
 import pytest
 from gain.genomic_resources.gene_models.gene_models import (
@@ -26,6 +28,17 @@ from gain.genomic_resources.testing import (
     setup_gzip,
 )
 from gain.testing.t4c8_import import setup_t4c8_grr, t4c8_genes, t4c8_genome
+
+
+@pytest.fixture
+def no_cyclic_gc() -> Iterator[None]:
+    """Collect the garbage of earlier tests, then turn the collector off."""
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
 
 
 @pytest.fixture(scope="module")

@@ -5,7 +5,6 @@
 
 import contextlib
 import functools
-import gc
 import gzip
 import hashlib
 import http.server
@@ -18,7 +17,7 @@ import textwrap
 import threading
 from collections.abc import Callable, Generator, Iterable, Iterator
 from importlib import metadata
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 
 import gain
@@ -65,17 +64,6 @@ from gain.genomic_resources.testing.vcf_info_score_builder import (
 from tests.small.templates.conftest import make_entry_point
 
 logger = logging.getLogger(__name__)
-
-
-@pytest.fixture
-def no_cyclic_gc() -> Iterator[None]:
-    """Collect the garbage of earlier tests, then turn the collector off."""
-    gc.collect()
-    gc.disable()
-    try:
-        yield
-    finally:
-        gc.enable()
 
 
 @pytest.fixture(scope="session")
@@ -921,6 +909,26 @@ class QuietHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:  # ruff: ignore[builtin-argument-shadowing]
         """Suppress the access log."""
+
+
+class CutShortHTTPRequestHandler(QuietHTTPRequestHandler):
+    """A handler that sends half the body of some files, then hangs up.
+
+    ``cuts`` maps the end of a url path to the number of GETs to cut short.
+    A subclass sets it, because each test needs counters of its own.
+    """
+
+    cuts: ClassVar[dict[str, int]]
+
+    def copyfile(self, source: Any, outputfile: Any) -> None:
+        """Send the file, or its first half while a cut is left for it."""
+        for path_end, left in self.cuts.items():
+            if left and self.path.endswith(path_end):
+                self.cuts[path_end] = left - 1
+                body = source.read()
+                outputfile.write(body[:len(body) // 2])
+                return
+        super().copyfile(source, outputfile)
 
 
 @contextlib.contextmanager
