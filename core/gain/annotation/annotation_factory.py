@@ -1,5 +1,6 @@
 """Factory for creation of annotation pipeline."""
 
+import gc
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -49,6 +50,10 @@ def _load_annotator_factory_plugins() -> None:
                 "overwriting annotator type: %s", annotator_type)
         _ANNOTATOR_FACTORY_REGISTRY[annotator_type] = factory
     _EXTENTIONS_LOADED = True
+    # The imports of the plugins leave exceptions in reference cycles. Their
+    # tracebacks hold the frames of the callers, and these frames hold the
+    # pipeline that is being built (ADR 0036).
+    gc.collect()
 
 
 def get_annotator_factory(

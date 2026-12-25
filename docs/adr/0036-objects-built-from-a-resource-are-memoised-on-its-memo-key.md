@@ -10,6 +10,8 @@ and [gain#1059](https://github.com/iossifovlab/gain/issues/1059) (the two
 resource-keyed caches that deliberately do not follow this rule);
 [gain#2655](https://github.com/iossifovlab/gain/issues/2655) (weak references for
 liftover chains and gene models);
+[gain#2808](https://github.com/iossifovlab/gain/issues/2808) (two reference
+cycles that kept a closed pipeline);
 [ADR 0006](0006-resource-value-identity.md)
 
 ## Context
@@ -80,7 +82,8 @@ block table adds from 39 to 483 MiB. A web backend that once opened a pipeline
 kept these objects until it stopped, also after the pipeline left its cache.
 
 Reference counts must release the object, with no run of the cyclic garbage
-collector. Three references had to change for that:
+collector. Five things had to change for that. gain#2655 changed the first three,
+and gain#2808 added the last two:
 
 - `Annotator.pipeline` is weak. A pipeline holds its annotators, so a strong
   reference back made a cycle.
@@ -89,6 +92,19 @@ collector. Three references had to change for that:
 - `LRUPipelineCache.put_pipeline` holds a replaced pipeline until the new build
   under the same id ends, also when that build fails. A `Future` keeps its done
   callbacks, so the callback holds only a list, which it empties.
+- `_run_redacting_url_credentials` deletes its local reference to the exception
+  when it raises. The traceback of the exception holds the frame, so the local
+  closed a cycle. The `StopIteration` at the end of each resource file ran this
+  code, and the cycle kept the frames up to `AnnotationPipeline.open`.
+- `_load_annotator_factory_plugins` runs one `gc.collect()` after it loads the
+  plugins. The first build of a process imports them, and third-party code, for
+  example `pyparsing`, leaves exceptions in cycles during these imports. Their
+  tracebacks kept the frames of the build, and these frames held the first
+  pipeline. This repo cannot change those cycles, so the collection removes them.
+
+The collection after the plugin load runs only at the first build of a process.
+The plugin load has no lock, so parallel first builds can each run one. Five
+parallel first builds ran three collections, and each took at most 0.13 s.
 
 The alternatives, and why each lost:
 
@@ -162,9 +178,8 @@ watching a test go red.
 - A new strong reference cycle through an annotator, or a class-level cache of
   one, brings the retention back. The release tests turn the garbage collector
   off to catch it.
-- The first pipeline of a process can wait for one garbage collection. Its build
-  imports the annotator plugins, and the first import of `matplotlib` leaves
-  exceptions in a cycle that holds the frames of the build. The web backend
-  imports `matplotlib` at start, before it builds a pipeline.
+- The first build of a process pays for one full garbage collection, after it
+  imports the annotator plugins. In return, reference counts also free the first
+  pipeline of a process.
 - A release does not return all memory to the system. After the last reference
   to the 2659 MiB resource, 368 MiB stayed in the process.

@@ -1,18 +1,26 @@
 # W0621: a test takes a fixture by name. C0116: the test names say what holds.
 # pylint: disable=W0621,C0116
-"""A pipeline lets go of its gene models and chains when it is dropped.
+"""A dropped pipeline is freed, with its gene models and chains.
 
 Each test turns the cyclic garbage collector off: the release comes from
 the last reference, not from a collection.
 """
 import copy
 import gc
+import importlib
+import importlib.metadata
 import pathlib
 import pickle  # ruff: ignore[suspicious-pickle-import] -- own data only
+import weakref
 from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
-from gain.annotation.annotation_factory import load_pipeline_from_yaml
+from gain.annotation import annotation_factory
+from gain.annotation.annotation_factory import (
+    get_available_annotator_types,
+    load_pipeline_from_yaml,
+)
 from gain.annotation.annotation_pipeline import AnnotationPipeline
 from gain.genomic_resources import liftover_chain
 from gain.genomic_resources.gene_models import gene_models_factory
@@ -113,6 +121,89 @@ def test_an_annotator_outlives_its_pipeline_without_holding_it(
 
     assert held_by_the_test
     assert annotator.pipeline is None
+
+
+@pytest.fixture
+def score_grr(tmp_path: pathlib.Path) -> GenomicResourceRepo:
+    """Hold one position score whose table reads a chrom mapping file."""
+    score = a_position_score() \
+        .with_score("s", "float") \
+        .with_chrom_mapping_file(chr1="1") \
+        .with_data("""
+            chrom  pos_begin  s
+            1      1          0.5
+        """)
+    return a_grr().with_resource("score", score).build_repo(tmp_path / "grr")
+
+
+@pytest.mark.usefixtures("no_cyclic_gc")
+def test_a_dropped_pipeline_that_read_a_mapping_file_is_freed(
+    score_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+) -> None:
+    pipeline = load_pipeline_from_yaml(
+        "- position_score: score", score_grr, work_dir=tmp_path / "work")
+    pipeline.open()
+    ref = weakref.ref(pipeline)
+
+    pipeline.close()
+    del pipeline
+
+    assert ref() is None
+
+
+class _PluginThatLeavesACycle:
+    """An entry point whose load keeps an exception it caught in a cycle."""
+
+    name = "plugin_that_leaves_a_cycle"
+
+    def load(self) -> Callable[..., None]:
+        try:
+            importlib.import_module("an_optional_dependency_that_is_missing")
+        except ImportError as exc:
+            # The traceback of the exception holds this frame, and the local
+            # holds the exception.
+            kept = exc
+            assert kept.__traceback__ is not None
+        return lambda *_: None
+
+
+@pytest.fixture
+def plugin_that_leaves_a_cycle(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Make the next build load one fake plugin, and return its name."""
+    # The real plugins load first: the pipeline needs `position_score`.
+    get_available_annotator_types()
+    plugin = _PluginThatLeavesACycle()
+    entry_points = importlib.metadata.entry_points
+
+    def fake_entry_points(**params: Any) -> Any:
+        if params == {"group": "gain.annotation.annotators"}:
+            return [plugin]
+        return entry_points(**params)
+
+    monkeypatch.setattr(importlib.metadata, "entry_points", fake_entry_points)
+    monkeypatch.setattr(
+        annotation_factory, "_ANNOTATOR_FACTORY_REGISTRY",
+        dict(annotation_factory._ANNOTATOR_FACTORY_REGISTRY))
+    monkeypatch.setattr(annotation_factory, "_EXTENTIONS_LOADED", False)
+    return plugin.name
+
+
+@pytest.mark.usefixtures("no_cyclic_gc")
+def test_the_pipeline_whose_build_loads_the_plugins_is_freed(
+    plugin_that_leaves_a_cycle: str,
+    score_grr: GenomicResourceRepo, tmp_path: pathlib.Path,
+) -> None:
+    pipeline = load_pipeline_from_yaml(
+        "- position_score: score", score_grr, work_dir=tmp_path / "work")
+    pipeline.open()
+    ref = weakref.ref(pipeline)
+
+    pipeline.close()
+    del pipeline
+
+    assert plugin_that_leaves_a_cycle \
+        in annotation_factory._ANNOTATOR_FACTORY_REGISTRY
+    assert ref() is None
 
 
 def test_the_pipeline_of_an_annotator_can_be_replaced_and_removed(

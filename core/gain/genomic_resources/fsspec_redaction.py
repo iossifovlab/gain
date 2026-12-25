@@ -126,6 +126,8 @@ def _error_without_url_credentials(exc: BaseException) -> BaseException:
     return _rebuild_error_without_url_credentials(exc, redacted)
 
 
+# R1710: pylint does not see that the last ``try`` of the function raises.
+# pylint: disable-next=inconsistent-return-statements
 def _run_redacting_url_credentials[T](fn: Callable[[], T]) -> T:
     """Run ``fn``, re-raising any failure with its url credentials stripped.
 
@@ -140,7 +142,9 @@ def _run_redacting_url_credentials[T](fn: Callable[[], T]) -> T:
     presigned url whose signature is a query parameter, and it reaches this
     guard by exactly the same routes (gain#1339).
     """
-    reraise: BaseException | None = None
+    # The traceback of the raised error holds this frame. A local that still
+    # names the error closes a cycle, which keeps the frames of every caller
+    # until a garbage collection (ADR 0036). So each path deletes the local.
     try:
         return fn()
     except Exception as exc:
@@ -148,8 +152,12 @@ def _run_redacting_url_credentials[T](fn: Callable[[], T]) -> T:
         if reraise is exc:
             # Nothing was redacted. Propagate in place, so the original
             # traceback and any chain it already carries survive.
+            del reraise
             raise
-    raise reraise
+    try:
+        raise reraise
+    finally:
+        del reraise
 
 
 def _url_carries_userinfo(url: str) -> bool:
