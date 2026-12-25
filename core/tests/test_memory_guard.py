@@ -154,8 +154,9 @@ def test_the_guard_did_not_arm():
 # Resident memory before and after a runaway, read from the tests around it.
 # The runaway takes nearly the whole 0.25 GiB budget; "released" means the
 # test after it sees the process back within 64 MB of where it was, not a
-# budget above it. 16 MiB chunks are mapped individually, so a freed list is
-# unmapped at once and the drop shows in RSS on every interpreter.
+# budget above it. ``MALLOC_MMAP_THRESHOLD_`` in the child's environment keeps
+# every 16 MiB chunk mapped individually, also after the first release, so a
+# freed list is unmapped at once and the drop shows in RSS.
 _RSS_PROBE_PRELUDE = """\
 import pytest
 
@@ -243,6 +244,18 @@ while True:
 NO_HEADROOM_RUNAWAY_MODULE = RUNAWAY_MODULE.replace(
     "bytearray(16 * 1024 * 1024)", "bytearray(16 * 1024)")
 
+# The same runaway, with a small block that outlives it above each chunk. The
+# list is on ``sys``, so the collection that frees the chunks keeps the blocks.
+RUNAWAY_BETWEEN_LIVE_BLOCKS_MODULE = f"""\
+import sys
+
+sys.live_blocks = getattr(sys, "live_blocks", [])
+chunks = []
+while True:
+    {RUNAWAY_ALLOCATION}
+    sys.live_blocks.append(bytearray(100_000))
+"""
+
 # This one swallows its error, so its collection succeeds and nothing widens
 # the bound for it. The chunks are small enough to leave no room for the read
 # of ``/proc``, or for what pytest does after the last import.
@@ -307,6 +320,11 @@ def _run_inner_files(
         # each child ~1.8s of imports and a numba/OpenBLAS thread pool, for
         # nothing the probes use. Anything a probe needs is named with -p.
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        # glibc's own initial value, but a set value stays fixed. Otherwise
+        # the first freed 16 MiB chunk raises it, later chunks come from the
+        # heap, and one small live block above them keeps them in VmRSS after
+        # the guard has freed them (#2801).
+        "MALLOC_MMAP_THRESHOLD_": "131072",
     }
     argv = [
         sys.executable, "-m", "pytest",
@@ -1126,6 +1144,13 @@ def test_a_runaway_at_import_costs_one_full_collection(
     assert len(full_collections) == 1
 
 
+def _rss_readings(output: str) -> list[int]:
+    """Return what each ``RSS_AT_IMPORT_MODULE`` printed, in MB."""
+    return [
+        int(mb)
+        for pair in re.findall(r"RSS=(\d+),(\d+)", output) for mb in pair]
+
+
 def test_runaways_at_import_do_not_add_up(tmp_path: Path) -> None:
     """The data of a runaway module is in its globals, not in a frame."""
     result = _run_inner_files(
@@ -1141,9 +1166,32 @@ def test_runaways_at_import_do_not_add_up(tmp_path: Path) -> None:
     output = result.stdout + result.stderr
 
     assert "2 passed, 3 errors" in output, output
-    before, *later = [
-        int(mb)
-        for pair in re.findall(r"RSS=(\d+),(\d+)", output) for mb in pair]
+    before, *later = _rss_readings(output)
+    assert len(later) == 3, output
+    assert max(later) < before + 64, (before, later)
+
+
+def test_live_blocks_between_the_chunks_do_not_keep_a_runaway_resident(
+    tmp_path: Path,
+) -> None:
+    """What the guard frees must show in ``VmRSS``, whatever else is alive.
+
+    A chunk in the heap of glibc stays resident under a live block, and the
+    test above then fails for memory that the guard did free (#2801).
+    """
+    result = _run_inner_files(
+        tmp_path,
+        {
+            "test_before.py": RSS_AT_IMPORT_MODULE,
+            "test_runaway_1.py": RUNAWAY_BETWEEN_LIVE_BLOCKS_MODULE,
+            "test_runaway_2.py": RUNAWAY_BETWEEN_LIVE_BLOCKS_MODULE,
+            "test_after.py": RSS_AT_IMPORT_MODULE,
+        },
+        "--continue-on-collection-errors", "-s")
+    output = result.stdout + result.stderr
+
+    assert "2 passed, 2 errors" in output, output
+    before, *later = _rss_readings(output)
     assert len(later) == 3, output
     assert max(later) < before + 64, (before, later)
 
