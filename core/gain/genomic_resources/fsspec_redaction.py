@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import traceback
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from threading import Lock
@@ -151,9 +152,15 @@ def _run_redacting_url_credentials[T](fn: Callable[[], T]) -> T:
         reraise = _error_without_url_credentials(exc)
         if reraise is exc:
             # Nothing was redacted. Propagate in place, so the original
-            # traceback and any chain it already carries survive.
+            # traceback and any chain it already carries survive. The
+            # ``sync`` of fsspec keeps the error in its own frame, which the
+            # traceback holds: clear the locals of the finished frames.
             del reraise
+            traceback.clear_frames(exc.__traceback__)
             raise
+        # The original error is dropped here, but the frame of ``sync`` still
+        # names it. Without its traceback it does not hold that frame.
+        exc.__traceback__ = None
     try:
         raise reraise
     finally:

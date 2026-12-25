@@ -14,6 +14,7 @@ import os
 import pathlib
 import tempfile
 import time
+import traceback
 import uuid
 from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, suppress
@@ -2347,7 +2348,10 @@ class FsspecReadWriteProtocol(
                     # Only a spent budget keeps the error. Its traceback holds
                     # this frame, so a local that still names it on return
                     # closes a cycle, which keeps the frames of every caller
-                    # until a garbage collection (ADR 0036).
+                    # until a garbage collection (ADR 0036). An error of the
+                    # publish does not pass the redaction guard, so clear the
+                    # frame of ``sync`` here. The traceback lines survive.
+                    traceback.clear_frames(error.__traceback__)
                     last_error = error
                     break
                 delay = _COPY_BACKOFF_BASE * (3 ** (attempt - 1))

@@ -95,12 +95,18 @@ three, and gain#2808 added the last four:
 - `_run_redacting_url_credentials` deletes its local reference to the exception
   when it raises. The traceback of the exception holds the frame, so the local
   closed a cycle. The `StopIteration` at the end of each resource file ran this
-  code, and the cycle kept the frames up to `AnnotationPipeline.open`.
+  code, and the cycle kept the frames up to `AnnotationPipeline.open`. The `sync`
+  function of `fsspec` also keeps the exception in its own frame, so each HTTP
+  failure closed a second cycle. When the function rebuilds the exception, it
+  clears the traceback of the original. When it raises the original, it clears
+  the locals of the finished frames, and the traceback keeps its lines.
 - `copy_resource_file` keeps the exception of a failed download only when no
   retry is left, and deletes the local when it raises. Before, a download that
   succeeded on a retry left the same cycle. It also clears the traceback of the
-  exception before each retry. The `sync` function of `fsspec` keeps the
-  exception in its own frame, so a real HTTP failure closed a second cycle.
+  exception before each retry, for the same `sync` frame. After the last attempt
+  it clears only the locals of the finished frames, because the caller gets the
+  exception. A failed publish needs this, because it does not pass
+  `_run_redacting_url_credentials`.
 - `_fetch_index_to_local` deletes its local reference to the converted exception
   when it raises. Before, a failed fetch of a remote index left the same cycle.
   It also clears the traceback of the original exception, for the same `sync`
