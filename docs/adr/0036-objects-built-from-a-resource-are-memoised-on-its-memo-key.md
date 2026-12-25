@@ -82,8 +82,8 @@ block table adds from 39 to 483 MiB. A web backend that once opened a pipeline
 kept these objects until it stopped, also after the pipeline left its cache.
 
 Reference counts must release the object, with no run of the cyclic garbage
-collector. Six things had to change for that. gain#2655 changed the first three,
-and gain#2808 added the last three:
+collector. Seven things had to change for that. gain#2655 changed the first
+three, and gain#2808 added the last four:
 
 - `Annotator.pipeline` is weak. A pipeline holds its annotators, so a strong
   reference back made a cycle.
@@ -99,6 +99,8 @@ and gain#2808 added the last three:
 - `copy_resource_file` keeps the exception of a failed download only when no
   retry is left, and deletes the local when it raises. Before, a download that
   succeeded on a retry left the same cycle.
+- `_fetch_index_to_local` deletes its local reference to the converted exception
+  when it raises. Before, a failed fetch of a remote index left the same cycle.
 - `_load_annotator_factory_plugins` runs one `gc.collect()` after it loads the
   plugins. The first build of a process imports them, and third-party code, for
   example `pyparsing`, leaves exceptions in cycles during these imports. Their

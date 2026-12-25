@@ -16,13 +16,18 @@ import re
 import subprocess
 import sys
 import tempfile
+import weakref
 from collections.abc import Iterator
 from typing import Any
 
+import aiohttp
 import pysam
 import pytest
 import pytest_mock
-from gain.genomic_resources.fsspec_protocol import build_fsspec_protocol
+from gain.genomic_resources.fsspec_protocol import (
+    FsspecReadOnlyProtocol,
+    build_fsspec_protocol,
+)
 from gain.genomic_resources.repository import ReadOnlyRepositoryProtocol
 from gain.genomic_resources.testing import (
     build_filesystem_test_protocol,
@@ -289,3 +294,49 @@ def test_remote_open_leaves_the_process_cwd_alone(
 
     assert chdirs == []
     assert cwds_at_open == [str(workdir)]
+
+
+class _Held:
+    """An object that a caller of the open holds in a local variable."""
+
+
+def _drop_a_failed_open(
+    proto: ReadOnlyRepositoryProtocol, opener: str, filename: str,
+) -> tuple[weakref.ref[_Held], str]:
+    """Catch and drop a failed open while a local holds an object."""
+    held = _Held()
+    caught = ""
+    try:
+        getattr(proto, opener)(proto.get_resource("res"), filename)
+    except OSError as exc:
+        caught = str(exc)
+    return weakref.ref(held), caught
+
+
+@_ONE_ROW_OPENS
+@pytest.mark.usefixtures("no_cyclic_gc")
+def test_a_dropped_index_fetch_failure_frees_the_locals_of_the_caller(
+    builder: PositionScoreBuilder | VcfInfoScoreBuilder, filename: str,
+    opener: str, pysam_class: str,
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "grr"
+    a_grr().with_resource("res", builder).build_repo(root)
+
+    with serving_http(root) as base_url:
+        proto = build_fsspec_protocol(f"i2808-{filename}", base_url)
+        assert isinstance(proto, FsspecReadOnlyProtocol)
+        real_open = proto.filesystem.open
+
+        def failing_open(path: str, *args: Any, **kwargs: Any) -> Any:
+            if path.endswith(".tbi"):
+                # Not an ``OSError``: the protocol converts it into one.
+                raise aiohttp.ClientPayloadError("payload is not completed")
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(proto.filesystem, "open", failing_open)
+
+        ref, caught = _drop_a_failed_open(proto, opener, filename)
+
+    assert f"could not fetch index '{filename}.tbi'" in caught
+    assert ref() is None

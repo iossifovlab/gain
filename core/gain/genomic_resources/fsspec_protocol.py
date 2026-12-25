@@ -1246,7 +1246,6 @@ class FsspecReadOnlyProtocol(
         error, for example an internal bug, passes through with its type and
         traceback.
         """
-        converted: OSError | None = None
         try:
             return self._copy_resource_file_to_local(
                 resource, index_filename, dest_dir)
@@ -1257,7 +1256,12 @@ class FsspecReadOnlyProtocol(
                 f"could not fetch index '{index_filename}' of resource "
                 f"'{resource.resource_id}': "
                 f"{_error_without_url_credentials(exc)}")
-        raise converted
+        # The traceback of the raised error holds this frame, so a local that
+        # still names the error closes a cycle (ADR 0036).
+        try:
+            raise converted
+        finally:
+            del converted
 
     def open_fasta_file(
             self, resource: GenomicResource,
