@@ -1,4 +1,3 @@
-# pylint: disable=C0116
 """A failure that passes the credential redaction leaves no garbage behind."""
 import weakref
 
@@ -39,6 +38,7 @@ def _drop_a_failure(message: str) -> tuple[weakref.ref[_Held], str]:
 def test_a_dropped_failure_frees_the_locals_of_the_caller(
     message: str, expected: str,
 ) -> None:
+    """Free the locals of the caller on the redacted and unchanged paths."""
     ref, caught = _drop_a_failure(message)
 
     assert caught == expected
