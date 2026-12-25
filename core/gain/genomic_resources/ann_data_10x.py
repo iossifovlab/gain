@@ -13,17 +13,20 @@ import gzip
 import types
 import warnings
 from collections.abc import Iterator, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import h5py
 import numpy as np
 import pandas as pd
-from anndata import AnnData
-from anndata.io import read_mtx
-from anndata.utils import make_index_unique
 from scipy.sparse import csr_matrix
 
 from gain import logging
+
+if TYPE_CHECKING:
+    # anndata is imported inside the functions that use it: it loads
+    # ``dask.array`` and ``scipy.linalg``, and ``import gain.grr`` must not
+    # (ADR 0033).
+    from anndata import AnnData
 
 logger = logging.getLogger(__name__)
 
@@ -248,6 +251,9 @@ def _apply_var(
     legacy: bool,
 ) -> None:
     """Index the variables as asked, keeping the other name beside them."""
+    # pylint: disable-next=import-outside-toplevel
+    from anndata.utils import make_index_unique
+
     if parameters.var_names == _BY_SYMBOL:
         var_names = pd.Index(features[_FEATURE_SYMBOL].array)
         if parameters.make_unique:
@@ -289,6 +295,8 @@ def _empty_matrix(matrix_path: str) -> AnnData:
     its ``layers: None (.X)`` line only when ``X`` is set, so an unset one
     would make the statistic differ from the full read's by that line.
     """
+    from anndata import AnnData  # pylint: disable=import-outside-toplevel
+
     rows, columns = _read_matrix_market_shape(matrix_path)
     return AnnData(csr_matrix((rows, columns), dtype=np.float32))
 
@@ -323,6 +331,8 @@ def read_10x_mtx(
     for the statistics build, which reads neither ``X`` nor anything
     computed from it.
     """
+    from anndata.io import read_mtx  # pylint: disable=import-outside-toplevel
+
     parameters = parameters if parameters is not None else TenXMtxParameters()
 
     # ``AnnData.T`` is untyped upstream, hence the annotation.
@@ -580,6 +590,8 @@ def read_10x_h5(
     identical.  It exists for the statistics build, which reads neither
     ``X`` nor anything computed from it.
     """
+    from anndata import AnnData  # pylint: disable=import-outside-toplevel
+
     parameters = parameters if parameters is not None else TenXH5Parameters()
 
     with h5py.File(file_path, "r") as h5:
