@@ -146,11 +146,15 @@ test.describe('Single annotation value type rendering', () => {
     const valueHeader = container.locator('.value-grid-header', { hasText: 'Value' });
     const cmp = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'base' });
 
+    // The sort icon renders in the same pass as the cells, so wait for it
+    // before the one-shot read of the cells (#2807).
     await valueHeader.click();
+    await expect(valueHeader).toContainText('keyboard_arrow_up');
     const ascending = await cells.allTextContents();
     expect(ascending).toEqual([...ascending].sort((a, b) => cmp(a, b)));
 
     await valueHeader.click();
+    await expect(valueHeader).toContainText('keyboard_arrow_down');
     const descending = await cells.allTextContents();
     expect(descending).toEqual([...descending].sort((a, b) => cmp(b, a)));
   });
