@@ -142,6 +142,15 @@ async def await_build(future: "Future[_T]") -> _T:
     held the exception would make a reference cycle: the traceback of the
     exception holds this frame, and this frame holds the waiter
     (iossifovlab/gain#2810).
+
+    The method drops ``future`` when it ends, for the same reason: a failed
+    future holds its exception, the traceback of the exception holds this
+    frame, and this frame would hold the future. The cycle would keep the
+    frames of the callers, with their local variables, until a full garbage
+    collection. A caller that keeps the future in a local variable or a
+    parameter makes the same cycle through its own frame, so it must drop
+    the future too. A caller that passes the future inline has nothing to
+    drop (iossifovlab/gain#2812).
     """
     loop = asyncio.get_running_loop()
     waiter: asyncio.Future[None] = loop.create_future()
@@ -152,11 +161,14 @@ async def await_build(future: "Future[_T]") -> _T:
     # For an already-done future (e.g. the test FakeFuture, which fires its
     # callbacks immediately at add_done_callback time) this still schedules the
     # settle on the loop, so the await below resolves on the next loop turn.
-    future.add_done_callback(_on_done)
-    await waiter
-    if future.cancelled():
-        raise BuildCancelled
-    return future.result()
+    try:
+        future.add_done_callback(_on_done)
+        await waiter
+        if future.cancelled():
+            raise BuildCancelled
+        return future.result()
+    finally:
+        del future
 
 
 class LoggedLock:

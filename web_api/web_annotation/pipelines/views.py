@@ -992,12 +992,19 @@ class PipelineValidation(AsyncAnnotationBaseView):
         no-op once a worker has picked it up, and Python cannot interrupt a
         running thread. Queued-and-superseded is the case this addresses, and
         it is the one a debounced editor produces in bulk.
+
+        The method drops ``future`` when it ends, as ``await_build`` does:
+        the traceback of a failed task holds this frame, so a ``future``
+        left here would make a reference cycle. A caller that keeps the
+        future in a local variable or a parameter must drop it too.
         """
         try:
             return await await_build(future)
         except asyncio.CancelledError:
             future.cancel()
             raise
+        finally:
+            del future
 
     async def _acount_annotators(self, content: str) -> int | None:
         """Await the declared-annotator count on the bounded validation pool.
