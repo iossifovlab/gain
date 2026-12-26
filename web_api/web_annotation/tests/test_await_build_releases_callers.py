@@ -1,7 +1,6 @@
 # W0621: a test takes a fixture by name. C0116: the test names say what holds.
-# R0903: a stub needs no public methods. W0212: a test calls the method of the
-# view that awaits the task.
-# pylint: disable=W0621,C0116,R0903,W0212
+# R0903: a stub needs no public methods.
+# pylint: disable=W0621,C0116,R0903
 """A failed pool task leaves no reference cycle in the methods that await it.
 
 A failed future holds its exception, and the traceback of the exception
