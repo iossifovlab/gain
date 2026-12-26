@@ -146,7 +146,7 @@ describe('Pipeline state after a login', () => {
     expect(button.disabled).toBe(false);
   });
 
-  it('should cancel the pending login request when the user leaves the login page', () => {
+  it('should cancel the pending login request when the component is destroyed without the router', () => {
     const loginFixture = TestBed.createComponent(LoginComponent);
     loginFixture.detectChanges();
     loginFixture.componentInstance.login();
