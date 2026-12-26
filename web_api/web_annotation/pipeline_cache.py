@@ -26,6 +26,7 @@ from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.utils.log_safety import escape_unsafe_characters
 from gain.utils.zulip_logging import zulip_logger
 
+from web_annotation.collector_pause import COLLECTOR_PAUSE
 from web_annotation.executor import TaskExecutor, ThreadedTaskExecutor
 
 logger = logging.getLogger(__name__)
@@ -485,6 +486,19 @@ class LRUPipelineCache:
     pool (see ``_unload_cancelled_build``).
     ``load_timeout`` is passed to the loader pool as its ``job_timeout``;
     see ``ThreadedTaskExecutor`` for what that does and does not cancel.
+
+    Automatic garbage collection is off in the whole process while a build
+    of any cache runs, the ``open()`` of the pipeline included. A build
+    makes millions of objects, which would start full collections, and a
+    full collection stops every thread of the backend. When the last
+    parallel build ends, also when it fails, ``gc.freeze()`` excludes the
+    objects in memory from later collections, and automatic collection
+    returns to its state before the first build. Without the freeze, the
+    first full collection after a build would visit all the new objects.
+
+    Only reference counts free a frozen object. A reference cycle that
+    holds a pipeline therefore keeps it in memory until the process stops,
+    also after the pipeline leaves the cache.
     """
 
     def __init__(
@@ -618,8 +632,9 @@ class LRUPipelineCache:
         """
         started = time.monotonic()
         try:
-            pipeline = self._load_pipeline_raw(
-                raw=raw, grr=grr, pipeline_id=pipeline_id)
+            with COLLECTOR_PAUSE.hold():
+                pipeline = self._load_pipeline_raw(
+                    raw=raw, grr=grr, pipeline_id=pipeline_id)
         except Exception as exc:
             first_line = str(exc).split("\n", 1)[0]
             _warn_if_slow_build(
