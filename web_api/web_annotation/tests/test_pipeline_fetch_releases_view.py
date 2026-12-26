@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import cast
 
 import pytest
-from asgiref.sync import async_to_sync
+from asgiref.sync import SyncToAsync, async_to_sync
 from gain.genomic_resources.repository import GenomicResourceRepo
 from rest_framework.exceptions import NotFound, ValidationError
 
@@ -139,6 +139,7 @@ def _fetch_error(cache: AnyCache) -> FailedFetch:
     user = WebAnnotationAnonymousUser(session_id="s")
     try:
         view.get_pipeline(PIPELINE_ID, user)
+    # Blind: the tests assert the type of whatever the fetch raises.
     except Exception as error:  # ruff: ignore[blind-except]
         return FailedFetch(
             weakref.ref(view), type(error), type(error.__cause__))
@@ -159,6 +160,7 @@ async def _afetch_error(cache: AnyCache) -> FailedFetch:
     user = WebAnnotationAnonymousUser(session_id="s")
     try:
         await view.aget_pipeline(PIPELINE_ID, user)
+    # Blind: the tests assert the type of whatever the fetch raises.
     except Exception as error:  # ruff: ignore[blind-except]
         return FailedFetch(
             weakref.ref(view), type(error), type(error.__cause__))
@@ -358,8 +360,11 @@ def test_failed_access_check_after_a_miss_releases_the_view(
 
 async def _acancelled_fetch(
     cache: AnyCache, started: threading.Event,
+    before_cancel: Callable[[], None] | None = None,
 ) -> weakref.ref[AnnotationMixin]:
     """Cancel a fetch once its off-loop call has ``started``.
+
+    ``before_cancel`` runs on the loop thread, so it blocks the loop.
 
     ``asyncio.wait`` does not raise the ``CancelledError`` here, so its
     traceback does not hold this frame.
@@ -369,6 +374,8 @@ async def _acancelled_fetch(
     user = WebAnnotationAnonymousUser(session_id="s")
     task = asyncio.create_task(view.aget_pipeline(PIPELINE_ID, user))
     assert await asyncio.to_thread(started.wait, TIMEOUT)
+    if before_cancel is not None:
+        before_cancel()
     task.cancel()
     await asyncio.wait([task])
     assert task.cancelled()
@@ -396,5 +403,35 @@ def test_cancelled_fetch_releases_the_view_when_its_worker_fails(
 
     view = asyncio.run(_acancelled_fetch(StubCache(misses=1), started))
     cancelled.set()
+
+    assert _is_released(view)
+
+
+@pytest.mark.parametrize(
+    "off_loop_call", ["put_pipeline", "_check_pipeline_access"])
+def test_fetch_cancelled_after_its_worker_fails_releases_the_view(
+    off_loop_call: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The worker thread fails before the request sees the cancellation."""
+    started = threading.Event()
+    may_fail = threading.Event()
+
+    def fail(
+        _view: AnnotationMixin, _pipeline_id: str, _user: BaseUser,
+    ) -> None:
+        started.set()
+        may_fail.wait(TIMEOUT)
+        raise ValueError("the pipeline does not exist")
+
+    def finish_worker() -> None:
+        may_fail.set()
+        # The executor has one thread, so this job runs after the worker.
+        SyncToAsync.single_thread_executor.submit(int).result(TIMEOUT)
+
+    monkeypatch.setattr(AnnotationMixin, off_loop_call, fail)
+
+    view = asyncio.run(_acancelled_fetch(
+        StubCache(misses=1), started, before_cancel=finish_worker))
 
     assert _is_released(view)
