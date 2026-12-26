@@ -2065,9 +2065,22 @@ def _reannotate_info(
     info: str,
     batch_size: int,
 ) -> pathlib.Path:
-    """Reannotate one record at 1:15 and return the path of the output.
+    """Reannotate one record at 1:15 and return the path of the output."""
+    return _reannotate_infos(
+        pipeline, tmp_path, declarations, alts, [info], batch_size)
 
-    The input is in Latin-1, so a non-ASCII ``info`` is not valid UTF-8.
+
+def _reannotate_infos(
+    pipeline: ReannotationPipeline,
+    tmp_path: pathlib.Path,
+    declarations: list[str],
+    alts: str,
+    infos: list[str],
+    batch_size: int,
+) -> pathlib.Path:
+    """Reannotate one record for each info, at 1:15, 1:16 and so on.
+
+    The input is in Latin-1, so a non-ASCII info is not valid UTF-8.
     """
     in_file = tmp_path / "in.vcf"
     setup_vcf(in_file, "\n".join([
@@ -2075,7 +2088,8 @@ def _reannotate_info(
         *(f'##INFO=<ID={decl},Description="Input">' for decl in declarations),
         "##contig=<ID=1>",
         "#CHROM POS ID REF ALT QUAL FILTER INFO",
-        f"1 15 . C {alts} . . {info}",
+        *(f"1 {pos} . C {alts} . . {info}"
+          for pos, info in enumerate(infos, start=15)),
     ]))
     in_file.write_text(in_file.read_text("utf8"), "latin-1")
     out_file = tmp_path / "out.vcf"
@@ -2099,6 +2113,13 @@ def _unreadable_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [
         rec.getMessage() for rec in caplog.records
         if "cannot read the value of INFO field a" in rec.getMessage()]
+
+
+def _too_few_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return the warnings about too few values of ``a``."""
+    return [
+        rec.getMessage() for rec in caplog.records
+        if "too few values for INFO field a" in rec.getMessage()]
 
 
 @pytest.fixture
@@ -2141,6 +2162,11 @@ def copy_a_compute_b(
     ("1", "Integer", "T,A", "a=7"),
     ("1", "String", "T,A", "a=x"),
     ("0", "Flag", "T,A", "a"),
+    ("A", "Float", "T,A", "a=."),
+    ("A", "String", "T,A", "a=."),
+    ("A", "Float", "T,A", "a=1"),
+    ("A", "Float", "T,A", "a"),
+    ("A", "Float", "T", "a"),
 ])
 def test_annotate_vcf_reannotation_keeps_the_input_value_of_a_copied_field(
     copy_a_compute_b: ReannotationPipeline,
@@ -2227,6 +2253,14 @@ def copy_a_read_a(
         ("R", "Integer", "T", "a=7,8", (7, 8), 0),
         ("1", "Integer", "T", "a=.", None, 0),
         ("A", "Integer", "T", "a=.", None, 0),
+        ("A", "Float", "T,A", "a=.", None, 0),
+        ("A", "Integer", "T,A", "a=.", None, 0),
+        ("A", "String", "T,A", "a=.", ".", 0),
+        ("A", "Character", "T,A", "a=.", ".", 0),
+        ("A", "Float", "T", "a", None, 0),
+        ("A", "Float", "T,A", "a", None, 0),
+        ("A", "String", "T", "a", None, 0),
+        ("A", "String", "T,A", "a", None, 0),
         ("2", "Integer", "T", "a=.", (None,), 0),
         ("R", "Integer", "T", "a=.", (None,), 0),
         ("0", "Flag", "T", "a", True, 0),
@@ -2267,21 +2301,88 @@ def test_annotate_vcf_reannotation_gives_a_copied_value_to_an_annotator(
     read = ",".join(["done"] * n_alleles)
     assert _info_columns(out_file) == [f"{copied};read={read}"]
     assert len(_unreadable_warnings(caplog)) == n_warnings
+    assert _too_few_warnings(caplog) == []
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize(
+    ("info_type", "alts", "copied", "expected", "n_too_few"), [
+        ("String", "T,A", "a=x,y", ["x", "y"], 0),
+        ("Float", "T,A", "a=1,2", [1.0, 2.0], 0),
+        ("Float", "T,A,G", "a=1,2", [1.0, 2.0, None], 1),
+        ("Float", "T,A,G", "a=1,.", [1.0, None, None], 1),
+        ("Float", "T,A,G", "a=.,.", [None, None, None], 1),
+        ("String", "T,A,G", "a=.,.", [".", ".", None], 1),
+    ])
 def test_annotate_vcf_reannotation_gives_each_allele_its_number_a_value(
     copy_a_read_a: tuple[_ContextReader, ReannotationPipeline],
     tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    info_type: str,
+    alts: str,
+    copied: str,
+    expected: list[Any],
+    n_too_few: int,
     batch_size: int,
 ) -> None:
     reader, pipeline = copy_a_read_a
 
-    _reannotate_info(
-        pipeline, tmp_path,
-        ["a,Number=A,Type=String"], "T,A", "a=x,y", batch_size)
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        out_file = _reannotate_info(
+            pipeline, tmp_path,
+            [f"a,Number=A,Type={info_type}"], alts, copied, batch_size)
 
-    assert reader.seen == ["x", "y"]
+    assert reader.seen == expected
+    read = ",".join(["done"] * len(expected))
+    assert _info_columns(out_file) == [f"{copied};read={read}"]
+    assert len(_too_few_warnings(caplog)) == n_too_few
+    assert _unreadable_warnings(caplog) == []
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_reannotation_warns_once_about_too_few_values(
+    copy_a_read_a: tuple[_ContextReader, ReannotationPipeline],
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    batch_size: int,
+) -> None:
+    reader, pipeline = copy_a_read_a
+
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        _reannotate_infos(
+            pipeline, tmp_path,
+            ["a,Number=A,Type=Float"], "T,A", ["a=1", "a=1"], batch_size)
+
+    assert reader.seen == [1.0, None, 1.0, None]
+    warnings = _too_few_warnings(caplog)
+    assert len(warnings) == 1
+    assert "INFO field a at 1:15;" in warnings[0]
+    assert _unreadable_warnings(caplog) == []
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize(("infos", "expected"), [
+    (["a=caf\xe9", "a=x"], [None, None, "x", None]),
+    (["a=x", "a=caf\xe9"], ["x", None, None, None]),
+])
+def test_annotate_vcf_reannotation_warns_about_each_problem_of_a_field(
+    copy_a_read_a: tuple[_ContextReader, ReannotationPipeline],
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    infos: list[str],
+    expected: list[Any],
+    batch_size: int,
+) -> None:
+    reader, pipeline = copy_a_read_a
+
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        _reannotate_infos(
+            pipeline, tmp_path,
+            ["a,Number=A,Type=String"], "T,A", infos, batch_size)
+
+    assert reader.seen == expected
+    assert len(_unreadable_warnings(caplog)) == 1
+    assert len(_too_few_warnings(caplog)) == 1
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])

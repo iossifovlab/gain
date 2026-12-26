@@ -103,6 +103,7 @@ class _VCFSource(Source):
             for k, v in self.header.info.items()
         }
         self._unreadable_warned: set[str] = set()
+        self._too_few_warned: set[str] = set()
 
     def __enter__(self) -> _VCFSource:
         self.vcf = VariantFile(self.path, "r")
@@ -149,6 +150,28 @@ class _VCFSource(Source):
         # an empty tuple.
         return None if value in {(), (None,), (".",)} else value
 
+    def _read_allele_value(
+        self, key: str, variant: VariantRecord, alt_idx: int,
+    ) -> Any:
+        """Return the value of one allele; ``None`` if it has no value."""
+        values = self._read_value(key, variant)
+        if not values:
+            return None
+        # A single ``.`` is a missing value for the whole field.
+        if values in {(None,), (".",)}:
+            return values[0]
+        if alt_idx >= len(values):
+            if key not in self._too_few_warned:
+                self._too_few_warned.add(key)
+                logger.warning(
+                    "too few values for INFO field %s at %s:%s; annotators "
+                    "get a missing value for each allele with no value; "
+                    "further records with too few values of this field are "
+                    "not reported",
+                    key, variant.chrom, variant.pos)
+            return None
+        return values[alt_idx]
+
     def _convert_info(self, alt_idx: int, variant: VariantRecord) -> dict:
         result = {}
         for k in variant.info:
@@ -158,8 +181,7 @@ class _VCFSource(Source):
                 # The value is not unreadable, so the error must propagate.
                 result[k] = variant.info[k]
             elif number == "A":
-                values = self._read_value(k, variant)
-                result[k] = None if values is None else values[alt_idx]
+                result[k] = self._read_allele_value(k, variant, alt_idx)
             elif number == ".":
                 result[k] = self._read_multi_value(k, variant)
             else:
