@@ -15,7 +15,8 @@ import asyncio
 import gc
 import time
 import weakref
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
+from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -113,21 +114,25 @@ def _is_released(ref: weakref.ref) -> bool:
     return ref() is None
 
 
-async def _await_failed_build(
+async def _await_failed_task(
+    await_task: Callable[[Future[None]], Awaitable[None]],
     executor: ThreadedTaskExecutor,
 ) -> weakref.ref[LocalObject]:
     local = LocalObject()
     try:
-        await await_build(executor.execute(_fail))
+        await await_task(executor.execute(_fail))
     except ValueError:
         return weakref.ref(local)
     raise AssertionError("the task did not fail")
 
 
-def test_await_build_of_a_failed_task_releases_the_caller(
+@pytest.mark.parametrize(
+    "await_task", [await_build, PipelineValidation._await_cancellable])
+def test_await_of_a_failed_task_releases_the_caller(
+    await_task: Callable[[Future[None]], Awaitable[None]],
     executor: ThreadedTaskExecutor,
 ) -> None:
-    local = asyncio.run(_await_failed_build(executor))
+    local = asyncio.run(_await_failed_task(await_task, executor))
 
     assert _is_released(local)
 
@@ -166,22 +171,3 @@ def test_failed_annotate_releases_the_pipeline_and_the_request(
 
     assert _is_released(failed.pipeline)
     assert _is_released(failed.request)
-
-
-async def _await_failed_validation_task(
-    executor: ThreadedTaskExecutor,
-) -> weakref.ref[LocalObject]:
-    local = LocalObject()
-    try:
-        await PipelineValidation._await_cancellable(executor.execute(_fail))
-    except ValueError:
-        return weakref.ref(local)
-    raise AssertionError("the task did not fail")
-
-
-def test_await_cancellable_of_a_failed_task_releases_the_caller(
-    executor: ThreadedTaskExecutor,
-) -> None:
-    local = asyncio.run(_await_failed_validation_task(executor))
-
-    assert _is_released(local)

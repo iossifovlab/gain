@@ -158,10 +158,11 @@ async def await_build(future: "Future[_T]") -> _T:
     def _on_done(_source: "Future[_T]") -> None:
         loop.call_soon_threadsafe(_settle, waiter)
 
-    # For an already-done future (e.g. the test FakeFuture, which fires its
-    # callbacks immediately at add_done_callback time) this still schedules the
-    # settle on the loop, so the await below resolves on the next loop turn.
     try:
+        # For an already-done future (e.g. the test FakeFuture, which fires its
+        # callbacks immediately at add_done_callback time) this still schedules
+        # the settle on the loop, so the await below resolves on the next loop
+        # turn.
         future.add_done_callback(_on_done)
         await waiter
         if future.cancelled():
