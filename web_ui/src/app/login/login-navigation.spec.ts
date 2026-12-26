@@ -203,3 +203,17 @@ describe('Navigation away from the login page', () => {
     expect(router.url).toBe('/register');
   });
 });
+
+describe('Navigation away from the login page without a mounted router outlet', () => {
+  it('should not wait or fail when the login page is not mounted', async() => {
+    // AppComponent renders the outlet only after GET /api/user_info succeeds. Until
+    // then, the router activates the login route without a LoginComponent.
+    TestBed.configureTestingModule({ providers: [provideRouter(routes)] });
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl('/login');
+
+    await router.navigateByUrl('/register');
+
+    expect(router.url).toBe('/register');
+  });
+});

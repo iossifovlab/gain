@@ -15,7 +15,10 @@ export const routes: Routes = [
   {
     path: 'login',
     component: LoginComponent,
-    canDeactivate: [(login: LoginComponent): Observable<boolean> => login.waitForPendingLogin()],
+    // The router passes null when no router outlet shows the login page.
+    canDeactivate: [
+      (login: LoginComponent | null): Observable<boolean> | boolean => login?.waitForPendingLogin() ?? true
+    ],
   },
   { path: 'register', component: RegistrationComponent },
   { path: 'about', component: AboutPageComponent },
