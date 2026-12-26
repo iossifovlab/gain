@@ -323,6 +323,39 @@ describe('AnnotationPipelineComponent', () => {
     expect(pipelineStateService.currentTemporaryPipelineStatus()).toBe('failed');
   });
 
+  it('does not adopt an unknown pipeline that was unloaded (#2791)', () => {
+    // The idle limit drops the temporary pipeline of an older session of the
+    // user, and that frame arrives while the first autosave is in flight.
+    const notifications = new Subject<PipelineNotification>();
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+      .mockReturnValueOnce(notifications.asObservable());
+    component.ngOnInit();
+    component.currentPipelineText = 'edited config';
+
+    notifications.next(new PipelineNotification('old-session', 'unloaded'));
+
+    expect(component.currentTemporaryPipelineId).toBe('');
+    expect(pipelineStateService.currentTemporaryPipelineId()).toBe('');
+  });
+
+  it('replaces an adopted pipeline id with the id that the autosave returns (#2791)', () => {
+    const notifications = new Subject<PipelineNotification>();
+    vi.spyOn(socketNotificationsServiceMock, 'getPipelineNotifications')
+      .mockReturnValueOnce(notifications.asObservable());
+    const saved = new Subject<string>();
+    vi.spyOn(annotationPipelineServiceMock, 'savePipeline').mockReturnValueOnce(saved.asObservable());
+    component.ngOnInit();
+    component.currentPipelineText = 'edited config';
+    component.autoSave().subscribe();
+    notifications.next(new PipelineNotification('other-session', 'loaded'));
+
+    saved.next('this-session');
+
+    expect(component.currentTemporaryPipelineId).toBe('this-session');
+    expect(pipelineStateService.currentTemporaryPipelineId()).toBe('this-session');
+    expect(component.currentTemporaryPipelineStatus).toBe('loading');
+  });
+
   it('does not reconnect for non-close events', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const setupSpy = vi.spyOn(component as any, 'setupPipelineWebSocketConnection');

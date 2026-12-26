@@ -597,7 +597,7 @@ def test_list_pipelines_reports_failed_load_with_reason(
 ) -> None:
     """A pipeline whose deferred build failed lists as 'failed' + reason (#155).
 
-    The listing is the durable signal after a page refresh: a build that failed
+    The listing is the signal after a page refresh: a cached build that failed
     must read as a distinct 'failed' status carrying an actionable error, not a
     bare 'unloaded' indistinguishable from a never-loaded or deleted pipeline.
     """
@@ -630,7 +630,7 @@ def test_list_pipeline_recovers_from_failed_to_loaded(
 ) -> None:
     """Re-saving a good config flips the listing 'failed' -> 'loaded' (#155).
 
-    The durable failed status must not be sticky: once the config is fixed and
+    The failed status must not be sticky: once the config is fixed and
     the deferred build succeeds, the listing reports 'loaded' with no error.
     """
     cache = LRUPipelineCache(test_grr, 16)

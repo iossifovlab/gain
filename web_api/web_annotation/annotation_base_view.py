@@ -142,7 +142,12 @@ class AnnotationMixin:
     invariant -- see iossifovlab/gain#163).
     """
 
-    lru_cache = LRUPipelineCache(GRR, settings.PIPELINES_CACHE_SIZE)
+    lru_cache = LRUPipelineCache(
+        GRR,
+        settings.PIPELINES_CACHE_SIZE,
+        idle_limit_seconds=settings.PIPELINE_IDLE_LIMIT_SECONDS,
+        exempt_ids=GRR_PIPELINES,
+    )
 
     JOB_EXECUTOR: TaskExecutor = ThreadedTaskExecutor(
             max_workers=settings.ANNOTATION_MAX_WORKERS,

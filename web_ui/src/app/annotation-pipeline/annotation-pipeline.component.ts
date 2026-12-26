@@ -347,7 +347,11 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
         // ignores the resync frame during that initial-load window, so the stale
         // temp id is not resurrected and does not hijack the status-bar query
         // (getPipelineInfo uses currentTemporaryPipelineId() || selectedPipelineId()).
+        // An 'unloaded' frame never announces the awaited pipeline. It can name
+        // the temporary pipeline of another session of the user, which the
+        // backend dropped at the idle limit (#2791).
         if (
+          notification.status !== 'unloaded' &&
           !this.currentTemporaryPipelineId &&
           this.pipelinesLoaded &&
           this.isPipelineChanged() &&
@@ -1052,8 +1056,9 @@ export class AnnotationPipelineComponent implements OnInit, OnDestroy, AfterView
     ).pipe(
       tap((pipelineId: string) => {
         // Set what ID should be used for the next autosave
-        // it's better to reuse the same temporary pipeline
-        if (this.currentTemporaryPipelineId === '') {
+        // it's better to reuse the same temporary pipeline. The response
+        // also replaces an id adopted from a frame of another session.
+        if (this.currentTemporaryPipelineId !== pipelineId) {
           this.currentTemporaryPipelineId = pipelineId;
           this.pipelineStateService.currentTemporaryPipelineId.set(pipelineId);
           // Immediately mark as loading to prevent incoming notifications

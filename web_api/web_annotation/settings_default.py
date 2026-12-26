@@ -102,12 +102,9 @@ ANONYMOUS_JOB_TTL_HOURS = _parse_ttl_hours(
     os.environ.get("GPFWA_ANONYMOUS_JOB_TTL_HOURS", "24"))
 
 
-# Seconds a pipeline build may run on its loader thread before the build,
-# when it ends, logs one warning through ``zulip_logger()``. The wait in the
-# queue of the loader pool is not counted. 0 or a negative value turns the
-# warning off. A value that is not a finite number gives the default, so a
-# typo cannot stop the settings import.
-def _parse_build_warn_seconds(raw: str, default: float = 60.0) -> float:
+# A value that is not a finite number gives the default, so a typo cannot
+# stop the settings import.
+def _parse_finite_seconds(raw: str, default: float) -> float:
     try:
         value = float(raw)
     except ValueError:
@@ -117,8 +114,20 @@ def _parse_build_warn_seconds(raw: str, default: float = 60.0) -> float:
     return value
 
 
-PIPELINE_BUILD_WARN_SECONDS = _parse_build_warn_seconds(
-    os.environ.get("GPFWA_PIPELINE_BUILD_WARN_SECONDS", "60"))
+# Seconds a pipeline build may run on its loader thread before the build,
+# when it ends, logs one warning through ``zulip_logger()``. The wait in the
+# queue of the loader pool is not counted. 0 or a negative value turns the
+# warning off.
+PIPELINE_BUILD_WARN_SECONDS = _parse_finite_seconds(
+    os.environ.get("GPFWA_PIPELINE_BUILD_WARN_SECONDS", "60"), default=60.0)
+
+
+# Seconds a pipeline may stay unused in the pipeline cache. The next put
+# after that drops it, unless it is a GRR pipeline. 0 or a negative value
+# turns the limit off.
+PIPELINE_IDLE_LIMIT_SECONDS = _parse_finite_seconds(
+    os.environ.get("GPFWA_PIPELINE_IDLE_LIMIT_SECONDS", "3600"),
+    default=3600.0)
 
 
 # Number of reverse proxies in front of this application, i.e. how many

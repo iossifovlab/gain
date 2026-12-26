@@ -399,11 +399,14 @@ class ListPipelines(AnnotationBaseView):
     def _pipeline_status(
         self, pipeline_id: str,
     ) -> tuple[str, str | None]:
-        """Resolve the durable load status for the listing (#155).
+        """Resolve the load status for the listing (#155).
 
         A finished-but-failed deferred build (#150 H1) reads as a distinct
         'failed' carrying an actionable reason, so a refresh does not collapse
         it back to a bare 'unloaded' indistinguishable from never-loaded.
+        The 'failed' status lasts until the entry leaves the cache, for
+        example at the idle limit. The pipeline then reads as 'unloaded'
+        until a request builds it again.
         """
         if self.lru_cache.is_pipeline_loaded(pipeline_id):
             return "loaded", None
