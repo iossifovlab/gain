@@ -398,12 +398,16 @@ def test_an_override_that_delegates_makes_one_query_for_each_allele(
         donor.source_genome, donor.target_genome)
     annotator.open()
     alleles = [VCFAllele("22", 25, "TAA", "T"), VCFAllele("22", 30, "A", "G")]
+    others = [Position("22", 30), Region("22", 25, 35)]
     queries = mocker.spy(BlockTableReader, "lookup")
     point_queries = mocker.spy(BlockTableReader, "lookup_one")
 
-    result = lifted(annotator.batch_annotate(alleles, [{}, {}]))
+    result = lifted(annotator.batch_annotate(
+        [*alleles, *others], [{}, {}, {}, {}]))
 
     assert result[0] == VCFAllele("22", 5, "TAA", "T")
     assert result[1] is not None
-    assert queries.call_count == len(alleles)
+    assert result[2:] == [Position("chr22", 10), Region("chr22", 5, 15)]
+    # One query for each allele, and one for the position and the region.
+    assert queries.call_count == len(alleles) + 1
     assert point_queries.call_count == 0

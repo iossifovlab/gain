@@ -341,6 +341,8 @@ def test_the_http_filesystem_of_duckdb_finds_only_the_literal_name(
     tmp_path: pathlib.Path, filename: str,
 ) -> None:
     (tmp_path / GLOB_NAMES[filename]).write_bytes(b"neighbour")
+    # The class is private and has no public accessor. A chain never shows
+    # the paths that ``glob`` returns, so the test calls ``glob`` directly.
     filesystem = liftover_block_table._DuckDBHTTPFileSystem()  # pylint: disable=protected-access
 
     with serving_http(tmp_path) as url:
