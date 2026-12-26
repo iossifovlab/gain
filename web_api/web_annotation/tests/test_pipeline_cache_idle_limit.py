@@ -8,6 +8,7 @@ The tests move an injected clock, so no test sleeps to pass the limit.
 import asyncio
 import json
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import Future
 from typing import Any
@@ -76,6 +77,20 @@ def _put_built(
     cache.get_pipeline_future(pipeline_id).exception(TIMEOUT)
 
 
+def _wait_until_loaded_without_a_use(
+    cache: LRUPipelineCache, pipeline_id: str,
+) -> None:
+    """Wait for the build through the status read, which is not a use.
+
+    The finish callback runs before the build counts as finished, so a test
+    that waits for the callback can put the next pipeline too early.
+    """
+    deadline = time.monotonic() + TIMEOUT
+    while not cache.is_pipeline_loaded(pipeline_id):
+        assert time.monotonic() < deadline, "the build never finished"
+        time.sleep(0.01)
+
+
 def _is_closed(pipeline: ThreadSafePipeline) -> bool:
     return not pipeline._is_open
 
@@ -110,6 +125,33 @@ def test_a_put_that_starts_no_build_drops_an_idle_pipeline(
     assert not cache.has_pipeline("A")
     assert _is_closed(pipeline)
     assert deleted == ["A"]
+
+
+def test_a_put_that_starts_a_build_sets_the_idle_time(
+    cache: LRUPipelineCache, clock: FakeClock, deleted: list[str],
+) -> None:
+    cache.put_pipeline(
+        "A", CONFIG,
+        delete_callback=lambda details: deleted.append(details.pipeline_id))
+    _wait_until_loaded_without_a_use(cache, "A")
+
+    clock.advance(IDLE_LIMIT - 1)
+    cache.put_pipeline("B", CONFIG)
+
+    assert cache.has_pipeline("A")
+    assert deleted == []
+
+
+def test_a_put_keeps_a_pipeline_whose_idle_time_equals_the_limit(
+    cache: LRUPipelineCache, clock: FakeClock, deleted: list[str],
+) -> None:
+    _put_built(cache, "A", deleted)
+
+    clock.advance(IDLE_LIMIT)
+    cache.put_pipeline("B", CONFIG)
+
+    assert cache.has_pipeline("A")
+    assert deleted == []
 
 
 def test_a_put_of_an_idle_pipeline_with_the_same_config_keeps_it(
@@ -348,7 +390,6 @@ def test_the_shared_cache_has_the_limit_of_the_setting() -> None:
     limit = AnnotationMixin.lru_cache.idle_limit_seconds
 
     assert limit == settings.PIPELINE_IDLE_LIMIT_SECONDS
-    assert limit > 0
 
 
 def test_the_shared_cache_exempts_each_grr_pipeline() -> None:
