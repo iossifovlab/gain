@@ -11,7 +11,6 @@ import gc
 import threading
 import time
 from collections.abc import Callable, Iterator
-from unittest.mock import Mock
 
 import pytest
 from gain.genomic_resources.gene_models import gene_models_factory
@@ -21,6 +20,7 @@ from gain.genomic_resources.repository import GenomicResourceRepo
 from pytest_mock import MockerFixture
 
 from web_annotation.pipeline_cache import LRUPipelineCache, ThreadSafePipeline
+from web_annotation.tests.test_validation_cache import FakeClock
 
 GENES_CONFIG = """
 - effect_annotator:
@@ -125,10 +125,10 @@ def _change_to_a_config_that_fails(cache: LRUPipelineCache) -> None:
     _put_built(cache, "A", UNBUILDABLE_CONFIG)
 
 
-def _pass_the_idle_limit(cache: LRUPipelineCache, clock: Mock) -> None:
+def _pass_the_idle_limit(cache: LRUPipelineCache, clock: FakeClock) -> None:
     # Room for both entries, so capacity eviction drops nothing.
     cache.capacity = 2
-    clock.return_value += IDLE_LIMIT + 1
+    clock.advance(IDLE_LIMIT + 1)
     _put_built(cache, "other", NO_GENES_CONFIG)
 
 
@@ -149,9 +149,9 @@ def _pass_the_idle_limit(cache: LRUPipelineCache, clock: Mock) -> None:
 def test_a_pipeline_that_leaves_the_cache_releases_its_gene_models(
     test_grr: GenomicResourceRepo,
     gene_models_memo: Memo,
-    drop: Callable[[LRUPipelineCache, Mock], None],
+    drop: Callable[[LRUPipelineCache, FakeClock], None],
 ) -> None:
-    clock = Mock(return_value=0.0)
+    clock = FakeClock()
     cache = LRUPipelineCache(
         test_grr, 1, idle_limit_seconds=IDLE_LIMIT, clock=clock)
     _put_built(cache, "A", GENES_CONFIG)

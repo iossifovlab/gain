@@ -26,6 +26,7 @@ from web_annotation.pipeline_cache import (
     LRUPipelineCache,
     ThreadSafePipeline,
 )
+from web_annotation.tests.test_validation_cache import FakeClock
 
 CONFIG = "- position_score: scores/pos1"
 UNBUILDABLE_CONFIG = "- position_score: scores/NONEXISTENT"
@@ -33,19 +34,6 @@ IDLE_LIMIT = 100.0
 TIMEOUT = 30
 #: How long a reader waits for the cache lock before the test calls it held.
 LOCK_TIMEOUT = 5
-
-
-class FakeClock:
-    """A clock that moves only when a test moves it."""
-
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        self.now += seconds
 
 
 @pytest.fixture
@@ -65,14 +53,22 @@ def deleted() -> list[str]:
     return []
 
 
+def _put(
+    cache: LRUPipelineCache, pipeline_id: str, deleted: list[str],
+    config: str = CONFIG,
+) -> None:
+    """Put a pipeline and record its deletion."""
+    cache.put_pipeline(
+        pipeline_id, config,
+        delete_callback=lambda details: deleted.append(details.pipeline_id))
+
+
 def _put_built(
     cache: LRUPipelineCache, pipeline_id: str, deleted: list[str],
     config: str = CONFIG,
 ) -> None:
     """Put a pipeline, record its deletion, and wait for its build."""
-    cache.put_pipeline(
-        pipeline_id, config,
-        delete_callback=lambda details: deleted.append(details.pipeline_id))
+    _put(cache, pipeline_id, deleted, config)
     cache.get_pipeline_future(pipeline_id).exception(TIMEOUT)
 
 
@@ -129,9 +125,7 @@ def test_a_put_that_starts_no_build_drops_an_idle_pipeline(
 def test_a_put_that_starts_a_build_sets_the_idle_time(
     cache: LRUPipelineCache, clock: FakeClock, deleted: list[str],
 ) -> None:
-    cache.put_pipeline(
-        "A", CONFIG,
-        delete_callback=lambda details: deleted.append(details.pipeline_id))
+    _put(cache, "A", deleted)
     _wait_until_loaded_without_a_use(cache, "A")
 
     clock.advance(IDLE_LIMIT - 1)
@@ -313,9 +307,7 @@ def test_a_put_keeps_an_idle_entry_whose_build_is_unfinished(
 
     mocker.patch.object(
         LRUPipelineCache, "_load_pipeline_raw", staticmethod(gated_load))
-    cache.put_pipeline(
-        "A", CONFIG,
-        delete_callback=lambda details: deleted.append(details.pipeline_id))
+    _put(cache, "A", deleted)
 
     clock.advance(IDLE_LIMIT + 1)
     cache.put_pipeline("B", CONFIG)
