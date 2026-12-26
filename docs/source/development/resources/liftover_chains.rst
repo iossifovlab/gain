@@ -79,7 +79,7 @@ The ``filename`` of a liftover chain resource names its data file, and the attri
 * ``chain`` is a UCSC chain file. ``open()`` loads the whole file into memory with ``pyliftover``.
 * ``parquet`` is a block table: a Parquet file with one row for each aligned block of the chain. ``open()`` reads only the footer of the file. Each conversion is then a query with DuckDB. A batch is one query, so convert many positions with ``convert_coordinates()``.
 
-The optional ``format`` field of the configuration sets the format. Without it, a file name that ends in ``.parquet`` means ``parquet``, and every other name means ``chain``. ``open()`` raises ``MalformedResourceError`` when the resource names the wrong kind of file for its format, for example a Parquet file for ``chain``. It raises the same error when a column of the block table is absent or has another type.
+The optional ``format`` field of the configuration sets the format. Without it, a file name that ends in ``.parquet`` means ``parquet``, and every other name means ``chain``. ``open()`` raises ``MalformedResourceError`` when a file in the ``chain`` format is not gzipped, for example a Parquet file, or when a file in the ``parquet`` format is not a Parquet file. It raises the same error when a column of the block table is absent or has another type. It does not check the content of a gzipped chain file, so a damaged one can raise another error.
 
 The command :doc:`liftover_chain_to_parquet </cli/liftover_chain_to_parquet>` converts a UCSC chain file to a block table. It refuses a chain whose source blocks overlap, so such a chain stays a chain file. For every chain that the command accepts, the two formats give the same results.
 

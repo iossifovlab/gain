@@ -26,6 +26,7 @@ from gain.annotation.annotation_factory import load_pipeline_from_yaml
 from gain.annotation.annotation_pipeline import AnnotationPipeline
 from gain.annotation.liftover_annotator import (
     AbstractLiftoverAnnotator,
+    BcfLiftoverAnnotator,
     basic_liftover_variant,
     bcf_liftover_allele,
 )
@@ -373,3 +374,36 @@ def test_an_annotation_uses_the_internal_lift_of_a_subclass(
     lift = VCFAllele("chr22", 5, "TAA", "T")
     assert one["liftover_annotatable"] == lift
     assert lifted(many) == [lift, None]
+
+
+class _DelegatingLiftAnnotator(BcfLiftoverAnnotator):
+    """Adjusts the result of the base `_internal_liftover_allele`."""
+
+    def _internal_liftover_allele(
+        self, allele: VCFAllele,
+    ) -> tuple[str, int, str, str] | None:
+        lift = super()._internal_liftover_allele(allele)
+        if lift is None:
+            return None
+        return (lift[0].removeprefix("chr"), *lift[1:])
+
+
+def test_an_override_that_delegates_makes_one_query_for_each_allele(
+    tmp_path: pathlib.Path, mocker: pytest_mock.MockerFixture,
+) -> None:
+    donor = open_annotator(
+        tmp_path, setup_liftover_ex4, "parquet", "bcf_liftover_annotator")
+    annotator = _DelegatingLiftAnnotator(
+        MagicMock(), donor.get_info(), donor.chain,
+        donor.source_genome, donor.target_genome)
+    annotator.open()
+    alleles = [VCFAllele("22", 25, "TAA", "T"), VCFAllele("22", 30, "A", "G")]
+    queries = mocker.spy(BlockTableReader, "lookup")
+    point_queries = mocker.spy(BlockTableReader, "lookup_one")
+
+    result = lifted(annotator.batch_annotate(alleles, [{}, {}]))
+
+    assert result[0] == VCFAllele("22", 5, "TAA", "T")
+    assert result[1] is not None
+    assert queries.call_count == len(alleles)
+    assert point_queries.call_count == 0

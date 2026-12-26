@@ -22,8 +22,8 @@ The tests pin these claims:
 - A conversion on a chain that is not open raises ``ValueError``.
 - The ``format`` of a chain follows the file name when the configuration
   does not set it. Both formats give the same results.
-- ``open()`` refuses the wrong kind of file for the format, and a block
-  table with an absent column.
+- ``open()`` refuses a file that is not gzipped in the ``chain`` format,
+  for example a Parquet file, and a block table with an absent column.
 - ``liftover_chain_to_parquet`` refuses a chain whose blocks overlap.
 - ``chrom_prefix`` renames the input contig before the chain and the
   target contig after it.
@@ -94,14 +94,15 @@ def test_repeated_builds_return_the_same_object(
 
 
 def test_open_returns_the_chain_and_a_second_open_does_nothing(
-    chain_repo: GenomicResourceRepo,
+    chain_repo: GenomicResourceRepo, tmp_path: pathlib.Path,
 ) -> None:
-    """``open()`` chains to the builder, and is idempotent."""
+    """``open()`` chains to the builder, and reads the data file one time."""
     chain = grr.build_liftover_chain_from_resource_id("liftover", chain_repo)
     assert not chain.is_open()
 
     assert chain.open() is chain
     assert chain.is_open()
+    (tmp_path / "liftover" / chain.config["filename"]).unlink()
     assert chain.open() is chain
     assert chain.is_open()
 

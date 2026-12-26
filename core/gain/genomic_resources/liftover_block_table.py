@@ -422,6 +422,9 @@ class _PositionedFile:
 class _PositionedReads(fsspec.AbstractFileSystem):  # pylint: disable=abstract-method
     """Open each file for binary reads as a `_PositionedFile`.
 
+    DuckDB calls ``glob`` with each path that it reads. The reader names
+    one file, so ``glob`` takes the path as a literal name (#2782).
+
     The mixin goes first in the bases of a filesystem class, and the
     filesystem serves only the DuckDB registration: the GRR keeps its
     own filesystem, and its files keep the stock fsspec behavior.
@@ -433,6 +436,10 @@ class _PositionedReads(fsspec.AbstractFileSystem):  # pylint: disable=abstract-m
     """
 
     _file_for_each_thread = False
+
+    def glob(self, path: str, *_args: Any, **_kwargs: Any) -> list[str]:
+        """Return the file with exactly this name, or an empty list."""
+        return [self._strip_protocol(path)] if self.exists(path) else []
 
     def _open(
         self, path: str, mode: str = "rb", block_size: int | None = None,

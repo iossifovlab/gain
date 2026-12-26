@@ -170,8 +170,11 @@ class LiftoverChain(ResourceConfigValidationMixin):
         Raises
         ------
         MalformedResourceError
-            If the data file is not in the format of the chain, or a
-            column of the block table is absent or has another type.
+            If a file in the ``chain`` format is not gzipped, or a file in
+            the ``parquet`` format is not a Parquet file, or a column of
+            the block table is absent or has another type. The content of
+            a gzipped chain file is not checked, and an error of
+            ``gzip`` or ``pyliftover`` passes through.
         """
         with self.lock:
             if self.is_open():

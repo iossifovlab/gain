@@ -262,8 +262,8 @@ def test_an_explicit_format_reads_a_table_with_another_name(
     assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
 
 
-def open_a_table_named(root: pathlib.Path, filename: str) -> LiftoverChain:
-    """Open the default chain from a block table with this ``filename``."""
+def write_a_table_named(root: pathlib.Path, filename: str) -> None:
+    """Write the default chain as a block table with this ``filename``."""
     a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
         .build_repo(root)
     resource_dir = root / "chain"
@@ -272,6 +272,11 @@ def open_a_table_named(root: pathlib.Path, filename: str) -> LiftoverChain:
     (resource_dir / TABLE_FILE).rename(table_file)
     (resource_dir / "genomic_resource.yaml").write_text(
         f"type: liftover_chain\nfilename: '{filename}'\n")
+
+
+def open_a_table_named(root: pathlib.Path, filename: str) -> LiftoverChain:
+    """Open the default chain from a block table with this ``filename``."""
+    write_a_table_named(root, filename)
     return opened(build_filesystem_test_repository(root), "chain")
 
 
@@ -298,6 +303,53 @@ def test_a_local_table_name_can_hold_url_and_glob_characters(
     assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
     assert chain.convert_coordinates([("chr1", 5)]) == [
         ("chr1", 15, "+", 1000)]
+
+
+#: Table names with a glob character, and a file that each name matches
+#: when it is read as a pattern.
+GLOB_NAMES = {
+    "a?b.parquet": "axb.parquet",
+    "a*b.parquet": "axb.parquet",
+    "a[0].parquet": "a0.parquet",
+}
+
+
+@pytest.mark.parametrize(("filename", "neighbour"), GLOB_NAMES.items())
+def test_a_table_name_in_memory_can_hold_glob_characters(
+    tmp_path: pathlib.Path, filename: str, neighbour: str,
+) -> None:
+    write_a_table_named(tmp_path, filename)
+    resource_dir = tmp_path / "chain"
+    repo = GenomicResourceProtocolRepo(build_inmemory_test_protocol({
+        "chain": {
+            "genomic_resource.yaml": (
+                resource_dir / "genomic_resource.yaml").read_text(),
+            filename: (resource_dir / filename).read_bytes(),
+            neighbour: b"not a parquet file",
+        }}))
+
+    chain = opened(repo, "chain")
+
+    assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
+    assert chain.convert_coordinates([("chr1", 5)]) == [
+        ("chr1", 15, "+", 1000)]
+
+
+# An http URL starts its query at ``?``, so no http GRR serves that name.
+@pytest.mark.parametrize("filename", ["a*b.parquet", "a[0].parquet"])
+def test_the_http_filesystem_of_duckdb_finds_only_the_literal_name(
+    tmp_path: pathlib.Path, filename: str,
+) -> None:
+    (tmp_path / GLOB_NAMES[filename]).write_bytes(b"neighbour")
+    filesystem = liftover_block_table._DuckDBHTTPFileSystem()  # pylint: disable=protected-access
+
+    with serving_http(tmp_path) as url:
+        before = filesystem.glob(f"{url}/{filename}")
+        (tmp_path / filename).write_bytes(b"table")
+        after = filesystem.glob(f"{url}/{filename}")
+
+    assert before == []
+    assert after == [f"{url}/{filename}"]
 
 
 #: Batches that start inside a block, cover one contig or a sub-range,
@@ -557,6 +609,15 @@ def a_table_with_a_damaged_footer(path: pathlib.Path) -> None:
     path.write_bytes(data[:-8 - length] + b"\xff" * (length + 1) + data[-8:])
 
 
+def a_table_with_a_column_name_that_is_no_utf_8(path: pathlib.Path) -> None:
+    table = pq.read_table(path)
+    pq.write_table(
+        table.append_column("zzzz", pa.nulls(table.num_rows, pa.int64())),
+        path)
+    path.write_bytes(
+        path.read_bytes().replace(b"zzzz", b"\xff\xfe\xff\xfe"))
+
+
 #: Edits of the data file that ``open()`` refuses, and the refusals.
 BAD_TABLES: dict[str, tuple[Callable[[pathlib.Path], None], str]] = {
     "missing-column": (a_table_that_lacks_tchrom, "'tchrom'"),
@@ -567,6 +628,9 @@ BAD_TABLES: dict[str, tuple[Callable[[pathlib.Path], None], str]] = {
     "chain-file": (a_chain_file, "not a readable Parquet file"),
     "damaged-footer": (
         a_table_with_a_damaged_footer, "not a readable Parquet file"),
+    "column-name-no-utf-8": (
+        a_table_with_a_column_name_that_is_no_utf_8,
+        "not a readable Parquet file.*utf-8"),
 }
 
 

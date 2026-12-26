@@ -209,12 +209,18 @@ Annotator to lift over a variant from one reference genome to another.
 
         The query covers the candidate source positions of every
         annotatable of the batch. The lift logic then reads the results
-        of that query.
+        of that query. The query leaves out the alleles of a subclass that
+        overrides `_internal_liftover_allele`.
         """
         if not self._lifts_with_queries:
             return super()._do_batch_annotate(
                 annotatables, contexts, batch_work_dir)
-        converter = self._converter_for(annotatables)
+        # An overriding `_internal_liftover_allele` lifts each allele on its
+        # own and does not read the converted batch.
+        skip_alleles = self._overrides_internal_lift()
+        converter = self._converter_for([
+            annotatable for annotatable in annotatables
+            if not (skip_alleles and isinstance(annotatable, VCFAllele))])
         return [
             self._empty_result() if annotatable is None
             else self._every(self._lift(annotatable, converter))
@@ -252,9 +258,6 @@ Annotator to lift over a variant from one reference genome to another.
                 (annotatable.chrom, annotatable.position),
                 (annotatable.chrom, annotatable.end_position)]
         if not isinstance(annotatable, VCFAllele):
-            return []
-        if self._overrides_internal_lift():
-            # The overriding method does not read the converted batch.
             return []
         try:
             return self._allele_source_positions(annotatable)

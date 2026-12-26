@@ -1104,7 +1104,7 @@ A chain whose target side names contigs with a ``chr`` prefix the target genome 
     meta:
       summary: Liftover Chain hg38 to hg19
 
-The configuration is validated when the chain object is built, before its file is opened: a missing ``filename``, a ``format`` other than ``chain`` and ``parquet``, a resource-specific key not in this table, or a ``chrom_prefix`` that is not a mapping of these two subsections, refuses the resource with an error naming it. Opening the chain then refuses a data file that is not in the format of the resource, and a block table with a missing column or a column of another type.
+The configuration is validated when the chain object is built, before its file is opened: a missing ``filename``, a ``format`` other than ``chain`` and ``parquet``, a resource-specific key not in this table, or a ``chrom_prefix`` that is not a mapping of these two subsections, refuses the resource with an error naming it. Opening the chain then refuses a chain file that is not gzipped, a block table that is not a Parquet file, and a block table with a missing column or a column of another type.
 
 A Parquet block table opens fast and needs little memory, because each conversion queries the file. A chain whose source blocks overlap has no block table, so keep it as a chain file.
 
