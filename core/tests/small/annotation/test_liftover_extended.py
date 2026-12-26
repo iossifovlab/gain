@@ -12,16 +12,18 @@ from gain.genomic_resources.reference_genome import (
 )
 from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.testing import (
-    build_filesystem_test_repository,
     convert_to_tab_separated,
     setup_directories,
     setup_genome,
     setup_gzip,
 )
 
+from tests.small.liftover_formats import CHAIN_FORMATS, grr_in_chain_format
 
-@pytest.fixture
+
+@pytest.fixture(params=CHAIN_FORMATS)
 def liftover_data(
+    request: pytest.FixtureRequest,
     tmp_path: pathlib.Path,
 ) -> GenomicResourceRepo:
     setup_genome(
@@ -99,11 +101,12 @@ def liftover_data(
         },
     })
 
-    return build_filesystem_test_repository(tmp_path)
+    return grr_in_chain_format(tmp_path, request.param)
 
 
-@pytest.fixture
+@pytest.fixture(params=CHAIN_FORMATS)
 def liftover_gap_data(
+    request: pytest.FixtureRequest,
     tmp_path: pathlib.Path,
 ) -> GenomicResourceRepo:
     setup_genome(
@@ -172,7 +175,7 @@ def liftover_gap_data(
         },
     })
 
-    return build_filesystem_test_repository(tmp_path)
+    return grr_in_chain_format(tmp_path, request.param)
 
 
 def test_check_liftover_resources(

@@ -1,11 +1,11 @@
 # pylint: disable=W0621,C0114,C0116
 import ast
 import contextlib
+import gzip
 import importlib.metadata
 import io
 import itertools
 import json
-import logging
 import pathlib
 import random
 import re
@@ -23,6 +23,7 @@ from typing import Any, ClassVar
 
 import duckdb
 import fsspec.implementations.http as fsspec_http
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -37,9 +38,6 @@ from gain.genomic_resources.fsspec_protocol import (
     FsspecReadOnlyProtocol,
     build_fsspec_protocol,
 )
-from gain.genomic_resources.liftover_block_table import (
-    MissingBlockTableError,
-)
 from gain.genomic_resources.liftover_chain import (
     LiftoverChain,
     build_liftover_chain_from_resource,
@@ -48,6 +46,7 @@ from gain.genomic_resources.repository import (
     GenomicResourceProtocolRepo,
     GenomicResourceRepo,
 )
+from gain.genomic_resources.resource_errors import MalformedResourceError
 from gain.genomic_resources.testing import (
     build_filesystem_test_protocol,
     build_filesystem_test_repository,
@@ -68,7 +67,8 @@ from tests.memory_guard import read_proc_status_bytes
 
 from .conftest import RunInThreads, serving_http
 
-BLOCK_TABLE = "statistics/blocks.parquet"
+#: The data file of a chain resource that the builder writes as Parquet.
+TABLE_FILE = "liftover.parquet"
 
 #: Three blocks with gaps between them, on the ``+`` strand.
 GAPPED_CHR1 = """
@@ -120,8 +120,23 @@ def repair_resource(root: pathlib.Path) -> None:
         "-j", "1"])
 
 
-#: The two repair commands that build the table of the ``chain`` resource.
+#: The two repair commands of the ``chain`` resource.
 REPAIRS = {"repo-repair": repair, "resource-repair": repair_resource}
+
+
+def build_both_formats(
+    root: pathlib.Path, builder: LiftoverChainBuilder,
+) -> GenomicResourceRepo:
+    """Write one chain as the resources ``chain`` and ``parquet``."""
+    return a_grr() \
+        .with_resource("chain", builder) \
+        .with_resource("parquet", builder.as_parquet()) \
+        .build_repo(root)
+
+
+def opened(repo: GenomicResourceRepo, resource_id: str) -> LiftoverChain:
+    return build_liftover_chain_from_resource(
+        repo.get_resource(resource_id)).open()
 
 
 def chain_repo(
@@ -138,7 +153,7 @@ def chain_repo(
 def served_repo(
     root: pathlib.Path, scheme: str,
 ) -> Generator[GenomicResourceRepo, None, None]:
-    """Serve the repaired filesystem GRR at ``root`` over ``scheme``."""
+    """Serve the filesystem GRR at ``root`` over ``scheme``."""
     if scheme == "file":
         yield GenomicResourceProtocolRepo(
             build_filesystem_test_protocol(root))
@@ -158,48 +173,185 @@ def served_repo(
     yield GenomicResourceProtocolRepo(dest)
 
 
-def lift_three_ways(
-    chain: LiftoverChain, queries: list[tuple[str, int]] = QUERIES,
-) -> tuple[list, list, list]:
-    points = list(starmap(chain.lookup_coordinate, queries))
-    batch = chain.lookup_coordinates(queries)
-    assert chain.liftover is None
-    chain.open()
+def assert_the_formats_agree(
+    repo: GenomicResourceRepo, queries: list[tuple[str, int]] = QUERIES,
+) -> list[tuple[str, int, str, int] | None]:
+    """Convert with each method on each format; return the one result."""
+    chain, parquet = opened(repo, "chain"), opened(repo, "parquet")
+    assert (chain.format, parquet.format) == ("chain", "parquet")
     reference = list(starmap(chain.convert_coordinate, queries))
-    return points, batch, reference
 
-
-@pytest.mark.parametrize("repair_with", REPAIRS.values(), ids=REPAIRS.keys())
-def test_repair_builds_the_block_table_of_a_chain(
-    tmp_path: pathlib.Path, repair_with: Callable[[pathlib.Path], None],
-) -> None:
-    a_grr().with_resource("chain", a_liftover_chain()).build_repo(tmp_path)
-
-    repair_with(tmp_path)
-
-    assert (tmp_path / "chain" / BLOCK_TABLE).is_file()
+    assert chain.convert_coordinates(queries) == reference
+    assert list(starmap(parquet.convert_coordinate, queries)) == reference
+    assert parquet.convert_coordinates(queries) == reference
+    assert parquet.liftover is None
+    return reference
 
 
 @pytest.mark.parametrize("cached", [False, True], ids=["direct", "cached"])
-def test_the_table_lookups_agree_with_pyliftover(
+def test_the_two_formats_of_a_chain_convert_alike(
     tmp_path: pathlib.Path, grr_scheme: str, cached: bool,
 ) -> None:
     root = tmp_path / "grr"
-    a_grr().with_resource("chain", a_chain_with_gaps_strands_and_renames()) \
-        .build_repo(root)
-    repair(root)
+    build_both_formats(root, a_chain_with_gaps_strands_and_renames())
 
     with served_repo(root, grr_scheme) as served:
         repo = served
         if cached:
             repo = GenomicResourceCachedRepo(served, str(tmp_path / "cache"))
-        chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
-        points, batch, reference = lift_three_ways(chain)
+        converted = assert_the_formats_agree(repo)
 
-    assert any(lifted is None for lifted in reference)
-    assert {lifted[2] for lifted in reference if lifted} == {"+", "-"}
-    assert points == reference
-    assert batch == reference
+    assert any(lifted is None for lifted in converted)
+    assert {lifted[2] for lifted in converted if lifted} == {"+", "-"}
+    assert {lifted[0] for lifted in converted if lifted} == {"1", "2", "7"}
+
+
+@pytest.mark.parametrize("resource_id", ["chain", "parquet"])
+def test_an_empty_batch_converts_to_an_empty_list(
+    tmp_path: pathlib.Path, resource_id: str,
+) -> None:
+    repo = build_both_formats(tmp_path, a_liftover_chain())
+
+    assert opened(repo, resource_id).convert_coordinates([]) == []
+
+
+@pytest.mark.parametrize("resource_id", ["chain", "parquet"])
+@pytest.mark.parametrize("convert", [
+    lambda chain: chain.convert_coordinate("chr1", 5),
+    lambda chain: chain.convert_coordinates([("chr1", 5)]),
+    lambda chain: chain.convert_coordinates([]),
+], ids=["point", "batch", "empty-batch"])
+def test_a_conversion_before_open_is_refused(
+    tmp_path: pathlib.Path, resource_id: str,
+    convert: Callable[[LiftoverChain], object],
+) -> None:
+    repo = build_both_formats(tmp_path, a_liftover_chain())
+    chain = build_liftover_chain_from_resource(repo.get_resource(resource_id))
+
+    assert not chain.is_open()
+    with pytest.raises(ValueError, match=f"<{resource_id}> is not open"):
+        convert(chain)
+
+
+@pytest.mark.parametrize("resource_id", ["chain", "parquet"])
+def test_a_numpy_position_converts_as_an_int_does(
+    tmp_path: pathlib.Path, resource_id: str,
+) -> None:
+    chain = opened(build_both_formats(tmp_path, a_liftover_chain()),
+                   resource_id)
+    position: Any = np.int64(5)
+
+    assert chain.convert_coordinate("chr1", position) == \
+        ("chr1", 15, "+", 1000)
+    assert chain.convert_coordinates([("chr1", position)]) == [
+        ("chr1", 15, "+", 1000)]
+
+
+def test_an_explicit_format_reads_a_table_with_another_name(
+    tmp_path: pathlib.Path,
+) -> None:
+    a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
+        .build_repo(tmp_path)
+    resource_dir = tmp_path / "chain"
+    (resource_dir / TABLE_FILE).rename(resource_dir / "table.bin")
+    (resource_dir / "genomic_resource.yaml").write_text(
+        "type: liftover_chain\nfilename: table.bin\nformat: parquet\n")
+
+    chain = opened(build_filesystem_test_repository(tmp_path), "chain")
+
+    assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
+
+
+def write_a_table_named(root: pathlib.Path, filename: str) -> None:
+    """Write the default chain as a block table with this ``filename``."""
+    a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
+        .build_repo(root)
+    resource_dir = root / "chain"
+    table_file = resource_dir / filename
+    table_file.parent.mkdir(exist_ok=True)
+    (resource_dir / TABLE_FILE).rename(table_file)
+    (resource_dir / "genomic_resource.yaml").write_text(
+        f"type: liftover_chain\nfilename: '{filename}'\n")
+
+
+def open_a_table_named(root: pathlib.Path, filename: str) -> LiftoverChain:
+    """Open the default chain from a block table with this ``filename``."""
+    write_a_table_named(root, filename)
+    return opened(build_filesystem_test_repository(root), "chain")
+
+
+@pytest.mark.parametrize("filename", [
+    "start=7/x.parquet", "chrom=chr9/x.parquet"])
+def test_a_directory_named_like_a_column_changes_no_lift(
+    tmp_path: pathlib.Path, filename: str,
+) -> None:
+    chain = open_a_table_named(tmp_path, filename)
+
+    assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
+    assert chain.convert_coordinates([("chr1", 5)]) == [
+        ("chr1", 15, "+", 1000)]
+
+
+@pytest.mark.parametrize("filename", ["x# 1.parquet", "a?b.parquet"])
+def test_a_local_table_name_can_hold_url_and_glob_characters(
+    tmp_path: pathlib.Path, filename: str,
+) -> None:
+    chain = open_a_table_named(tmp_path, filename)
+    # The pattern ``a?b.parquet`` also matches this file.
+    (tmp_path / "chain" / "axb.parquet").write_bytes(b"not a parquet file")
+
+    assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
+    assert chain.convert_coordinates([("chr1", 5)]) == [
+        ("chr1", 15, "+", 1000)]
+
+
+#: Table names with a glob character, and a file that each name matches
+#: when it is read as a pattern.
+GLOB_NAMES = {
+    "a?b.parquet": "axb.parquet",
+    "a*b.parquet": "axb.parquet",
+    "a[0].parquet": "a0.parquet",
+}
+
+
+@pytest.mark.parametrize(("filename", "neighbour"), GLOB_NAMES.items())
+def test_a_table_name_in_memory_can_hold_glob_characters(
+    tmp_path: pathlib.Path, filename: str, neighbour: str,
+) -> None:
+    write_a_table_named(tmp_path, filename)
+    resource_dir = tmp_path / "chain"
+    repo = GenomicResourceProtocolRepo(build_inmemory_test_protocol({
+        "chain": {
+            "genomic_resource.yaml": (
+                resource_dir / "genomic_resource.yaml").read_text(),
+            filename: (resource_dir / filename).read_bytes(),
+            neighbour: b"not a parquet file",
+        }}))
+
+    chain = opened(repo, "chain")
+
+    assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
+    assert chain.convert_coordinates([("chr1", 5)]) == [
+        ("chr1", 15, "+", 1000)]
+
+
+# An http URL starts its query at ``?``, so no http GRR serves that name.
+@pytest.mark.parametrize("filename", ["a*b.parquet", "a[0].parquet"])
+def test_the_http_filesystem_of_duckdb_finds_only_the_literal_name(
+    tmp_path: pathlib.Path, filename: str,
+) -> None:
+    (tmp_path / GLOB_NAMES[filename]).write_bytes(b"neighbour")
+    # The class is private and has no public accessor. A chain never shows
+    # the paths that ``glob`` returns, so the test calls ``glob`` directly.
+    filesystem = liftover_block_table._DuckDBHTTPFileSystem()  # pylint: disable=protected-access
+
+    with serving_http(tmp_path) as url:
+        before = filesystem.glob(f"{url}/{filename}")
+        (tmp_path / filename).write_bytes(b"table")
+        after = filesystem.glob(f"{url}/{filename}")
+
+    assert before == []
+    assert after == [f"{url}/{filename}"]
 
 
 #: Batches that start inside a block, cover one contig or a sub-range,
@@ -215,19 +367,15 @@ BATCH_SHAPES = {
 
 @pytest.mark.parametrize(
     "queries", BATCH_SHAPES.values(), ids=BATCH_SHAPES.keys())
-def test_the_batch_lookup_agrees_with_pyliftover_on_any_batch(
+def test_the_two_formats_agree_on_any_batch(
     tmp_path: pathlib.Path, queries: list[tuple[str, int]],
 ) -> None:
-    repo = a_grr().with_resource(
-        "chain", a_chain_with_gaps_strands_and_renames()).build_repo(tmp_path)
-    repair(tmp_path)
-    chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
+    repo = build_both_formats(
+        tmp_path, a_chain_with_gaps_strands_and_renames())
 
-    points, batch, reference = lift_three_ways(chain, queries)
+    converted = assert_the_formats_agree(repo, queries)
 
-    assert any(lifted is not None for lifted in reference)
-    assert points == reference
-    assert batch == reference
+    assert any(lifted is not None for lifted in converted)
 
 
 #: A zero-size block that starts where the next block of its chain starts.
@@ -246,23 +394,18 @@ ZERO_SIZE_BLOCK_INSIDE_ANOTHER_CHAIN = (
     ZERO_SIZE_BLOCK_AT_A_BLOCK_START,
     ZERO_SIZE_BLOCK_INSIDE_ANOTHER_CHAIN,
 ], ids=["at-a-block-start", "inside-another-chain"])
-def test_the_lookups_skip_zero_size_blocks_as_pyliftover_does(
+def test_the_two_formats_skip_zero_size_blocks(
     tmp_path: pathlib.Path, chains: tuple[str, ...],
 ) -> None:
     builder = a_liftover_chain()
     for chain_text in chains:
         builder = builder.with_chain(chain_text)
-    repo = a_grr().with_resource("chain", builder).build_repo(tmp_path)
-    repair(tmp_path)
-    chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
-    queries = [("chr1", pos) for pos in range(1, 101)]
+    repo = build_both_formats(tmp_path, builder)
 
-    assert chain.has_block_table()
-    points, batch, reference = lift_three_ways(chain, queries)
+    converted = assert_the_formats_agree(
+        repo, [("chr1", pos) for pos in range(1, 101)])
 
-    assert any(lifted is not None for lifted in reference)
-    assert points == reference
-    assert batch == reference
+    assert any(lifted is not None for lifted in converted)
 
 
 @pytest.fixture
@@ -383,168 +526,285 @@ def _error_chain(error: BaseException) -> list[BaseException]:
     return chain
 
 
-@pytest.mark.parametrize("lookup", [
-    lambda chain: chain.lookup_coordinate("chr1", 5),
-    lambda chain: chain.lookup_coordinates([("chr1", 5)]),
-], ids=["point", "batch"])
-def test_a_lookup_error_carries_no_url_credentials(
-    tmp_path: pathlib.Path, lookup: Callable[[LiftoverChain], object],
-) -> None:
-    a_grr().with_resource("chain", a_liftover_chain()).build_repo(tmp_path)
-    repair(tmp_path)
-    (tmp_path / "chain" / BLOCK_TABLE).write_bytes(b"not a parquet file")
-
-    with serving_http(tmp_path) as url:
+@contextlib.contextmanager
+def authed_chain(root: pathlib.Path) -> Generator[LiftoverChain, None, None]:
+    """Serve ``root`` over http from a URL with credentials."""
+    with serving_http(root) as url:
         authed = url.replace("http://", f"http://alice:{_SECRET}@")
         repo = GenomicResourceProtocolRepo(
             build_fsspec_protocol("authed-chain", authed))
-        chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
+        yield build_liftover_chain_from_resource(repo.get_resource("chain"))
+
+
+@pytest.mark.parametrize("convert", [
+    lambda chain: chain.convert_coordinate("chr1", 5),
+    lambda chain: chain.convert_coordinates([("chr1", 5)]),
+], ids=["point", "batch"])
+def test_a_query_error_carries_no_url_credentials(
+    tmp_path: pathlib.Path, convert: Callable[[LiftoverChain], object],
+) -> None:
+    a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
+        .build_repo(tmp_path)
+
+    with authed_chain(tmp_path) as chain:
+        chain.open()
+        (tmp_path / "chain" / TABLE_FILE).write_bytes(b"not a parquet file")
         with pytest.raises(duckdb.Error) as caught:
-            lookup(chain)
+            convert(chain)
 
     messages = [str(error) for error in _error_chain(caught.value)]
     assert "127.0.0.1" in " ".join(messages)
     assert not any(_SECRET in message for message in messages)
 
 
-def test_a_chain_that_is_not_repaired_has_no_table(
+def test_an_open_error_carries_no_url_credentials(
     tmp_path: pathlib.Path,
 ) -> None:
-    repo = a_grr().with_resource("unrepaired", a_liftover_chain()) \
+    a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
         .build_repo(tmp_path)
-    chain = build_liftover_chain_from_resource(
-        repo.get_resource("unrepaired"))
+    (tmp_path / "chain" / TABLE_FILE).unlink()
 
-    assert not chain.has_block_table()
-    with pytest.raises(MissingBlockTableError, match="<unrepaired>"):
-        chain.lookup_coordinate("chr1", 5)
-    with pytest.raises(MissingBlockTableError, match="<unrepaired>"):
-        chain.lookup_coordinates([("chr1", 5)])
+    with authed_chain(tmp_path) as chain, \
+            pytest.raises(FileNotFoundError) as caught:
+        chain.open()
+
+    messages = [str(error) for error in _error_chain(caught.value)]
+    assert TABLE_FILE in " ".join(messages)
+    assert not any(_SECRET in message for message in messages)
 
 
-def test_a_repaired_chain_has_a_table(tmp_path: pathlib.Path) -> None:
-    repo = a_grr().with_resource("chain", a_liftover_chain()) \
-        .build_repo(tmp_path)
-    repair(tmp_path)
+def a_table_that_lacks_tchrom(path: pathlib.Path) -> None:
+    pq.write_table(pq.read_table(path).drop_columns(["tchrom"]), path)
 
-    chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
 
-    assert chain.has_block_table()
+def a_table_with_a_32_bit_start(path: pathlib.Path) -> None:
+    table = pq.read_table(path)
+    index = table.column_names.index("start")
+    pq.write_table(table.set_column(
+        index, "start", table.column("start").cast(pa.int32())), path)
+
+
+def a_table_with_two_start_columns(path: pathlib.Path) -> None:
+    table = pq.read_table(path)
+    pq.write_table(
+        table.append_column("start", table.column("start")), path)
+
+
+def a_table_with_a_start_column_in_another_case(path: pathlib.Path) -> None:
+    table = pq.read_table(path)
+    pq.write_table(table.add_column(
+        0, "Start", pa.array([3] * table.num_rows, pa.int64())), path)
+
+
+def a_chain_file(path: pathlib.Path) -> None:
+    path.write_bytes(gzip.compress(GAPPED_CHR1.encode()))
+
+
+def a_table_with_a_damaged_footer(path: pathlib.Path) -> None:
+    """Overwrite the footer, and keep its length and the magic bytes.
+
+    The extra byte changes the file size, so the repair of the test
+    updates the checksum of the file.
+    """
+    data = path.read_bytes()
+    length = int.from_bytes(data[-8:-4], "little")
+    path.write_bytes(data[:-8 - length] + b"\xff" * (length + 1) + data[-8:])
+
+
+def a_table_with_a_column_name_that_is_no_utf_8(path: pathlib.Path) -> None:
+    table = pq.read_table(path)
+    pq.write_table(
+        table.append_column("zzzz", pa.nulls(table.num_rows, pa.int64())),
+        path)
+    path.write_bytes(
+        path.read_bytes().replace(b"zzzz", b"\xff\xfe\xff\xfe"))
+
+
+#: Edits of the data file that ``open()`` refuses, and the refusals.
+BAD_TABLES: dict[str, tuple[Callable[[pathlib.Path], None], str]] = {
+    "missing-column": (a_table_that_lacks_tchrom, "'tchrom'"),
+    "wrong-type": (a_table_with_a_32_bit_start, r"int32 .*'start'.*int64"),
+    "doubled-column": (a_table_with_two_start_columns, "2 columns 'start'"),
+    "column-in-another-case": (
+        a_table_with_a_start_column_in_another_case, "'Start', 'start'"),
+    "chain-file": (a_chain_file, "not a readable Parquet file"),
+    "damaged-footer": (
+        a_table_with_a_damaged_footer, "not a readable Parquet file"),
+    "column-name-no-utf-8": (
+        a_table_with_a_column_name_that_is_no_utf_8,
+        "not a readable Parquet file.*utf-8"),
+}
 
 
 @pytest.mark.parametrize("cached", [False, True], ids=["direct", "cached"])
-@pytest.mark.parametrize("repair_with", REPAIRS.values(), ids=REPAIRS.keys())
-def test_a_repair_after_a_moved_block_gives_the_new_target(
-    tmp_path: pathlib.Path, repair_with: Callable[[pathlib.Path], None],
-    cached: bool,
+@pytest.mark.parametrize(
+    ("spoil", "message"), BAD_TABLES.values(), ids=BAD_TABLES.keys())
+def test_open_refuses_a_file_that_is_no_block_table(
+    tmp_path: pathlib.Path, grr_scheme: str, cached: bool,
+    spoil: Callable[[pathlib.Path], None], message: str,
 ) -> None:
-    root, cache = tmp_path / "grr", tmp_path / "cache"
-    a_grr().with_resource("chain", a_liftover_chain().with_chain(
-        "chain 1000 chr1 100 + 0 100 chr1 110 + 10 110 1\n100",
-    )).build_repo(root)
-    repair_with(root)
-    before = build_liftover_chain_from_resource(
-        chain_repo(root, cache, cached=cached).get_resource("chain"),
-    ).lookup_coordinate("chr1", 5)
+    root = tmp_path / "grr"
+    a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
+        .build_repo(root)
+    spoil(root / "chain" / TABLE_FILE)
+    repair(root)
 
-    a_liftover_chain().with_chain(
-        "chain 1000 chr1 100 + 0 100 chr1 150 + 50 150 1\n100",
-    ).realize_into(root / "chain")
-    repair_with(root)
-    after = build_liftover_chain_from_resource(
-        chain_repo(root, cache, cached=cached).get_resource("chain"),
-    ).lookup_coordinate("chr1", 5)
+    with served_repo(root, grr_scheme) as served:
+        repo = served
+        if cached:
+            repo = GenomicResourceCachedRepo(served, str(tmp_path / "cache"))
+        chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
+        with pytest.raises(MalformedResourceError, match=message) as caught:
+            chain.open()
 
-    assert before == ("chr1", 15, "+", 1000)
-    assert after == ("chr1", 55, "+", 1000)
+    assert "<chain>" in str(caught.value)
+    assert TABLE_FILE in str(caught.value)
+    assert not chain.is_open()
 
 
-#: Two chains whose source blocks overlap on ``chr1:[40, 60)``.
-OVERLAPPING_CHAINS = (
-    "chain 2000 chr1 100 + 0 60 chr1 100 + 0 60 1\n60",
-    "chain 1000 chr1 100 + 40 100 chr5 100 + 40 100 2\n60",
-)
+class UnreadableFile(io.BytesIO):
+    """A file of which each read fails as a redacted http read does."""
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        raise OSError("connection lost")
 
 
-def a_chain_with_overlapping_blocks() -> LiftoverChainBuilder:
-    builder = a_liftover_chain()
-    for chain in OVERLAPPING_CHAINS:
-        builder = builder.with_chain(chain)
-    return builder
-
-
-def test_a_chain_with_overlapping_blocks_gets_no_table(
-    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+def test_open_lets_a_read_error_through(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    a_grr().with_resource("overlapping", a_chain_with_overlapping_blocks()) \
+    repo = a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
         .build_repo(tmp_path)
+    data = (tmp_path / "chain" / TABLE_FILE).read_bytes()
+    chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
+    monkeypatch.setattr(
+        chain.resource, "open_raw_file",
+        lambda *_args, **_kwargs: UnreadableFile(data))
 
-    with caplog.at_level(logging.WARNING):
-        repair(tmp_path)
+    with pytest.raises(OSError, match=r"^connection lost$"):
+        chain.open()
 
-    assert not (tmp_path / "overlapping" / BLOCK_TABLE).exists()
-    assert any(
-        record.levelno == logging.WARNING
-        and "<overlapping>" in record.getMessage()
-        and "overlap" in record.getMessage()
-        for record in caplog.records)
+    assert not chain.is_open()
 
 
-def test_a_repair_drops_the_table_when_blocks_start_to_overlap(
+def test_open_accepts_a_table_with_an_extra_column(
+    tmp_path: pathlib.Path,
+) -> None:
+    repo = a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
+        .build_repo(tmp_path)
+    path = tmp_path / "chain" / TABLE_FILE
+    table = pq.read_table(path)
+    pq.write_table(table.append_column(
+        "note", pa.array(["x"] * table.num_rows)), path)
+
+    chain = opened(repo, "chain")
+
+    assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
+
+
+def test_open_accepts_a_table_with_a_footer_above_the_first_read(
+    tmp_path: pathlib.Path,
+) -> None:
+    builder = a_liftover_chain().with_chain(
+        a_chain_of_unit_blocks("chr1", 10_000, 1))
+    repo = a_grr().with_resource("chain", builder.as_parquet()) \
+        .build_repo(tmp_path)
+    path = tmp_path / "chain" / TABLE_FILE
+    pq.write_table(pq.read_table(path), path, row_group_size=100)
+    footer_size = int.from_bytes(path.read_bytes()[-8:-4], "little")
+    assert footer_size > liftover_block_table._FOOTER_READ_SIZE
+
+    chain = opened(repo, "chain")
+
+    assert chain.convert_coordinate("chr1", 5) == ("chr1", 5, "+", 1000)
+
+
+def test_open_refuses_a_parquet_file_in_the_chain_format(
+    tmp_path: pathlib.Path,
+) -> None:
+    a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
+        .build_repo(tmp_path)
+    (tmp_path / "chain" / "genomic_resource.yaml").write_text(
+        f"type: liftover_chain\nfilename: {TABLE_FILE}\nformat: chain\n")
+    chain = build_liftover_chain_from_resource(
+        build_filesystem_test_repository(tmp_path).get_resource("chain"))
+
+    with pytest.raises(
+            MalformedResourceError, match=f"<chain>.*{TABLE_FILE}"):
+        chain.open()
+
+    assert not chain.is_open()
+
+
+#: The block table that GAIn never reads, next to the chain file.
+STATISTICS_TABLE = "statistics/blocks.parquet"
+
+
+def add_a_statistics_table(resource_dir: pathlib.Path) -> bytes:
+    """Write a table that lifts ``chr1:5`` to ``chr9:55``."""
+    table = liftover_block_table.read_chain_blocks([
+        "chain 9 chr1 100 + 0 100 chr9 150 + 50 150 1", "100"])
+    path = resource_dir / STATISTICS_TABLE
+    path.parent.mkdir(exist_ok=True)
+    with path.open("wb") as outfile:
+        liftover_block_table.write_block_table(table, outfile)
+    return path.read_bytes()
+
+
+def test_a_statistics_table_next_to_a_chain_file_is_ignored(
     tmp_path: pathlib.Path,
 ) -> None:
     a_grr().with_resource("chain", a_liftover_chain()).build_repo(tmp_path)
-    repair(tmp_path)
-    assert (tmp_path / "chain" / BLOCK_TABLE).is_file()
+    add_a_statistics_table(tmp_path / "chain")
 
-    a_chain_with_overlapping_blocks().realize_into(tmp_path / "chain")
-    repair(tmp_path)
+    chain = opened(build_filesystem_test_repository(tmp_path), "chain")
 
-    assert not (tmp_path / "chain" / BLOCK_TABLE).exists()
-    chain = build_liftover_chain_from_resource(
-        build_filesystem_test_repository(tmp_path).get_resource("chain"))
-    assert not chain.has_block_table()
-
-
-def a_chain_whose_table_a_repair_dropped(
-    root: pathlib.Path, cache: pathlib.Path, *, cached: bool,
-) -> LiftoverChain:
-    """Read the block table of a chain, then drop the table in the GRR."""
-    a_grr().with_resource("chain", a_liftover_chain()).build_repo(root)
-    repair(root)
-    chain = build_liftover_chain_from_resource(
-        chain_repo(root, cache, cached=cached).get_resource("chain"))
-    assert chain.lookup_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
-
-    a_chain_with_overlapping_blocks().realize_into(root / "chain")
-    repair(root)
-    assert not (root / "chain" / BLOCK_TABLE).exists()
-    return chain
-
-
-def test_a_lookup_after_the_table_is_dropped_raises_the_named_error(
-    tmp_path: pathlib.Path,
-) -> None:
-    chain = a_chain_whose_table_a_repair_dropped(
-        tmp_path / "grr", tmp_path / "cache", cached=False)
-
-    with pytest.raises(MissingBlockTableError, match="<chain>"):
-        chain.lookup_coordinate("chr1", 5)
-    with pytest.raises(MissingBlockTableError, match="<chain>"):
-        chain.lookup_coordinates([("chr1", 5)])
-
-
-def test_a_cached_chain_answers_from_its_copy_after_the_table_is_dropped(
-    tmp_path: pathlib.Path,
-) -> None:
-    # The repair drops the table in the GRR, not the copy in the cache, so
-    # this chain raises no MissingBlockTableError.
-    chain = a_chain_whose_table_a_repair_dropped(
-        tmp_path / "grr", tmp_path / "cache", cached=True)
-
-    assert chain.lookup_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
-    assert chain.lookup_coordinates([("chr1", 5)]) == [
+    assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
+    assert chain.convert_coordinates([("chr1", 5)]) == [
         ("chr1", 15, "+", 1000)]
+
+
+@pytest.mark.parametrize("repair_with", REPAIRS.values(), ids=REPAIRS.keys())
+def test_a_repair_writes_no_statistics_table(
+    tmp_path: pathlib.Path, repair_with: Callable[[pathlib.Path], None],
+) -> None:
+    a_grr().with_resource("chain", a_liftover_chain()).build_repo(tmp_path)
+
+    repair_with(tmp_path)
+
+    assert (tmp_path / "chain" / "index.html").is_file()
+    assert not (tmp_path / "chain" / STATISTICS_TABLE).exists()
+
+
+def test_a_repair_leaves_an_existing_statistics_table(
+    tmp_path: pathlib.Path,
+) -> None:
+    a_grr().with_resource("chain", a_liftover_chain()).build_repo(tmp_path)
+    before = add_a_statistics_table(tmp_path / "chain")
+
+    repair(tmp_path)
+
+    assert (tmp_path / "chain" / STATISTICS_TABLE).read_bytes() == before
+
+
+@pytest.mark.parametrize("cached", [False, True], ids=["direct", "cached"])
+def test_a_table_with_a_moved_block_gives_the_new_target(
+    tmp_path: pathlib.Path, cached: bool,
+) -> None:
+    root, cache = tmp_path / "grr", tmp_path / "cache"
+    a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
+        .build_repo(root)
+    before = opened(chain_repo(root, cache, cached=cached), "chain") \
+        .convert_coordinate("chr1", 5)
+
+    a_liftover_chain().as_parquet().with_chain(
+        "chain 1000 chr1 100 + 0 100 chr1 150 + 50 150 1\n100",
+    ).realize_into(root / "chain")
+    repair(root)
+    after = opened(chain_repo(root, cache, cached=cached), "chain") \
+        .convert_coordinate("chr1", 5)
+
+    assert before == ("chr1", 15, "+", 1000)
+    assert after == ("chr1", 55, "+", 1000)
 
 
 def a_chain_of_unit_blocks(chrom: str, blocks: int, chain_id: int) -> str:
@@ -562,14 +822,16 @@ def a_chain_of_unit_blocks(chrom: str, blocks: int, chain_id: int) -> str:
 
 
 def test_the_block_table_layout(tmp_path: pathlib.Path) -> None:
-    a_grr().with_resource("chain", a_liftover_chain()
-        .with_chain(a_chain_of_unit_blocks("chr2", 150_000, 1))
-        .with_chain(a_chain_of_unit_blocks("chr1", 60_000, 2)),
-    ).build_repo(tmp_path)
+    path = tmp_path / "blocks.parquet"
+    blocks = liftover_block_table.read_chain_blocks([
+        *a_chain_of_unit_blocks("chr2", 150_000, 1).splitlines(),
+        *a_chain_of_unit_blocks("chr1", 60_000, 2).splitlines()])
 
-    repair(tmp_path)
+    with path.open("wb") as outfile:
+        liftover_block_table.write_block_table(
+            liftover_block_table.sort_blocks(blocks), outfile)
 
-    parquet = pq.ParquetFile(tmp_path / "chain" / BLOCK_TABLE)
+    parquet = pq.ParquetFile(path)
     table = parquet.read()
     assert table.column_names == [
         "chrom", "start", "end", "tchrom", "tstart", "tend",
@@ -590,26 +852,24 @@ def test_the_block_table_layout(tmp_path: pathlib.Path) -> None:
 
 
 @pytest.mark.parametrize("scheme", ["file", "inmemory"])
-def test_the_lookups_are_safe_from_several_threads(
+def test_the_conversions_are_safe_from_several_threads(
     tmp_path: pathlib.Path, scheme: str, run_in_threads: RunInThreads,
 ) -> None:
     root = tmp_path / "grr"
-    a_grr().with_resource("chain", a_chain_with_gaps_strands_and_renames()) \
-        .build_repo(root)
-    repair(root)
+    build_both_formats(root, a_chain_with_gaps_strands_and_renames())
 
     with served_repo(root, scheme) as repo:
-        chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
+        chain = opened(repo, "parquet")
 
         def lift() -> tuple[list, list]:
             return (
-                chain.lookup_coordinates(QUERIES),
-                list(starmap(chain.lookup_coordinate, QUERIES[::10])))
+                chain.convert_coordinates(QUERIES),
+                list(starmap(chain.convert_coordinate, QUERIES[::10])))
 
         results, errors = run_in_threads(lift, 8)
         expected = (
-            chain.lookup_coordinates(QUERIES),
-            list(starmap(chain.lookup_coordinate, QUERIES[::10])))
+            chain.convert_coordinates(QUERIES),
+            list(starmap(chain.convert_coordinate, QUERIES[::10])))
 
     assert errors == []
     assert results == [expected] * 8
@@ -1088,7 +1348,7 @@ def small_http_blocks(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
 
 @pytest.mark.grr_http
 @pytest.mark.usefixtures("small_http_blocks")
-def test_the_http_lookups_agree_with_the_file_lookups_over_many_row_groups(
+def test_the_http_queries_agree_with_the_file_queries_over_many_row_groups(
     tmp_path: pathlib.Path, grr_scheme: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -1097,28 +1357,26 @@ def test_the_http_lookups_agree_with_the_file_lookups_over_many_row_groups(
     for contig in range(1, 21):
         builder = builder.with_chain(a_chain_of_many_blocks(contig, 1000))
     root = tmp_path / "grr"
-    a_grr().with_resource("chain", builder).build_repo(root)
-    repair(root)
+    a_grr().with_resource("chain", builder.as_parquet()).build_repo(root)
     rng = random.Random(2750)  # ruff: ignore[suspicious-non-cryptographic-random-usage]
     queries = [
         (f"chr{rng.randint(1, 20)}", rng.randrange(15_000))
         for _ in range(2000)]
 
     with served_repo(root, "file") as local:
-        expected = build_liftover_chain_from_resource(
-            local.get_resource("chain")).lookup_coordinates(queries)
+        expected = opened(local, "chain").convert_coordinates(queries)
     with served_repo(root, grr_scheme) as served:
         resource = served.get_resource("chain")
         proto = resource.proto
         assert isinstance(proto, FsspecReadOnlyProtocol)
         block_size = liftover_block_table._duckdb_filesystem(  # pylint: disable=protected-access
             proto.filesystem).block_size
-        chain = build_liftover_chain_from_resource(resource)
-        lifted = [chain.lookup_coordinates(queries) for _ in range(3)]
+        chain = build_liftover_chain_from_resource(resource).open()
+        lifted = [chain.convert_coordinates(queries) for _ in range(3)]
 
     assert block_size == 16 * 1024
     assert pq.ParquetFile(
-        root / "chain" / BLOCK_TABLE).num_row_groups == 200
+        root / "chain" / TABLE_FILE).num_row_groups == 200
     assert any(hit is not None for hit in expected)
     assert lifted == [expected] * 3
 

@@ -1,8 +1,8 @@
 # pylint: disable=W0621,C0114,C0116
-"""The liftover annotators lift with the block table of a repaired chain.
+"""The liftover annotators lift with a chain of either format.
 
-Each test compares the annotators on a repaired chain with the same
-annotators on an unrepaired copy of the chain, which lift with
+Each comparison runs the annotators on a chain in the ``parquet`` format
+and on the same chain in the ``chain`` format, which lifts with
 ``pyliftover``.
 """
 import pathlib
@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 from unittest.mock import MagicMock
 
+import duckdb
 import pytest
 import pytest_mock
 from gain.annotation import liftover_annotator
@@ -25,10 +26,11 @@ from gain.annotation.annotation_factory import load_pipeline_from_yaml
 from gain.annotation.annotation_pipeline import AnnotationPipeline
 from gain.annotation.liftover_annotator import (
     AbstractLiftoverAnnotator,
+    BcfLiftoverAnnotator,
     basic_liftover_variant,
     bcf_liftover_allele,
 )
-from gain.genomic_resources.cli import cli_manage
+from gain.genomic_resources.liftover_block_table import BlockTableReader
 from gain.genomic_resources.liftover_chain import (
     build_liftover_chain_from_resource,
 )
@@ -37,14 +39,13 @@ from gain.genomic_resources.reference_genome import (
     build_reference_genome_from_resource,
 )
 from gain.genomic_resources.repository import GenomicResourceRepo
-from gain.genomic_resources.testing import build_filesystem_test_repository
 
 from tests.small.annotation.conftest import (
     setup_liftover_ex3,
     setup_liftover_ex4,
 )
 
-SetupGRR = Callable[[pathlib.Path], GenomicResourceRepo]
+SetupGRR = Callable[[pathlib.Path, str], GenomicResourceRepo]
 
 ANNOTATOR_TYPES = [
     "liftover_annotator", "bcf_liftover_annotator",
@@ -81,16 +82,6 @@ BATCHES: dict[str, tuple[SetupGRR, list[Annotatable | None], VCFAllele]] = {
 }
 
 
-def repaired_and_unrepaired(
-    tmp_path: pathlib.Path, setup: SetupGRR,
-) -> tuple[GenomicResourceRepo, GenomicResourceRepo]:
-    """Write a fixture GRR twice and repair the first copy."""
-    setup(tmp_path / "repaired")
-    cli_manage(["repo-repair", "-R", str(tmp_path / "repaired"), "-j", "1"])
-    repaired = build_filesystem_test_repository(tmp_path / "repaired")
-    return repaired, setup(tmp_path / "unrepaired")
-
-
 def open_pipeline(
     repo: GenomicResourceRepo, annotator_type: str, work_dir: pathlib.Path,
 ) -> AnnotationPipeline:
@@ -106,6 +97,18 @@ def open_pipeline(
 def the_annotator(pipeline: AnnotationPipeline) -> AbstractLiftoverAnnotator:
     annotator = pipeline.annotators[0]
     assert isinstance(annotator, AbstractLiftoverAnnotator)
+    return annotator
+
+
+def open_annotator(
+    tmp_path: pathlib.Path, setup: SetupGRR, chain_format: str,
+    annotator_type: str,
+) -> AbstractLiftoverAnnotator:
+    """Write a fixture GRR in a chain format and open an annotator on it."""
+    repo = setup(tmp_path / f"grr_{chain_format}", chain_format)
+    annotator = the_annotator(open_pipeline(
+        repo, annotator_type, tmp_path / f"work_{chain_format}"))
+    assert annotator.chain.format == chain_format
     return annotator
 
 
@@ -139,63 +142,57 @@ def lifted(results: Sequence[dict[str, Any]]) -> list[Any]:
 @pytest.mark.parametrize("annotator_type", [
     "bcf_liftover_annotator", "basic_liftover_annotator"])
 @pytest.mark.parametrize("grr", BATCHES.keys())
-def test_the_table_lifts_a_batch_as_pyliftover_does(
+def test_a_batch_lifts_with_one_query_as_pyliftover_does(
     tmp_path: pathlib.Path,
     mocker: pytest_mock.MockerFixture,
     annotator_type: str,
     grr: str,
 ) -> None:
     setup, batch, raising = BATCHES[grr]
-    repaired, unrepaired = repaired_and_unrepaired(tmp_path, setup)
-    table = the_annotator(open_pipeline(
-        repaired, annotator_type, tmp_path / "table"))
-    pyliftover = the_annotator(open_pipeline(
-        unrepaired, annotator_type, tmp_path / "pyliftover"))
-    assert pyliftover.annotate(raising, {})["liftover_annotatable"] \
-        is not None
-    raise_on_source_reads(mocker, table.source_genome, raising)
-    raise_on_source_reads(mocker, pyliftover.source_genome, raising)
+    parquet = open_annotator(tmp_path, setup, "parquet", annotator_type)
+    chain = open_annotator(tmp_path, setup, "chain", annotator_type)
+    assert chain.annotate(raising, {})["liftover_annotatable"] is not None
+    raise_on_source_reads(mocker, parquet.source_genome, raising)
+    raise_on_source_reads(mocker, chain.source_genome, raising)
     contexts: list[dict[str, Any]] = [{} for _ in batch]
     expected = [
-        pyliftover.annotate(annotatable, {})["liftover_annotatable"]
+        chain.annotate(annotatable, {})["liftover_annotatable"]
         for annotatable in batch]
-    lookups = mocker.spy(table.chain, "lookup_coordinates")
-    converts = mocker.spy(table.chain, "convert_coordinate")
-    single_lookups = mocker.spy(table.chain, "lookup_coordinate")
+    queries = mocker.spy(BlockTableReader, "lookup")
+    point_queries = mocker.spy(BlockTableReader, "lookup_one")
 
-    batch_result = lifted(table.batch_annotate(batch, contexts))
+    batch_result = lifted(parquet.batch_annotate(batch, contexts))
 
     assert batch_result == expected
-    assert lookups.call_count == 1
-    assert converts.call_count == 0
-    assert single_lookups.call_count == 0
+    assert queries.call_count == 1
+    assert point_queries.call_count == 0
     assert expected[batch.index(raising)] is None
     assert any(isinstance(lift, VCFAllele) for lift in expected)
     for annotatable, lift in zip(batch, expected, strict=True):
-        lookups.reset_mock()
-        assert table.annotate(annotatable, {})["liftover_annotatable"] \
+        queries.reset_mock()
+        assert parquet.annotate(annotatable, {})["liftover_annotatable"] \
             == lift
-        assert lookups.call_count <= 1
-        assert converts.call_count == 0
-        assert single_lookups.call_count == 0
+        assert queries.call_count <= 1
+    assert point_queries.call_count == 0
 
 
+@pytest.mark.parametrize("chain_format", ["chain", "parquet"])
 @pytest.mark.parametrize("grr", BATCHES.keys())
 def test_the_bcf_retry_lifts_the_snvs_and_the_indel_of_the_batch(
     tmp_path: pathlib.Path,
     mocker: pytest_mock.MockerFixture,
     grr: str,
+    chain_format: str,
 ) -> None:
     setup, batch, raising = BATCHES[grr]
-    repaired, _ = repaired_and_unrepaired(tmp_path, setup)
-    table = the_annotator(open_pipeline(
-        repaired, "bcf_liftover_annotator", tmp_path / "table"))
-    raise_on_source_reads(mocker, table.source_genome, raising)
+    annotator = open_annotator(
+        tmp_path, setup, chain_format, "bcf_liftover_annotator")
+    raise_on_source_reads(mocker, annotator.source_genome, raising)
     sequences = mocker.spy(liftover_annotator, "_liftover_sequence")
 
     result = dict(zip(
         map(str, batch),
-        lifted(table.batch_annotate(batch, [{} for _ in batch])),
+        lifted(annotator.batch_annotate(batch, [{} for _ in batch])),
         strict=True))
 
     if grr == "ex3":
@@ -219,11 +216,11 @@ def test_the_bcf_retry_lifts_the_snvs_and_the_indel_of_the_batch(
 
 
 @pytest.mark.parametrize("annotator_type", ANNOTATOR_TYPES)
-def test_an_annotator_on_a_repaired_chain_never_loads_pyliftover(
+def test_an_annotator_on_a_parquet_chain_never_loads_pyliftover(
     tmp_path: pathlib.Path, annotator_type: str,
 ) -> None:
-    repaired, _ = repaired_and_unrepaired(tmp_path, setup_liftover_ex4)
-    pipeline = open_pipeline(repaired, annotator_type, tmp_path / "work")
+    repo = setup_liftover_ex4(tmp_path / "grr", "parquet")
+    pipeline = open_pipeline(repo, annotator_type, tmp_path / "work")
     chain = the_annotator(pipeline).chain
     allele = VCFAllele("22", 25, "TAA", "T")
 
@@ -238,42 +235,43 @@ def test_an_annotator_on_a_repaired_chain_never_loads_pyliftover(
 
 
 @pytest.mark.parametrize("annotator_type", ANNOTATOR_TYPES)
-def test_the_public_lift_helpers_use_the_table_of_a_repaired_chain(
+def test_the_public_lift_helpers_agree_on_both_formats(
     tmp_path: pathlib.Path, annotator_type: str,
 ) -> None:
-    repaired, unrepaired = repaired_and_unrepaired(
-        tmp_path, setup_liftover_ex4)
-    table = the_annotator(open_pipeline(
-        repaired, annotator_type, tmp_path / "table"))
-    pyliftover = the_annotator(open_pipeline(
-        unrepaired, annotator_type, tmp_path / "pyliftover"))
+    parquet = open_annotator(
+        tmp_path, setup_liftover_ex4, "parquet", annotator_type)
+    chain = open_annotator(
+        tmp_path, setup_liftover_ex4, "chain", annotator_type)
     allele = VCFAllele("22", 25, "TAA", "T")
     position = Position("22", 30)
     region = Region("22", 25, 35)
     cnv = CNVAllele("22", 25, 35, Annotatable.Type.LARGE_DELETION)
 
     lifts = [
-        table.liftover_allele(allele),
-        table.liftover_position(position),
-        table.liftover_region(region),
-        table.liftover_cnv(cnv),
+        parquet.liftover_allele(allele),
+        parquet.liftover_position(position),
+        parquet.liftover_region(region),
+        parquet.liftover_cnv(cnv),
     ]
 
     assert lifts == [
-        pyliftover.liftover_allele(allele),
-        pyliftover.liftover_position(position),
-        pyliftover.liftover_region(region),
-        pyliftover.liftover_cnv(cnv),
+        chain.liftover_allele(allele),
+        chain.liftover_position(position),
+        chain.liftover_region(region),
+        chain.liftover_cnv(cnv),
     ]
     assert lifts[1] == Position("chr22", 10)
     assert all(lift is not None for lift in lifts)
-    assert table.chain.liftover is None
+    assert parquet.chain.liftover is None
 
 
 @pytest.mark.parametrize("annotator_type", ANNOTATOR_TYPES)
-def test_an_annotator_on_an_unrepaired_chain_lifts_with_pyliftover(
-    tmp_path: pathlib.Path, annotator_type: str,
+def test_an_annotator_on_a_chain_file_lifts_with_pyliftover(
+    tmp_path: pathlib.Path,
+    mocker: pytest_mock.MockerFixture,
+    annotator_type: str,
 ) -> None:
+    connect = mocker.spy(duckdb, "connect")
     repo = setup_liftover_ex4(tmp_path / "grr")
     pipeline = open_pipeline(repo, annotator_type, tmp_path / "work")
     allele = VCFAllele("22", 25, "TAA", "T")
@@ -282,6 +280,7 @@ def test_an_annotator_on_an_unrepaired_chain_lifts_with_pyliftover(
     many = pipeline.batch_annotate([allele, Position("22", 30), None])
 
     assert the_annotator(pipeline).chain.liftover is not None
+    assert connect.call_count == 0
     assert one["liftover_annotatable"] == VCFAllele("chr22", 5, "TAA", "T")
     assert lifted(many) == [
         VCFAllele("chr22", 5, "TAA", "T"), Position("chr22", 10), None]
@@ -346,15 +345,69 @@ def test_a_subclass_that_overrides_no_lift_is_refused(
 
 
 def test_a_subclass_that_overrides_the_internal_lift_uses_its_chain(
-    tmp_path: pathlib.Path,
+    liftover_ex4_grr: GenomicResourceRepo,
 ) -> None:
-    repaired, _ = repaired_and_unrepaired(tmp_path, setup_liftover_ex4)
-    annotator = _build_annotator(_ChainLiftAnnotator, repaired)
+    annotator = _build_annotator(_ChainLiftAnnotator, liftover_ex4_grr)
     annotator.open()
     allele = VCFAllele("22", 25, "TAA", "T")
 
     result = annotator.liftover_allele(allele)
 
-    assert annotator.chain.has_block_table()
-    assert annotator.chain.liftover is not None
     assert result == VCFAllele("chr22", 5, "TAA", "T")
+
+
+@pytest.mark.parametrize("chain_format", ["chain", "parquet"])
+def test_an_annotation_uses_the_internal_lift_of_a_subclass(
+    tmp_path: pathlib.Path, chain_format: str,
+) -> None:
+    donor = open_annotator(
+        tmp_path, setup_liftover_ex4, chain_format, "bcf_liftover_annotator")
+    annotator = _ChainLiftAnnotator(
+        MagicMock(), donor.get_info(), donor.chain,
+        donor.source_genome, donor.target_genome)
+    annotator.open()
+    allele = VCFAllele("22", 25, "TAA", "T")
+
+    one = annotator.annotate(allele, {})
+    many = annotator.batch_annotate([allele, None], [{}, {}])
+
+    lift = VCFAllele("chr22", 5, "TAA", "T")
+    assert one["liftover_annotatable"] == lift
+    assert lifted(many) == [lift, None]
+
+
+class _DelegatingLiftAnnotator(BcfLiftoverAnnotator):
+    """Adjusts the result of the base `_internal_liftover_allele`."""
+
+    def _internal_liftover_allele(
+        self, allele: VCFAllele,
+    ) -> tuple[str, int, str, str] | None:
+        lift = super()._internal_liftover_allele(allele)
+        if lift is None:
+            return None
+        return (lift[0].removeprefix("chr"), *lift[1:])
+
+
+def test_an_override_that_delegates_makes_one_query_for_each_allele(
+    tmp_path: pathlib.Path, mocker: pytest_mock.MockerFixture,
+) -> None:
+    donor = open_annotator(
+        tmp_path, setup_liftover_ex4, "parquet", "bcf_liftover_annotator")
+    annotator = _DelegatingLiftAnnotator(
+        MagicMock(), donor.get_info(), donor.chain,
+        donor.source_genome, donor.target_genome)
+    annotator.open()
+    alleles = [VCFAllele("22", 25, "TAA", "T"), VCFAllele("22", 30, "A", "G")]
+    others = [Position("22", 30), Region("22", 25, 35)]
+    queries = mocker.spy(BlockTableReader, "lookup")
+    point_queries = mocker.spy(BlockTableReader, "lookup_one")
+
+    result = lifted(annotator.batch_annotate(
+        [*alleles, *others], [{}, {}, {}, {}]))
+
+    assert result[0] == VCFAllele("22", 5, "TAA", "T")
+    assert result[1] is not None
+    assert result[2:] == [Position("chr22", 10), Region("chr22", 5, 15)]
+    # One query for each allele, and one for the position and the region.
+    assert queries.call_count == len(alleles) + 1
+    assert point_queries.call_count == 0

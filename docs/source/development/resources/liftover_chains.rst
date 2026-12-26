@@ -2,7 +2,7 @@
 Liftover chains
 ===============
 
-Liftover chains convert genomic coordinates from one reference genome assembly to another, for example from ``hg19`` to ``hg38``. A liftover chain resource contains a UCSC chain file describing how regions of the two assemblies align. GAIn provides the :class:`~gain.genomic_resources.liftover_chain.LiftoverChain` Python class for performing these conversions, using ``pyliftover`` or the block table of the chain.
+Liftover chains convert genomic coordinates from one reference genome assembly to another, for example from ``hg19`` to ``hg38``. A liftover chain resource contains a UCSC chain file, or a Parquet block table, describing how regions of the two assemblies align. GAIn provides the :class:`~gain.genomic_resources.liftover_chain.LiftoverChain` Python class for performing these conversions. The class works in the same way for both formats.
 
 Accessing a liftover chain
 --------------------------
@@ -30,7 +30,7 @@ Both builder functions are available through ``gain.grr``. While the program hol
 Opening and closing a liftover chain
 ------------------------------------
 
-A newly built ``LiftoverChain`` object must be opened before converting coordinates. Call :meth:`~gain.genomic_resources.liftover_chain.LiftoverChain.open` to load the chain file. The method returns the object itself, allowing ``.open()`` to be chained to the builder. Calling ``open()`` on an already-open chain has no effect. Use :meth:`~gain.genomic_resources.liftover_chain.LiftoverChain.is_open` to check its state.
+A newly built ``LiftoverChain`` object must be opened before converting coordinates. Call :meth:`~gain.genomic_resources.liftover_chain.LiftoverChain.open` to load the chain file, or to check the columns of the Parquet block table. A conversion on a chain that is not open raises ``ValueError``. The method returns the object itself, allowing ``.open()`` to be chained to the builder. Calling ``open()`` on an already-open chain has no effect. Use :meth:`~gain.genomic_resources.liftover_chain.LiftoverChain.is_open` to check its state.
 
 Unlike a genomic score, a liftover chain is not a context manager and cannot be used in a ``with`` block. It has a :meth:`~gain.genomic_resources.liftover_chain.LiftoverChain.close` method for consistency with other resource objects, but this method does not release any resources. Because repeated builds can return the same object, its state may be shared by different parts of a program.
 
@@ -53,29 +53,35 @@ Converting genomic coordinates
     ('chr1', 4939940, '+', 20851231461)
 
 
-The results depend on the alignments in the chain file. If a position does not lie within any aligned block, ``convert_coordinate()`` returns ``None``. A successfully converted position may retain the same chromosome name or numerical coordinate, so ``None`` is the indicator of an unsuccessful conversion. If a position maps to more than one target location, the method returns the first mapping.
+The results depend on the alignments in the chain. If a position does not lie within any aligned block, ``convert_coordinate()`` returns ``None``. A successfully converted position may retain the same chromosome name or numerical coordinate, so ``None`` is the indicator of an unsuccessful conversion. If a position maps to more than one target location, the method returns the first mapping.
 
-Converting with the block table
--------------------------------
+Converting a batch of coordinates
+---------------------------------
 
-The repair of a repository (``grr_manage repo-repair`` or ``grr_manage resource-repair``) builds a block table for each liftover chain: the Parquet file ``statistics/blocks.parquet`` with one row for each aligned block of the chain file. :meth:`~gain.genomic_resources.liftover_chain.LiftoverChain.has_block_table` tells whether a chain has the table.
-
-Two lookups read the table with DuckDB. They do not load the chain file, so they need no ``open()``:
-
-* :meth:`~gain.genomic_resources.liftover_chain.LiftoverChain.lookup_coordinate` converts one position.
-* :meth:`~gain.genomic_resources.liftover_chain.LiftoverChain.lookup_coordinates` converts a list of ``(chromosome, position)`` pairs with one query, and returns one result for each pair, in the input order.
-
-Each lookup gives the same result as ``convert_coordinate()``: the same tuple, the same 1-based positions, the same chromosome renames and ``None`` for a position in no aligned block. The lookups are safe to call from several threads.
+:meth:`~gain.genomic_resources.liftover_chain.LiftoverChain.convert_coordinates` takes a list of ``(chromosome, position)`` pairs. It returns one result for each pair, in the input order. Each result is the result of ``convert_coordinate()`` for that pair, so a pair in no aligned block gives ``None``.
 
 .. code-block:: python
 
-    if chain.has_block_table():
-        print(chain.lookup_coordinate("chr1", 1_000_000))
-        print(chain.lookup_coordinates([("chr1", 1_000_000), ("chr1", 5_000_000)]))
+    chain.open()
+    print(chain.convert_coordinates([("chr1", 1_000_000), ("chr1", 5_000_000)]))
 
-The repair builds no table for a chain whose source blocks overlap, and logs a warning. A lookup on a chain with no table raises ``MissingBlockTableError`` of the module ``gain.genomic_resources.liftover_block_table``. Such a chain converts only with ``convert_coordinate()``.
+.. code-block:: text
 
-The command :doc:`liftover_chain_to_parquet </cli/liftover_chain_to_parquet>` converts a UCSC chain file to a block table outside a repository.
+    [('chr1', 1064620, '+', 20851231461), ('chr1', 4939940, '+', 20851231461)]
+
+Both conversion methods are safe to call from several threads.
+
+Chain files and Parquet block tables
+------------------------------------
+
+The ``filename`` of a liftover chain resource names its data file, and the attribute ``format`` of the chain gives the format of that file:
+
+* ``chain`` is a UCSC chain file. ``open()`` loads the whole file into memory with ``pyliftover``.
+* ``parquet`` is a block table: a Parquet file with one row for each aligned block of the chain. ``open()`` reads only the footer of the file. Each conversion is then a query with DuckDB. A batch is one query, so convert many positions with ``convert_coordinates()``.
+
+The optional ``format`` field of the configuration sets the format. Without it, a file name that ends in ``.parquet`` means ``parquet``, and every other name means ``chain``. ``open()`` raises ``MalformedResourceError`` when a file in the ``chain`` format is not gzipped, for example a Parquet file, or when a file in the ``parquet`` format is not a Parquet file. It raises the same error when a column of the block table is absent or has another type. It does not check the content of a gzipped chain file, so a damaged one can raise another error.
+
+The command :doc:`liftover_chain_to_parquet </cli/liftover_chain_to_parquet>` converts a UCSC chain file to a block table. It refuses a chain whose source blocks overlap, so such a chain stays a chain file. For every chain that the command accepts, the two formats give the same results.
 
 Chromosome naming conventions
 -----------------------------
@@ -103,11 +109,9 @@ and ``grr.build_liftover_chain_from_resource``.
    LiftoverChain
    LiftoverChain.close
    LiftoverChain.convert_coordinate
+   LiftoverChain.convert_coordinates
    LiftoverChain.files
-   LiftoverChain.has_block_table
    LiftoverChain.is_open
-   LiftoverChain.lookup_coordinate
-   LiftoverChain.lookup_coordinates
    LiftoverChain.map_chromosome
    LiftoverChain.open
 

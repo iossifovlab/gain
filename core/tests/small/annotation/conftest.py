@@ -21,13 +21,14 @@ from gain.genomic_resources.repository_factory import (
     build_genomic_resource_repository,
 )
 from gain.genomic_resources.testing import (
-    build_filesystem_test_repository,
     convert_to_tab_separated,
     setup_denovo,
     setup_directories,
     setup_genome,
     setup_gzip,
 )
+
+from tests.small.liftover_formats import CHAIN_FORMATS, grr_in_chain_format
 
 
 def typed_attribute(
@@ -416,7 +417,9 @@ _LIFTOVER_RESOURCES = {
 #
 
 
-def setup_liftover_ex4(root_path: pathlib.Path) -> GenomicResourceRepo:
+def setup_liftover_ex4(
+    root_path: pathlib.Path, chain_format: str = "chain",
+) -> GenomicResourceRepo:
     """Write the ex4 liftover GRR at ``root_path`` and return it.
 
     Contig ``21`` has a chain gap at position 30. Contig ``Y`` is
@@ -485,16 +488,20 @@ def setup_liftover_ex4(root_path: pathlib.Path) -> GenomicResourceRepo:
             """),
     )
 
-    return build_filesystem_test_repository(root_path)
+    return grr_in_chain_format(root_path, chain_format)
 
 
-@pytest.fixture
+@pytest.fixture(params=CHAIN_FORMATS)
 def liftover_ex4_grr(
+        request: pytest.FixtureRequest,
         tmp_path_factory: pytest.TempPathFactory) -> GenomicResourceRepo:
-    return setup_liftover_ex4(tmp_path_factory.mktemp("liftover_ex4_grr"))
+    return setup_liftover_ex4(
+        tmp_path_factory.mktemp("liftover_ex4_grr"), request.param)
 
 
-def setup_liftover_ex3(root_path: pathlib.Path) -> GenomicResourceRepo:
+def setup_liftover_ex3(
+    root_path: pathlib.Path, chain_format: str = "chain",
+) -> GenomicResourceRepo:
     """Write the ex3 liftover GRR at ``root_path`` and return it.
 
     The one chain maps contig ``10`` onto the minus strand of ``chr10``.
@@ -525,10 +532,12 @@ def setup_liftover_ex3(root_path: pathlib.Path) -> GenomicResourceRepo:
             """),
     )
 
-    return build_filesystem_test_repository(root_path)
+    return grr_in_chain_format(root_path, chain_format)
 
 
-@pytest.fixture
+@pytest.fixture(params=CHAIN_FORMATS)
 def liftover_ex3_grr(
+        request: pytest.FixtureRequest,
         tmp_path_factory: pytest.TempPathFactory) -> GenomicResourceRepo:
-    return setup_liftover_ex3(tmp_path_factory.mktemp("liftover_ex4_grr"))
+    return setup_liftover_ex3(
+        tmp_path_factory.mktemp("liftover_ex3_grr"), request.param)

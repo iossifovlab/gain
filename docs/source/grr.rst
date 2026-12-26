@@ -1040,7 +1040,7 @@ The configuration is validated when the gene models object is built, before its 
 Liftover chains
 ^^^^^^^^^^^^^^^
 
-For liftover chain resources, the ``genomic_resource.yaml`` file names the chain file and, optionally, how contig names are rewritten on the way in and out of it.
+For liftover chain resources, the ``genomic_resource.yaml`` file names the data file and, optionally, its format and how contig names are rewritten on the way in and out of it. The data file is a UCSC chain file or a Parquet block table.
 
 Resource-specific fields (**type**: liftover_chain):
 
@@ -1053,7 +1053,15 @@ Resource-specific fields (**type**: liftover_chain):
      - Description
    * - ``filename``
      - Required string
-     - Path to the chain file, relative to the resource directory.
+     - Path to the data file, relative to the resource directory: a UCSC
+       chain file, or a Parquet block table that
+       :doc:`liftover_chain_to_parquet </cli/liftover_chain_to_parquet>`
+       writes.
+   * - ``format``
+     - Optional string
+     - Format of the data file: ``chain`` or ``parquet``. Default:
+       ``parquet`` when ``filename`` ends in ``.parquet``, and ``chain``
+       for every other name.
    * - ``chrom_prefix``
      - Optional subsection
      - Contig-name rewrites applied around the chain, as two subsections:
@@ -1074,6 +1082,16 @@ Resource-specific fields (**type**: liftover_chain):
     meta:
       summary: Liftover Chain hg38 to T2T
 
+A chain as a Parquet block table. Here ``format`` repeats what the file name says, so it can be left out:
+
+.. code-block:: yaml
+
+    type: liftover_chain
+    filename: mm39ToHg38.parquet
+    format: parquet
+    meta:
+      summary: Liftover Chain mm39 to hg38
+
 A chain whose target side names contigs with a ``chr`` prefix the target genome does not use:
 
 .. code-block:: yaml
@@ -1086,7 +1104,9 @@ A chain whose target side names contigs with a ``chr`` prefix the target genome 
     meta:
       summary: Liftover Chain hg38 to hg19
 
-The configuration is validated when the chain object is built, before its file is opened: a missing ``filename``, a resource-specific key not in this table, or a ``chrom_prefix`` that is not a mapping of these two subsections, refuses the resource with an error naming it.
+The configuration is validated when the chain object is built, before its file is opened: a missing ``filename``, a ``format`` other than ``chain`` and ``parquet``, a resource-specific key not in this table, or a ``chrom_prefix`` that is not a mapping of these two subsections, refuses the resource with an error naming it. Opening the chain then refuses a chain file that is not gzipped, a block table that is not a Parquet file, and a block table with a missing column or a column of another type.
+
+A Parquet block table opens fast and needs little memory, because each conversion queries the file. A chain whose source blocks overlap has no block table, so keep it as a chain file.
 
 
 Annotation pipelines

@@ -6,7 +6,8 @@ module.  The dependency runs ONE WAY -- this module
 imports the shared single-realize seam from ``builders`` and ``builders``
 does not import back -- and ``a_liftover_chain`` is imported from here.
 
-The data is a gzipped UCSC chain file, written by ``setup_gzip``.
+The data is a gzipped UCSC chain file, written by ``setup_gzip``, or the
+Parquet block table of the same chains (``as_parquet``).
 """
 from __future__ import annotations
 
@@ -17,6 +18,11 @@ from typing import Any
 
 import yaml
 
+from gain.genomic_resources.liftover_block_table import (
+    read_chain_blocks,
+    sort_blocks,
+    write_block_table,
+)
 from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
 from gain.genomic_resources.testing import setup_directories, setup_gzip
@@ -27,6 +33,7 @@ from gain.genomic_resources.testing.score_specs import (
 )
 
 _CHAIN_FILENAME = "liftover.chain.gz"
+_PARQUET_FILENAME = "liftover.parquet"
 
 #: What a bare builder lifts over through: one ``+`` strand chain taking
 #: ``chr1`` (length 100) onto ``chr1`` (length 110) shifted by 10, so
@@ -43,6 +50,14 @@ class LiftoverChainBuilder(MetaMixin):
 
     chains: tuple[str, ...] = ()
     chrom_prefix: dict[str, dict[str, str]] | None = None
+    parquet: bool = False
+
+    def as_parquet(self) -> LiftoverChainBuilder:
+        """Write the chains as a Parquet block table, not as a chain file.
+
+        The config names the Parquet file and has no ``format`` field.
+        """
+        return dataclasses.replace(self, parquet=True)
 
     def with_chain(self, block: str) -> LiftoverChainBuilder:
         """Author one chain block, replacing the default chain.
@@ -83,7 +98,8 @@ class LiftoverChainBuilder(MetaMixin):
     def _render_config(self) -> str:
         config: dict[str, Any] = {
             "type": "liftover_chain",
-            "filename": _CHAIN_FILENAME,
+            "filename":
+                _PARQUET_FILENAME if self.parquet else _CHAIN_FILENAME,
         }
         if self.chrom_prefix is not None:
             config["chrom_prefix"] = self.chrom_prefix
@@ -95,11 +111,15 @@ class LiftoverChainBuilder(MetaMixin):
         """Write this liftover-chain resource into ``resource_dir``."""
         setup_directories(
             resource_dir, {GR_CONF_FILE_NAME: self._render_config()})
+        chains = "\n".join(self.chains or (_DEFAULT_CHAIN,))
+        if self.parquet:
+            table = sort_blocks(read_chain_blocks(chains.splitlines()))
+            with (resource_dir / _PARQUET_FILENAME).open("wb") as outfile:
+                write_block_table(table, outfile)
+            return
         # ``setup_gzip`` drops blank lines, so the chains are written back
         # to back; ``pyliftover`` starts a new chain at each header line.
-        setup_gzip(
-            resource_dir / _CHAIN_FILENAME,
-            "\n".join(self.chains or (_DEFAULT_CHAIN,)))
+        setup_gzip(resource_dir / _CHAIN_FILENAME, chains)
 
     def build_resource(self, tmp_path: pathlib.Path) -> GenomicResource:
         """Realize this single resource (repo id ``""``) into ``tmp_path``."""

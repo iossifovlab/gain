@@ -92,7 +92,7 @@ class CoordinateConverter(Protocol):
     """Lift over one source coordinate.
 
     A :class:`LiftoverChain` is a converter. So is the result of one
-    block table lookup for a batch of coordinates.
+    conversion of a batch of coordinates.
     """
 
     def convert_coordinate(
@@ -101,8 +101,8 @@ class CoordinateConverter(Protocol):
         """Return the target chrom, position, strand and score, or None."""
 
 
-class _LookedUpCoordinates:
-    """Converter that answers from one block table lookup of a batch."""
+class _ConvertedCoordinates:
+    """Converter that answers from one conversion of a batch."""
 
     def __init__(
         self, chain: LiftoverChain,
@@ -110,21 +110,21 @@ class _LookedUpCoordinates:
     ) -> None:
         self._chain = chain
         unique = list(dict.fromkeys(coordinates))
-        lifted = chain.lookup_coordinates(unique) if unique else []
+        lifted = chain.convert_coordinates(unique) if unique else []
         self._lifted: dict[SourceCoordinate, LiftedCoordinate | None] = \
             dict(zip(unique, lifted, strict=True))
 
     def convert_coordinate(
         self, chrom: str, pos: int,
     ) -> LiftedCoordinate | None:
-        """Return the looked up lift of the coordinate.
+        """Return the lift of the coordinate from the converted batch.
 
-        A coordinate that the batch did not name gets a lookup of its own.
+        A coordinate that the batch did not name is converted on its own.
         """
         key = (chrom, pos)
         if key not in self._lifted:
             logger.debug("liftover coordinate %s:%d not in the batch", *key)
-            self._lifted[key] = self._chain.lookup_coordinate(chrom, pos)
+            self._lifted[key] = self._chain.convert_coordinate(chrom, pos)
         return self._lifted[key]
 
 
@@ -157,7 +157,14 @@ Annotator to lift over a variant from one reference genome to another.
         self.chain = chain
         self.source_genome = source_genome
         self.target_genome = target_genome
-        self._use_block_table = False
+
+    @property
+    def _lifts_with_queries(self) -> bool:
+        """Return True when each conversion of the chain is a query.
+
+        A batch then lifts with one conversion of all its coordinates.
+        """
+        return self.chain.format == "parquet"
 
     def close(self) -> None:
         self.target_genome.close()
@@ -165,18 +172,10 @@ Annotator to lift over a variant from one reference genome to another.
         super().close()
 
     def open(self) -> Annotator:
-        """Open the genomes, and the chain when it has no block table.
-
-        A chain with a block table lifts with block table lookups, so the
-        annotator does not load the chain file. A subclass that overrides
-        `_internal_liftover_allele` can convert with the chain itself, so
-        the annotator opens the chain for it on every chain.
-        """
+        """Open the genomes and the chain."""
         self.source_genome.open()
         self.target_genome.open()
-        self._use_block_table = self.chain.has_block_table()
-        if not self._use_block_table or self._overrides_internal_lift():
-            self.chain.open()
+        self.chain.open()
         return super().open()
 
     def get_attribute_specs(self) -> dict[str, AttributeSpec]:
@@ -196,7 +195,7 @@ Annotator to lift over a variant from one reference genome to another.
         context: dict[str, Any],
     ) -> AnnotatedValues:
         assert annotatable is not None
-        if self._use_block_table:
+        if self._lifts_with_queries:
             return self._do_batch_annotate([annotatable], [context])[0]
         return self._every(self._lift(annotatable, self.chain))
 
@@ -206,16 +205,22 @@ Annotator to lift over a variant from one reference genome to another.
         contexts: list[dict[str, Any]],
         batch_work_dir: str | None = None,
     ) -> list[AnnotatedValues]:
-        """Lift a batch with one block table lookup when the chain has one.
+        """Lift a batch with one query when the chain is a Parquet file.
 
-        The lookup covers the candidate source positions of every
+        The query covers the candidate source positions of every
         annotatable of the batch. The lift logic then reads the results
-        of that lookup.
+        of that query. The query leaves out the alleles of a subclass that
+        overrides `_internal_liftover_allele`.
         """
-        if not self._use_block_table:
+        if not self._lifts_with_queries:
             return super()._do_batch_annotate(
                 annotatables, contexts, batch_work_dir)
-        converter = self._converter_for(annotatables)
+        # An overriding `_internal_liftover_allele` lifts each allele on its
+        # own and does not read the converted batch.
+        skip_alleles = self._overrides_internal_lift()
+        converter = self._converter_for([
+            annotatable for annotatable in annotatables
+            if not (skip_alleles and isinstance(annotatable, VCFAllele))])
         return [
             self._empty_result() if annotatable is None
             else self._every(self._lift(annotatable, converter))
@@ -227,17 +232,17 @@ Annotator to lift over a variant from one reference genome to another.
     ) -> CoordinateConverter:
         """Return the converter that lifts the annotatables.
 
-        A chain with a block table gives one lookup of the candidate
-        source positions of every annotatable. A chain without one
-        converts each coordinate itself.
+        A chain in the ``parquet`` format gives one query of the
+        candidate source positions of every annotatable. A chain in the
+        ``chain`` format converts each coordinate itself.
         """
-        if not self._use_block_table:
+        if not self._lifts_with_queries:
             return self.chain
         positions: list[SourceCoordinate] = []
         for annotatable in annotatables:
             if annotatable is not None:
                 positions.extend(self._candidate_positions(annotatable))
-        return _LookedUpCoordinates(self.chain, positions)
+        return _ConvertedCoordinates(self.chain, positions)
 
     def _candidate_positions(
         self, annotatable: Annotatable,
@@ -286,9 +291,7 @@ Annotator to lift over a variant from one reference genome to another.
     def liftover_allele(self, allele: VCFAllele) -> VCFAllele | None:
         """Liftover an allele."""
         return self._checked_liftover_allele(
-            allele,
-            lambda one: self._lift_vcf_allele(
-                one, self._converter_for([one])))
+            allele, self._internal_liftover_allele)
 
     @staticmethod
     def _checked_liftover_allele(
@@ -319,12 +322,11 @@ Annotator to lift over a variant from one reference genome to another.
         self, allele: VCFAllele,
         converter: CoordinateConverter,
     ) -> tuple[str, int, str, str] | None:
-        """Liftover an allele with the chain or with a block table lookup.
+        """Liftover an allele with the chain or with a converted batch.
 
         A lift with the chain goes through `_internal_liftover_allele`. A
         subclass that overrides that method lifts with it on every chain,
-        with a block table or without one. `open` opens the chain for such
-        a subclass, so its override can call `convert_coordinate`.
+        in both formats.
         """
         if converter is self.chain or self._overrides_internal_lift():
             return self._internal_liftover_allele(allele)
@@ -344,7 +346,7 @@ Annotator to lift over a variant from one reference genome to another.
     def _internal_liftover_allele(
         self, allele: VCFAllele,
     ) -> tuple[str, int, str, str] | None:
-        """Liftover an allele with the chain or its block table."""
+        """Liftover an allele with the converter of the chain."""
         return self._lift_allele(allele, self._converter_for([allele]))
 
     def _lift_allele(

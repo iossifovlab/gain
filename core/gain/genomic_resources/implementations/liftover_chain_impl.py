@@ -3,15 +3,10 @@
 from __future__ import annotations
 
 import copy
-import json
 from typing import Any, ClassVar
 
 from gain import logging
 from gain.genomic_resources import GenomicResource
-from gain.genomic_resources.liftover_block_table import (
-    BLOCK_TABLE_FORMAT_VERSION,
-    build_block_table,
-)
 from gain.genomic_resources.liftover_chain import (
     build_liftover_chain_from_resource,
 )
@@ -21,7 +16,7 @@ from gain.genomic_resources.resource_implementation import (
     GenomicResourceImplementation,
     InfoImplementationMixin,
 )
-from gain.task_graph.graph import TaskDesc, TaskGraph
+from gain.task_graph.graph import TaskDesc
 from gain.templates.markdown_support import render_markdown as markdown
 
 logger = logging.getLogger(__name__)
@@ -42,6 +37,7 @@ class LiftoverChainImplementation(
 
     def _get_template_data(self) -> dict[str, Any]:
         info = copy.deepcopy(self.config)
+        info["format"] = self.liftover_chain.format
 
         if self.liftover_chain.chrom_variant_coordinates is not None:
             if "del_prefix" in self.liftover_chain.chrom_variant_coordinates:
@@ -88,23 +84,11 @@ class LiftoverChainImplementation(
         return b"placeholder"
 
     def calc_statistics_hash(self) -> bytes:
-        """Hash the chain file and the format of its block table."""
-        manifest = self.resource.get_manifest()
-        filename = self.liftover_chain.config["filename"]
-        return json.dumps({
-            "block_table": BLOCK_TABLE_FORMAT_VERSION,
-            "files_md5": {filename: manifest[filename].md5},
-        }, indent=2).encode()
+        return b"placeholder"
 
     def create_statistics_build_tasks(
         self, *,
         region_size: int = DEFAULT_STATISTICS_REGION_SIZE,  # ruff: ignore[unused-method-argument]
         grr: GenomicResourceRepo | None = None,  # ruff: ignore[unused-method-argument]
     ) -> list[TaskDesc]:
-        """Return the task that builds the block table of the chain."""
-        task = TaskGraph.make_task(
-            f"{self.resource_id}_build_block_table",
-            build_block_table,
-            args=[self.resource, self.liftover_chain.config["filename"]],
-            deps=[])
-        return [task]
+        return []

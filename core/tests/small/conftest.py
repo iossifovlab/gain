@@ -21,13 +21,14 @@ from gain.genomic_resources.repository_factory import (
     build_genomic_resource_repository,
 )
 from gain.genomic_resources.testing import (
-    build_filesystem_test_repository,
     convert_to_tab_separated,
     setup_directories,
     setup_genome,
     setup_gzip,
 )
 from gain.testing.t4c8_import import setup_t4c8_grr, t4c8_genes, t4c8_genome
+
+from tests.small.liftover_formats import CHAIN_FORMATS, grr_in_chain_format
 
 
 @pytest.fixture
@@ -41,8 +42,9 @@ def no_cyclic_gc() -> Iterator[None]:
         gc.enable()
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="module", params=CHAIN_FORMATS)
 def liftover_grr_fixture(
+        request: pytest.FixtureRequest,
         tmp_path_factory: pytest.TempPathFactory) -> GenomicResourceRepo:
     root_path = tmp_path_factory.mktemp("liftover_grr_fixture")
     setup_directories(root_path, {
@@ -108,11 +110,12 @@ def liftover_grr_fixture(
             """),
     )
 
-    return build_filesystem_test_repository(root_path)
+    return grr_in_chain_format(root_path, request.param)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="module", params=CHAIN_FORMATS)
 def liftover_grr_fixture_reverse_strand(
+    request: pytest.FixtureRequest,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> GenomicResourceRepo:
     root_path = tmp_path_factory.mktemp("liftover_grr_fixture_2")
@@ -158,7 +161,7 @@ def liftover_grr_fixture_reverse_strand(
           {25 * 'TTTT'}
         """),
     )
-    return build_filesystem_test_repository(root_path)
+    return grr_in_chain_format(root_path, request.param)
 
 
 @pytest.fixture(scope="session")
