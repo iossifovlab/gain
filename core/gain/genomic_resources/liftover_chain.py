@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
+import gzip
 from collections.abc import Sequence
+from itertools import starmap
 from threading import RLock
-from typing import ClassVar, cast
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel, Field
 from pyliftover import LiftOver
 
 from gain import logging
 from gain.genomic_resources import GenomicResource
-from gain.genomic_resources.liftover_block_table import (
-    BLOCK_TABLE_FILENAME,
-    BlockTableReader,
-)
+from gain.genomic_resources.liftover_block_table import BlockTableReader
 from gain.genomic_resources.memo import WeakMemo
 from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.repository_factory import (
@@ -26,6 +25,7 @@ from gain.genomic_resources.resource_config_model import (
     ResourceConfigModel,
     omittable,
 )
+from gain.genomic_resources.resource_errors import MalformedResourceError
 from gain.genomic_resources.resource_implementation import (
     ResourceConfigValidationMixin,
 )
@@ -48,22 +48,28 @@ class ChromPrefix(ResourceConfigModel):
     target_coordinates: ChromPrefixRename = omittable()
 
 
+LiftoverChainFormat = Literal["chain", "parquet"]
+
+
 class LiftoverChainConfig(BaseResourceConfig, RequiredFilename):
     """The resource config model of a liftover chain."""
 
+    format: LiftoverChainFormat = omittable()
     # Nullable for the bare `chrom_prefix:` line a curator leaves when
     # commenting its subsections out; it reads as absent.
     chrom_prefix: ChromPrefix | None = Field(default=None)
 
 
 class LiftoverChain(ResourceConfigValidationMixin):
-    """Convert coordinates between assemblies with a UCSC chain file.
+    """Convert coordinates between assemblies with a liftover chain.
 
-    The class converts in two ways. `convert_coordinate` uses a
-    ``pyliftover`` object, which `open` loads from the chain file. The
-    lookups `lookup_coordinate` and `lookup_coordinates` read the block
-    table that the repair builds, with DuckDB, and need no `open`. Build
-    the chain with `build_liftover_chain_from_resource_id`.
+    The ``filename`` of the resource names a UCSC chain file or a Parquet
+    block table. `open` loads a chain file into a ``pyliftover`` object.
+    It checks only the columns of a block table, and each conversion then
+    queries the table with DuckDB. `convert_coordinate` and
+    `convert_coordinates` need an open chain, and they are safe to call
+    from several threads. Build the chain with
+    `build_liftover_chain_from_resource_id`.
 
     Parameters
     ----------
@@ -73,9 +79,14 @@ class LiftoverChain(ResourceConfigValidationMixin):
     Attributes
     ----------
     resource : GenomicResource
-        The resource that holds the chain file.
+        The resource that holds the data file.
     config : dict
         The validated and normalized resource configuration.
+    format : str
+        The format of the data file, ``chain`` or ``parquet``. It is the
+        ``format`` of the configuration. Without that field, a
+        ``filename`` that ends in ``.parquet`` means ``parquet``, and
+        every other name means ``chain``.
     source_genome_id : str or None
         The id from the ``source_genome`` label, or ``None`` when the
         label is absent or unusable.
@@ -111,6 +122,9 @@ class LiftoverChain(ResourceConfigValidationMixin):
         # The chain declares a resource config model, so it runs it
         # (ADR 0031, ADR 0046).
         self.config = self.validate_and_normalize_schema(config, resource)
+        self.format: LiftoverChainFormat = self.config.get("format") or (
+            "parquet" if self.config["filename"].endswith(".parquet")
+            else "chain")
 
         chrom_prefix = self.config.get("chrom_prefix")
         if chrom_prefix is None:
@@ -123,7 +137,7 @@ class LiftoverChain(ResourceConfigValidationMixin):
                 "target_coordinates", None)
 
         self.liftover: LiftOver | None = None
-        self._block_table = BlockTableReader(resource)
+        self._block_table: BlockTableReader | None = None
 
         # Asked of the resource rather than read off the config, and
         # through the label narrowing rather than straight off the
@@ -145,28 +159,49 @@ class LiftoverChain(ResourceConfigValidationMixin):
         """Do nothing: a chain holds no resource to release."""
 
     def open(self) -> LiftoverChain:
-        """Read the chain file.
+        """Load the chain file, or check the columns of the block table.
 
         Returns
         -------
         LiftoverChain
             This chain, so the call chains. A call on an open chain does
             nothing.
+
+        Raises
+        ------
+        MalformedResourceError
+            If the data file is not in the format of the chain, or a
+            column of the block table is absent or has another type.
         """
         with self.lock:
             if self.is_open():
                 return self
 
-            filename: str = self.config["filename"]
-            with self.resource.open_raw_file(
-                    filename, "rb", compression=True) as chain_file:
-                self.liftover = LiftOver(chain_file)
+            if self.format == "parquet":
+                block_table = BlockTableReader(
+                    self.resource, self.config["filename"])
+                block_table.check_footer()
+                self._block_table = block_table
+            else:
+                self.liftover = self._load_chain_file()
             return self
 
+    def _load_chain_file(self) -> LiftOver:
+        filename: str = self.config["filename"]
+        try:
+            with self.resource.open_raw_file(
+                    filename, "rb", compression=True) as chain_file:
+                return LiftOver(chain_file)
+        except gzip.BadGzipFile as error:
+            raise MalformedResourceError(
+                f"<{self.resource.resource_id}> is malformed: the file "
+                f"{filename} is not a gzipped chain file: {error}",
+            ) from error
+
     def is_open(self) -> bool:
-        """Return True when the chain file is read."""
+        """Return True when `open` succeeded."""
         with self.lock:
-            return self.liftover is not None
+            return self.liftover is not None or self._block_table is not None
 
     @property
     def files(self) -> set[str]:
@@ -208,7 +243,9 @@ class LiftoverChain(ResourceConfigValidationMixin):
         """Lift over a genomic coordinate.
 
         The ``variant_coordinates`` rename applies before the lift and the
-        ``target_coordinates`` rename applies after it.
+        ``target_coordinates`` rename applies after it. In the ``parquet``
+        format each call is one query, so convert many positions with
+        `convert_coordinates`.
 
         Parameters
         ----------
@@ -224,74 +261,37 @@ class LiftoverChain(ResourceConfigValidationMixin):
             the target and the chain score. ``None`` when the position is
             in no aligned block of the chain. When the chain maps the
             position to more than one target, the first one is returned.
-        """
-        chrom = self.map_chromosome(chrom, self.chrom_variant_coordinates)
-        assert self.liftover is not None
-        lo_coordinates = self.liftover.convert_coordinate(chrom, pos - 1)
-
-        if not lo_coordinates:
-            return None
-        if len(lo_coordinates) > 1:
-            logger.info(
-                "liftover_variant: liftover returns more than one target "
-                "position: %s", lo_coordinates)
-
-        coordinates = list(lo_coordinates[0])
-        coordinates[0] = self.map_chromosome(
-            coordinates[0], self.chrom_target_coordinates)
-        coordinates[1] += 1
-        assert coordinates[2] in {"+", "-"}
-        return cast(tuple[str, int, str, int], tuple(coordinates))
-
-    def has_block_table(self) -> bool:
-        """Return True when the repair built the block table of the chain.
-
-        The block table lookups `lookup_coordinate` and
-        `lookup_coordinates` need the table. A chain without one converts
-        only with `convert_coordinate`.
-        """
-        return self.resource.file_exists(BLOCK_TABLE_FILENAME)
-
-    def lookup_coordinate(
-        self, chrom: str, pos: int,
-    ) -> tuple[str, int, str, int] | None:
-        """Lift over a genomic coordinate with the block table.
-
-        The lookup gives the same result as `convert_coordinate`, and it
-        needs no `open`. The method is safe to call from several threads.
-
-        Parameters
-        ----------
-        chrom : str
-            The contig name in the naming of the caller.
-        pos : int
-            The 1-based position.
-
-        Returns
-        -------
-        tuple of (str, int, str, int) or None
-            The target contig, the target 1-based position, the strand of
-            the target and the chain score. ``None`` when the position is
-            in no aligned block of the chain.
 
         Raises
         ------
-        MissingBlockTableError
-            If the chain has no block table.
+        ValueError
+            If the chain is not open.
         """
-        hit = self._block_table.lookup_one(
-            self.map_chromosome(chrom, self.chrom_variant_coordinates),
-            pos - 1)
-        return self._to_caller_naming(hit)
+        source_chrom, source_pos = self._to_chain_naming(chrom, pos)
+        if self._block_table is not None:
+            return self._to_caller_naming(
+                self._block_table.lookup_one(source_chrom, source_pos))
+        if self.liftover is None:
+            raise self._not_open()
 
-    def lookup_coordinates(
+        hits = self.liftover.convert_coordinate(source_chrom, source_pos)
+        if not hits:
+            return None
+        if len(hits) > 1:
+            logger.info(
+                "liftover_variant: liftover returns more than one target "
+                "position: %s", hits)
+        assert hits[0][2] in {"+", "-"}
+        return self._to_caller_naming(hits[0])
+
+    def convert_coordinates(
         self, coordinates: Sequence[tuple[str, int]],
     ) -> list[tuple[str, int, str, int] | None]:
-        """Lift over a batch of genomic coordinates with the block table.
+        """Lift over a batch of genomic coordinates.
 
-        The lookup gives the same result as `convert_coordinate` for each
-        coordinate, and it needs no `open`. The method is safe to call
-        from several threads.
+        The result of each coordinate is the result of
+        `convert_coordinate`. In the ``parquet`` format the whole batch is
+        one query.
 
         Parameters
         ----------
@@ -309,18 +309,26 @@ class LiftoverChain(ResourceConfigValidationMixin):
 
         Raises
         ------
-        MissingBlockTableError
-            If the chain has no block table.
+        ValueError
+            If the chain is not open.
         """
-        source = [
-            (self.map_chromosome(chrom, self.chrom_variant_coordinates),
-             pos - 1)
-            for chrom, pos in coordinates
-        ]
-        return [
-            self._to_caller_naming(hit)
-            for hit in self._block_table.lookup(source)
-        ]
+        if self._block_table is not None:
+            hits = self._block_table.lookup(
+                list(starmap(self._to_chain_naming, coordinates)))
+            return [self._to_caller_naming(hit) for hit in hits]
+        if self.liftover is None:
+            raise self._not_open()
+        return list(starmap(self.convert_coordinate, coordinates))
+
+    def _not_open(self) -> ValueError:
+        return ValueError(
+            f"liftover chain <{self.resource.resource_id}> is not open")
+
+    def _to_chain_naming(self, chrom: str, pos: int) -> tuple[str, int]:
+        """Rename the source contig and make the source position 0-based."""
+        return (
+            self.map_chromosome(chrom, self.chrom_variant_coordinates),
+            pos - 1)
 
     def _to_caller_naming(
         self, hit: tuple[str, int, str, int] | None,

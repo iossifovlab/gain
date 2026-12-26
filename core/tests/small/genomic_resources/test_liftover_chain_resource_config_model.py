@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+import yaml
 from gain.genomic_resources.liftover_chain import LiftoverChain
 from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.repository_ids import GR_CONF_FILE_NAME
@@ -110,6 +111,16 @@ VALID = [
         {"type": "liftover_chain", "filename": "chain.gz",
          "meta": {"description": "A chain.", 2024: "release"}},
         id="meta-description-and-int-key"),
+    pytest.param(
+        _a_chain(format="chain"),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "format": "chain"},
+        id="format-chain"),
+    pytest.param(
+        _a_chain(format="parquet"),
+        {"type": "liftover_chain", "filename": "chain.gz",
+         "format": "parquet"},
+        id="format-parquet"),
 ]
 
 REFUSED = [
@@ -147,6 +158,10 @@ REFUSED = [
     pytest.param(_a_chain(meta={"labels": "x"}), id="meta-labels-string"),
     pytest.param(_a_chain(meta={"labels": ["x"]}), id="meta-labels-list"),
     pytest.param(_a_chain(meta={"description": 5}), id="meta-description-int"),
+    pytest.param(_a_chain(format="bed"), id="format-unknown"),
+    pytest.param(_a_chain(format="Parquet"), id="format-other-case"),
+    pytest.param(_a_chain(format=None), id="format-null"),
+    pytest.param(_a_chain(format=1), id="format-int"),
 ]
 
 
@@ -180,3 +195,25 @@ def test_the_model_refuses_a_liftover_chain_config(
     a_resource: GenomicResource,
 ) -> None:
     assert_refused(LiftoverChain, config, a_resource)
+
+
+@pytest.mark.parametrize(("filename", "fields", "expected"), [
+    ("x.parquet", {}, "parquet"),
+    ("x.chain.gz", {}, "chain"),
+    ("x.txt.gz", {}, "chain"),
+    ("x.parquet.gz", {}, "chain"),
+    ("x.parquet", {"format": "chain"}, "chain"),
+    ("x.chain.gz", {"format": "parquet"}, "parquet"),
+    ("x.txt.gz", {"format": "parquet"}, "parquet"),
+])
+def test_the_format_is_the_config_value_or_follows_the_filename(
+    filename: str, fields: dict[str, Any], expected: str,
+) -> None:
+    config = _a_chain(filename=filename, **fields)
+    resource = build_inmemory_test_repository({
+        "chain": {GR_CONF_FILE_NAME: yaml.safe_dump(config)},
+    }).get_resource("chain")
+
+    chain = LiftoverChain(resource)
+
+    assert chain.format == expected

@@ -1,11 +1,11 @@
 """The block table of a liftover chain.
 
 The block table is a Parquet file with one row for each aligned block of
-a UCSC chain file (ADR 0051). The repair writes it to
-``statistics/blocks.parquet`` of the chain resource, and
+a UCSC chain file (ADR 0051). The command ``liftover_chain_to_parquet``
+writes it. The ``filename`` of a liftover chain resource in the
+``parquet`` format names it (ADR 0052), and
 `gain.genomic_resources.liftover_chain.LiftoverChain` reads it with
-DuckDB. The command ``liftover_chain_to_parquet`` writes the same table
-to a file that the caller names.
+DuckDB.
 
 A row holds ``chrom, start, end, tchrom, tstart, tend, strand, score,
 chain_id``. ``[start, end)`` is the 0-based half-open source interval.
@@ -34,36 +34,24 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from fsspec.implementations.http import HTTPFileSystem, HTTPStreamFile
 
-from gain import logging
 from gain.genomic_resources.cached_repository import CachingProtocol
 from gain.genomic_resources.fsspec_protocol import FsspecReadOnlyProtocol
 from gain.genomic_resources.fsspec_redaction import (
     _run_redacting_url_credentials,
 )
-from gain.genomic_resources.repository import (
-    GenomicResource,
-    ReadWriteRepositoryProtocol,
-)
+from gain.genomic_resources.repository import GenomicResource
+from gain.genomic_resources.resource_errors import MalformedResourceError
 
 if TYPE_CHECKING:
     # DuckDB is imported at the first lookup: a DuckDB 2 build stops with
     # SIGILL on a CPU without AVX2, and ``import gain.grr`` must not.
     import duckdb
 
-logger = logging.getLogger(__name__)
-
-#: The resource-relative path of the block table.
-BLOCK_TABLE_FILENAME = "statistics/blocks.parquet"
-
 #: The number of rows in each row group of the block table.
 BLOCK_TABLE_ROW_GROUP_SIZE = 100_000
 
 #: The compression of the block table.
 BLOCK_TABLE_COMPRESSION: Final = "zstd"
-
-#: The version of the table format. The statistics hash of a chain
-#: carries it, so a change of the format rebuilds each table.
-BLOCK_TABLE_FORMAT_VERSION = 1
 
 _INT64_MIN = -2 ** 63
 _INT64_MAX = 2 ** 63 - 1
@@ -322,59 +310,6 @@ def write_block_table(table: pa.Table, outfile: IO) -> None:
         row_group_size=BLOCK_TABLE_ROW_GROUP_SIZE)
 
 
-def build_block_table(resource: GenomicResource, chain_filename: str) -> bool:
-    """Build the block table of a liftover chain resource.
-
-    The function reads the chain file of the resource and writes the
-    table to `BLOCK_TABLE_FILENAME`. When the source blocks of the chain
-    overlap, the function writes no table, deletes a table that an older
-    build left, and logs a warning.
-
-    Parameters
-    ----------
-    resource : GenomicResource
-        A ``liftover_chain`` resource in a writable repository.
-    chain_filename : str
-        The name of the chain file of the resource.
-
-    Returns
-    -------
-    bool
-        True when the function wrote the table, False when the chain has
-        overlapping blocks.
-    """
-    with resource.open_raw_file(
-            chain_filename, "rt", compression=True) as chain_file:
-        table = sort_blocks(read_chain_blocks(chain_file))
-
-    overlaps = count_overlapping_blocks(table)
-    if overlaps:
-        logger.warning(
-            "liftover chain <%s> has %d source blocks that overlap other "
-            "blocks; no block table is built for it",
-            resource.resource_id, overlaps)
-        proto = resource.proto
-        if resource.file_exists(BLOCK_TABLE_FILENAME):
-            assert isinstance(proto, ReadWriteRepositoryProtocol)
-            proto.delete_resource_file(resource, BLOCK_TABLE_FILENAME)
-        return False
-
-    with resource.proto.open_raw_file(
-            resource, BLOCK_TABLE_FILENAME, "wb") as outfile:
-        write_block_table(table, outfile)
-    return True
-
-
-class MissingBlockTableError(Exception):
-    """A block table lookup on a liftover chain that has no block table."""
-
-    def __init__(self, resource_id: str):
-        super().__init__(
-            f"liftover chain <{resource_id}> has no block table "
-            f"({BLOCK_TABLE_FILENAME}); repair the resource to build it")
-        self.resource_id = resource_id
-
-
 class _PositionedFile:
     """A file that keeps a read position for each thread.
 
@@ -595,7 +530,7 @@ _DUCKDB_CONFIG = {
     # The table is read through fsspec; DuckDB fetches no extension.
     "autoinstall_known_extensions": False,
     "autoload_known_extensions": False,
-    # A repair rewrites the table in place; a cached copy would go stale.
+    # The table can change in place; a cached copy would go stale.
     "enable_external_file_cache": False,
     **_DUCKDB_THREAD_CONFIG,
 }
@@ -718,26 +653,67 @@ class BlockTableReader:
     each thread. A cached GRR reads the cached local copy.
 
     The positions are 0-based, and so are the target positions of a hit.
+
+    Parameters
+    ----------
+    resource : GenomicResource
+        The resource that holds the block table.
+    filename : str
+        The name of the Parquet file in the resource.
     """
 
-    def __init__(self, resource: GenomicResource):
+    def __init__(self, resource: GenomicResource, filename: str):
         self.resource = resource
+        self.filename = filename
         self._lock = threading.Lock()
         self._connection: duckdb.DuckDBPyConnection | None = None
         self._registered = False
 
+    def check_footer(self) -> None:
+        """Check the columns of the table in the Parquet footer.
+
+        The check reads no rows. It accepts other columns next to the
+        columns of `BLOCK_TABLE_SCHEMA`.
+
+        Raises
+        ------
+        MalformedResourceError
+            If the file is not a Parquet file, or a column of the block
+            table is absent or has another type.
+        """
+        with self.resource.open_raw_file(self.filename, "rb") as infile:
+            try:
+                schema = pq.read_schema(infile)
+            except pa.ArrowInvalid as error:
+                raise self._malformed(
+                    f"is not a readable Parquet file: {error}") from error
+        for field in BLOCK_TABLE_SCHEMA:
+            indices = schema.get_all_field_indices(field.name)
+            if len(indices) != 1:
+                raise self._malformed(
+                    f"has {len(indices)} columns {field.name!r}; a block "
+                    f"table has one")
+            found = schema.field(indices[0]).type
+            if found != field.type:
+                raise self._malformed(
+                    f"has the type {found} for the column {field.name!r}; "
+                    f"a block table has the type {field.type}")
+
+    def _malformed(self, detail: str) -> MalformedResourceError:
+        return MalformedResourceError(
+            f"<{self.resource.resource_id}> is malformed: the file "
+            f"{self.filename} {detail}")
+
     def _table_url(self) -> str:
         """Resolve the URL of the table at each lookup.
 
-        A repair can delete the table, and a cached GRR refreshes its
-        local copy in ``get_resource_file_url``, so only the filesystem
-        registration is done once.
+        A cached GRR refreshes its local copy in
+        ``get_resource_file_url``, so only the filesystem registration is
+        done once.
         """
         resource = self.resource
-        if not resource.file_exists(BLOCK_TABLE_FILENAME):
-            raise MissingBlockTableError(resource.resource_id)
         proto = resource.proto
-        url = proto.get_resource_file_url(resource, BLOCK_TABLE_FILENAME)
+        url = proto.get_resource_file_url(resource, self.filename)
         parsed = urlparse(url)
         if parsed.scheme in {"", "file"}:
             return parsed.path
@@ -770,11 +746,6 @@ class BlockTableReader:
         tuple of (str, int, str, int) or None
             The target contig, the 0-based target position, the strand of
             the target and the chain score, or ``None`` for a miss.
-
-        Raises
-        ------
-        MissingBlockTableError
-            If the chain has no block table.
         """
         url = self._table_url()
         cursor = self._cursor()
@@ -802,17 +773,12 @@ class BlockTableReader:
         list
             One result for each coordinate, in the input order: the hit
             as `lookup_one` gives it, or ``None`` for a miss.
-
-        Raises
-        ------
-        MissingBlockTableError
-            If the chain has no block table.
         """
-        url = self._table_url()
         result: list[Hit | None] = [None] * len(coordinates)
         if not coordinates:
             return result
 
+        url = self._table_url()
         cursor = self._cursor()
         try:
             query, params = _prepare_batch_query(cursor, url, coordinates)

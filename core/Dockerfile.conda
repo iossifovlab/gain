@@ -74,6 +74,7 @@ COPY test_fixtures/ ./test_fixtures/
 COPY core/ ./core/
 COPY docs/source/development/resources/ ./docs/source/development/resources/
 COPY docs/source/running_in_parallel.rst ./docs/source/
+COPY docs/source/grr.rst ./docs/source/
 COPY docs/source/development/task_graph/ ./docs/source/development/task_graph/
 COPY docs/source/development/binning/ ./docs/source/development/binning/
 COPY docs/source/development/annotators/ ./docs/source/development/annotators/

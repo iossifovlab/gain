@@ -14,7 +14,8 @@
 // test bed is a copy of core/tests, core/pytest.ini, core/pyproject.toml
 // the test_fixtures/mini-GRR submodule and the docs pages that the small
 // tests read: docs/source/development/resources (#1895),
-// docs/source/running_in_parallel.rst, docs/source/development/task_graph,
+// docs/source/running_in_parallel.rst, docs/source/grr.rst,
+// docs/source/development/task_graph,
 // docs/source/development/binning, docs/source/development/annotators
 // and docs/build_docs.sh, plus CLAUDE.md and docs/agents (#2745) --
 // never core/gain -- and
@@ -454,7 +455,7 @@ pipeline {
                 // image carries only micromamba + rattler-index and the
                 // test bed (core/tests, core/pytest.ini, core/pyproject.toml,
                 // test_fixtures/mini-GRR, docs/source/development/resources,
-                // docs/source/running_in_parallel.rst,
+                // docs/source/running_in_parallel.rst, docs/source/grr.rst,
                 // docs/source/development/task_graph,
                 // docs/source/development/binning,
                 // docs/source/development/annotators, docs/build_docs.sh,

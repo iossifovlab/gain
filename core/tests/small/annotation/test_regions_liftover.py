@@ -11,16 +11,18 @@ from gain.genomic_resources.liftover_chain import (
 )
 from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.testing import (
-    build_filesystem_test_repository,
     convert_to_tab_separated,
     setup_directories,
     setup_genome,
     setup_gzip,
 )
 
+from tests.small.liftover_formats import CHAIN_FORMATS, grr_in_chain_format
 
-@pytest.fixture
+
+@pytest.fixture(params=CHAIN_FORMATS)
 def fixture_repo(
+        request: pytest.FixtureRequest,
         tmp_path_factory: pytest.TempPathFactory) -> GenomicResourceRepo:
     root_path = tmp_path_factory.mktemp("regions_effect_annotation")
     setup_directories(root_path, {
@@ -72,7 +74,7 @@ def fixture_repo(
         """),
     )
 
-    return build_filesystem_test_repository(root_path)
+    return grr_in_chain_format(root_path, request.param)
 
 
 @pytest.mark.parametrize("spos, expected", [

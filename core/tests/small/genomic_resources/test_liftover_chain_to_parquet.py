@@ -16,13 +16,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from gain.genomic_resources import liftover_chain_to_parquet
-from gain.genomic_resources.cli import cli_manage
 from gain.genomic_resources.liftover_block_table import BLOCK_TABLE_SCHEMA
 from gain.genomic_resources.liftover_chain_to_parquet import main
-from gain.genomic_resources.testing.builders import a_grr
-from gain.genomic_resources.testing.liftover_chain_builder import (
-    a_liftover_chain,
-)
 
 #: Two chains, out of order on purpose. The blocks of the chain of
 #: ``chr1`` have gaps, and the chain of ``chr2`` is on the ``-`` strand.
@@ -103,25 +98,6 @@ def test_the_project_declares_the_command() -> None:
     entry_point = importlib.metadata.EntryPoint(
         "liftover_chain_to_parquet", target, "console_scripts")
     assert entry_point.load() is main
-
-
-def test_the_command_writes_the_rows_that_the_repair_writes(
-    tmp_path: pathlib.Path,
-) -> None:
-    a_grr().with_resource(
-        "chain", a_liftover_chain().with_chain(CHAIN_TEXT),
-    ).build_repo(tmp_path)
-    cli_manage(["repo-repair", "-R", str(tmp_path), "-j", "1"])
-    output = tmp_path / "blocks.parquet"
-
-    status = main([
-        str(tmp_path / "chain" / "liftover.chain.gz"), str(output)])
-
-    assert status == 0
-    repaired = pq.read_table(
-        tmp_path / "chain" / "statistics" / "blocks.parquet")
-    assert repaired.num_rows == len(CHAIN_ROWS)
-    assert rows_of(pq.read_table(output)) == rows_of(repaired)
 
 
 def test_the_command_refuses_a_chain_with_overlapping_source_blocks(

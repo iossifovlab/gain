@@ -119,6 +119,21 @@ def test_composes_into_a_grr_by_resource_id(tmp_path: pathlib.Path) -> None:
     assert lift(resource, "chr2", 5) == ("chr2", 96, "-")
 
 
+def test_a_parquet_builder_writes_only_the_block_table(
+    tmp_path: pathlib.Path,
+) -> None:
+    resource = a_liftover_chain().as_parquet() \
+        .with_chain(SHIFTED_CHR3) \
+        .with_chain(REVERSED_CHR2) \
+        .build_resource(tmp_path)
+
+    assert opened_chain(resource).format == "parquet"
+    assert {path.name for path in tmp_path.glob("liftover*")} == {
+        "liftover.parquet"}
+    assert lift(resource, "chr2", 5) == ("chr2", 96, "-")
+    assert lift(resource, "chr3", 5) == ("chr3", 25, "+")
+
+
 def test_labels_are_read_back_through_the_resource(
     tmp_path: pathlib.Path,
 ) -> None:

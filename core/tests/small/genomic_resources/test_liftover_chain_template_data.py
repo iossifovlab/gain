@@ -86,7 +86,28 @@ def test_plain_chain_passes_the_config_through(
     assert {
         key: value for key, value in data.items()
         if key not in {"resource_files", "labels"}
-    } == {"type": "liftover_chain", "filename": "liftover.chain.gz"}
+    } == {
+        "type": "liftover_chain",
+        "filename": "liftover.chain.gz",
+        "format": "chain",
+    }
+
+
+@pytest.mark.parametrize(("builder", "chain_format"), [
+    pytest.param(a_liftover_chain(), "chain", id="chain"),
+    pytest.param(a_liftover_chain().as_parquet(), "parquet", id="parquet"),
+])
+def test_the_info_page_shows_a_format_that_the_config_leaves_out(
+    tmp_path: pathlib.Path, builder: LiftoverChainBuilder, chain_format: str,
+) -> None:
+    resource = builder.build_resource(tmp_path)
+    assert "format" not in resource.get_config()
+    impl = build_resource_implementation(resource)
+    assert isinstance(impl, InfoImplementationMixin)
+
+    page = impl.get_info()
+
+    assert f"<b>Format: </b>{chain_format}</p>" in page
 
 
 def test_meta_is_rendered_as_markdown(tmp_path: pathlib.Path) -> None:
