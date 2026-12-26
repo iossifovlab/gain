@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock, RLock
 from types import TracebackType
-from typing import Any, TypeVar
+from typing import TypeVar
 
 from django.conf import settings
 from gain import logging
@@ -113,27 +113,13 @@ class PipelineClosed(Exception):
 _T = TypeVar("_T")
 
 
-def _settle(
-    waiter: "asyncio.Future[Any]",
-    source: "Future[Any]",
-) -> None:
-    """Settle a per-request waiter from a finished shared build future.
+def _settle(waiter: "asyncio.Future[None]") -> None:
+    """Wake the request that waits for a finished shared build future.
 
     Runs on the event-loop thread (scheduled via ``call_soon_threadsafe``).
-    A cancellation of the *shared* future is reported as ``BuildCancelled`` so
-    the awaiter can retry; it is never propagated as ``CancelledError``, which
-    would be confused with the awaiting task being cancelled.
     """
-    if waiter.cancelled():
-        return
-    if source.cancelled():
-        waiter.set_exception(BuildCancelled())
-        return
-    exc = source.exception()
-    if exc is not None:
-        waiter.set_exception(exc)
-    else:
-        waiter.set_result(source.result())
+    if not waiter.done():
+        waiter.set_result(None)
 
 
 async def await_build(future: "Future[_T]") -> _T:
@@ -150,18 +136,26 @@ async def await_build(future: "Future[_T]") -> _T:
     surfaces as ``BuildCancelled``, not a spurious propagation). This is why a
     bare ``asyncio.wrap_future`` is wrong here -- it would cancel the shared
     build on caller-cancel and could not distinguish the two cancel sources.
+
+    The waiter carries no outcome, only the end of the build. A waiter that
+    held the exception would make a reference cycle: the traceback of the
+    exception holds this frame, and this frame holds the waiter
+    (iossifovlab/gain#2810).
     """
     loop = asyncio.get_running_loop()
-    waiter: asyncio.Future[_T] = loop.create_future()
+    waiter: asyncio.Future[None] = loop.create_future()
 
-    def _on_done(source: "Future[_T]") -> None:
-        loop.call_soon_threadsafe(_settle, waiter, source)
+    def _on_done(_source: "Future[_T]") -> None:
+        loop.call_soon_threadsafe(_settle, waiter)
 
     # For an already-done future (e.g. the test FakeFuture, which fires its
     # callbacks immediately at add_done_callback time) this still schedules the
     # settle on the loop, so the await below resolves on the next loop turn.
     future.add_done_callback(_on_done)
-    return await waiter
+    await waiter
+    if future.cancelled():
+        raise BuildCancelled
+    return future.result()
 
 
 class LoggedLock:
@@ -691,7 +685,8 @@ class LRUPipelineCache:
 
         A failed build stays cached with its exception, and the traceback
         of that exception can hold gene models and liftover chains that
-        the build already had. They go when the entry leaves the cache.
+        the build already had. They go when the entry leaves the cache, or
+        when a view reports the failure and drops the traceback.
 
         The callbacks are one-shot; nothing replays a status to a
         subscriber that missed it.

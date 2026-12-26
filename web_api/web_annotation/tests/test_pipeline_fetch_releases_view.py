@@ -1,6 +1,6 @@
 # W0621: a test takes a fixture by name. C0116: the test names say what holds.
-# R0903: a stub needs no public methods.
-# pylint: disable=W0621,C0116,R0903
+# R0903: a stub needs no public methods. W0212: a test holds the loader pool.
+# pylint: disable=W0621,C0116,R0903,W0212
 """A pipeline fetch that misses the cache leaves no reference cycle.
 
 An exception keeps the frames of its traceback, and with them the view,
@@ -10,6 +10,7 @@ view or a pipeline that never goes (iossifovlab/gain#2810).
 """
 import asyncio
 import gc
+import threading
 import time
 import weakref
 from collections.abc import Callable, Iterator
@@ -18,6 +19,7 @@ from typing import cast
 
 import pytest
 from asgiref.sync import async_to_sync
+from gain.genomic_resources.repository import GenomicResourceRepo
 from rest_framework.exceptions import NotFound, ValidationError
 
 from web_annotation.annotation_base_view import (
@@ -33,6 +35,8 @@ from web_annotation.pipeline_cache import (
 )
 
 PIPELINE_ID = "p"
+CONFIG = "- position_score: scores/pos1"
+UNBUILDABLE_CONFIG = "- no_such_annotator: x"
 TIMEOUT = 5
 
 
@@ -65,6 +69,9 @@ class StubCache:
 
     async def aget_pipeline(self, pipeline_id: str) -> ThreadSafePipeline:
         return self.get_pipeline(pipeline_id)
+
+
+AnyCache = StubCache | LRUPipelineCache
 
 
 @dataclass
@@ -118,7 +125,7 @@ def reloads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return reloaded
 
 
-def _fetch(cache: StubCache) -> Fetched:
+def _fetch(cache: AnyCache) -> Fetched:
     view = AnnotationBaseView()
     view.lru_cache = cast(LRUPipelineCache, cache)
     user = WebAnnotationAnonymousUser(session_id="s")
@@ -126,7 +133,7 @@ def _fetch(cache: StubCache) -> Fetched:
     return Fetched(weakref.ref(view), weakref.ref(pipeline))
 
 
-def _fetch_error(cache: StubCache) -> FailedFetch:
+def _fetch_error(cache: AnyCache) -> FailedFetch:
     view = AnnotationBaseView()
     view.lru_cache = cast(LRUPipelineCache, cache)
     user = WebAnnotationAnonymousUser(session_id="s")
@@ -138,7 +145,7 @@ def _fetch_error(cache: StubCache) -> FailedFetch:
     raise AssertionError("the fetch did not fail")
 
 
-async def _afetch(cache: StubCache) -> Fetched:
+async def _afetch(cache: AnyCache) -> Fetched:
     view = AsyncAnnotationBaseView()
     view.lru_cache = cast(LRUPipelineCache, cache)
     user = WebAnnotationAnonymousUser(session_id="s")
@@ -146,7 +153,7 @@ async def _afetch(cache: StubCache) -> Fetched:
     return Fetched(weakref.ref(view), weakref.ref(pipeline))
 
 
-async def _afetch_error(cache: StubCache) -> FailedFetch:
+async def _afetch_error(cache: AnyCache) -> FailedFetch:
     view = AsyncAnnotationBaseView()
     view.lru_cache = cast(LRUPipelineCache, cache)
     user = WebAnnotationAnonymousUser(session_id="s")
@@ -158,7 +165,7 @@ async def _afetch_error(cache: StubCache) -> FailedFetch:
     raise AssertionError("the fetch did not fail")
 
 
-def _run_afetch(cache: StubCache) -> Fetched:
+def _run_afetch(cache: AnyCache) -> Fetched:
     return asyncio.run(_afetch(cache))
 
 
@@ -166,7 +173,7 @@ both_getters = pytest.mark.parametrize(
     "fetch", [_fetch, _run_afetch], ids=["get_pipeline", "aget_pipeline"])
 
 
-def _run_afetch_error(cache: StubCache) -> FailedFetch:
+def _run_afetch_error(cache: AnyCache) -> FailedFetch:
     return asyncio.run(_afetch_error(cache))
 
 
@@ -189,7 +196,7 @@ def _is_released(ref: weakref.ref) -> bool:
 
 @both_getters
 def test_fetch_after_a_miss_releases_the_pipeline_and_the_view(
-    fetch: Callable[[StubCache], Fetched],
+    fetch: Callable[[AnyCache], Fetched],
     reloads: list[str],
 ) -> None:
     fetched = fetch(StubCache(misses=1))
@@ -201,7 +208,7 @@ def test_fetch_after_a_miss_releases_the_pipeline_and_the_view(
 
 @both_getters
 def test_reload_that_notifies_a_channel_releases_the_view(
-    fetch: Callable[[StubCache], Fetched],
+    fetch: Callable[[AnyCache], Fetched],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``async_to_sync`` stores an exception that is active at its call."""
@@ -223,7 +230,7 @@ def test_reload_that_notifies_a_channel_releases_the_view(
 
 @both_failing_getters
 def test_fetch_that_always_misses_releases_the_view(
-    fetch_error: Callable[[StubCache], FailedFetch],
+    fetch_error: Callable[[AnyCache], FailedFetch],
     reloads: list[str],
 ) -> None:
     attempts = AnnotationMixin.GET_PIPELINE_MAX_ATTEMPTS
@@ -240,13 +247,56 @@ def test_fetch_that_always_misses_releases_the_view(
 
 @both_failing_getters
 def test_failed_build_after_a_miss_releases_the_view(
-    fetch_error: Callable[[StubCache], FailedFetch],
+    fetch_error: Callable[[AnyCache], FailedFetch],
 ) -> None:
     failed = fetch_error(StubCache(misses=1, buildable=False))
 
     assert failed.raised is ValidationError
     assert failed.cause is ValueError
     assert _is_released(failed.view)
+
+
+@both_failing_getters
+def test_fetches_of_a_cached_failed_build_release_their_views(
+    fetch_error: Callable[[AnyCache], FailedFetch],
+    test_grr: GenomicResourceRepo,
+) -> None:
+    """The cache keeps one build error, and each fetch raises it again."""
+    cache = LRUPipelineCache(test_grr, 2)
+    cache.put_pipeline(PIPELINE_ID, UNBUILDABLE_CONFIG)
+
+    failures = [fetch_error(cache) for _ in range(3)]
+
+    assert cache.get_pipeline_error(PIPELINE_ID) is not None
+    assert [failed.raised for failed in failures] == [ValidationError] * 3
+    assert all(_is_released(failed.view) for failed in failures)
+
+
+@both_getters
+def test_fetch_of_a_cancelled_build_releases_the_view(
+    fetch: Callable[[AnyCache], Fetched],
+    test_grr: GenomicResourceRepo,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real cache reports the cancelled build as a miss."""
+    cache = LRUPipelineCache(test_grr, 2, load_workers=1)
+    worker_is_free = threading.Event()
+    cache._load_executor.execute(worker_is_free.wait, timeout=TIMEOUT)
+    cache.put_pipeline(PIPELINE_ID, CONFIG)
+    assert cache.get_pipeline_future(PIPELINE_ID).cancel()
+    worker_is_free.set()
+
+    def put_pipeline(
+        view: AnnotationMixin, pipeline_id: str, _user: BaseUser,
+    ) -> None:
+        view.lru_cache.put_pipeline(pipeline_id, CONFIG)
+
+    monkeypatch.setattr(AnnotationMixin, "put_pipeline", put_pipeline)
+
+    fetched = fetch(cache)
+
+    assert cache.is_pipeline_loaded(PIPELINE_ID)
+    assert _is_released(fetched.view)
 
 
 @pytest.mark.parametrize(
@@ -262,7 +312,7 @@ def test_failed_build_after_a_miss_releases_the_view(
         "get_pipeline-no_config_file", "aget_pipeline-no_config_file",
     ])
 def test_failed_reload_after_a_miss_releases_the_view(
-    fetch_error: Callable[[StubCache], FailedFetch],
+    fetch_error: Callable[[AnyCache], FailedFetch],
     error: type[Exception],
     expected: type[Exception],
     monkeypatch: pytest.MonkeyPatch,
@@ -285,7 +335,7 @@ def test_failed_reload_after_a_miss_releases_the_view(
     [(_fetch_error, ValueError), (_run_afetch_error, NotFound)],
     ids=["get_pipeline", "aget_pipeline"])
 def test_failed_access_check_after_a_miss_releases_the_view(
-    fetch_error: Callable[[StubCache], FailedFetch],
+    fetch_error: Callable[[AnyCache], FailedFetch],
     expected: type[Exception],
     reloads: list[str],
     monkeypatch: pytest.MonkeyPatch,
@@ -304,3 +354,47 @@ def test_failed_access_check_after_a_miss_releases_the_view(
     assert failed.raised is expected
     assert reloads == [PIPELINE_ID]
     assert _is_released(failed.view)
+
+
+async def _acancelled_fetch(
+    cache: AnyCache, started: threading.Event,
+) -> weakref.ref[AnnotationMixin]:
+    """Cancel a fetch once its off-loop call has ``started``.
+
+    ``asyncio.wait`` does not raise the ``CancelledError`` here, so its
+    traceback does not hold this frame.
+    """
+    view = AsyncAnnotationBaseView()
+    view.lru_cache = cast(LRUPipelineCache, cache)
+    user = WebAnnotationAnonymousUser(session_id="s")
+    task = asyncio.create_task(view.aget_pipeline(PIPELINE_ID, user))
+    assert await asyncio.to_thread(started.wait, TIMEOUT)
+    task.cancel()
+    await asyncio.wait([task])
+    assert task.cancelled()
+    return weakref.ref(view)
+
+
+@pytest.mark.parametrize(
+    "off_loop_call", ["put_pipeline", "_check_pipeline_access"])
+def test_cancelled_fetch_releases_the_view_when_its_worker_fails(
+    off_loop_call: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The worker thread fails after the request has gone."""
+    started = threading.Event()
+    cancelled = threading.Event()
+
+    def fail_late(
+        _view: AnnotationMixin, _pipeline_id: str, _user: BaseUser,
+    ) -> None:
+        started.set()
+        cancelled.wait(TIMEOUT)
+        raise ValueError("the pipeline does not exist")
+
+    monkeypatch.setattr(AnnotationMixin, off_loop_call, fail_late)
+
+    view = asyncio.run(_acancelled_fetch(StubCache(misses=1), started))
+    cancelled.set()
+
+    assert _is_released(view)

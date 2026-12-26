@@ -388,18 +388,32 @@ class AnnotationMixin:
         ``func``, its view and its user (iossifovlab/gain#2810). So the
         worker thread hands the exception over in a list, and the ``pop``
         leaves no frame that holds it.
+
+        A cancelled request leaves before the worker thread ends, and then
+        nothing takes the exception. The frame of ``run`` holds the list,
+        so an exception that stays there makes a cycle too. The two sides
+        both empty the list: this method after it sets ``abandoned``, and
+        ``run`` when it finds ``abandoned`` set after its append. In each
+        order of the two, one of them runs last and leaves the list empty.
         """
         errors: list[Exception] = []
+        abandoned = False
 
         def run() -> None:
             try:
                 func(pipeline_id, user)
             except Exception as error:  # ruff: ignore[blind-except]
                 errors.append(error)
+                if abandoned:
+                    errors.clear()
 
-        await sync_to_async(run)()
-        if errors:
-            raise errors.pop()
+        try:
+            await sync_to_async(run)()
+            if errors:
+                raise errors.pop()
+        finally:
+            abandoned = True
+            errors.clear()
 
     async def _acheck_pipeline_access_or_404(
         self, pipeline_id: str, user: BaseUser,
@@ -567,6 +581,13 @@ class AnnotationMixin:
                     # factory raises these as
                     # ValueError/AnnotationConfigurationError/etc, distinct
                     # from the PipelineNotCached cache-miss above).
+                    #
+                    # The cache keeps this exception object and raises it
+                    # for each request, and each raise adds the frames of
+                    # the request to its traceback. Without the reset the
+                    # cache holds the view and the callers of every request
+                    # (iossifovlab/gain#2810).
+                    build_error.with_traceback(None)
                     raise self._build_error_to_drf(
                         build_error) from build_error
                 # Outside the ``except`` block: asgiref stores the active
@@ -625,6 +646,8 @@ class AnnotationMixin:
                     last_error = error
                     self._log_cache_miss(pipeline_id, attempt)
                 except Exception as build_error:  # pylint: disable=broad-except
+                    # Drop the traceback, as in ``get_pipeline``.
+                    build_error.with_traceback(None)
                     raise self._build_error_to_drf(
                         build_error) from build_error
                 # Outside the ``except`` block, as in ``get_pipeline``.
