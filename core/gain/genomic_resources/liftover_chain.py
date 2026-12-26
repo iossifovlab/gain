@@ -326,9 +326,10 @@ class LiftoverChain(ResourceConfigValidationMixin):
 
     def _to_chain_naming(self, chrom: str, pos: int) -> tuple[str, int]:
         """Rename the source contig and make the source position 0-based."""
+        # DuckDB does not bind a numpy integer.
         return (
             self.map_chromosome(chrom, self.chrom_variant_coordinates),
-            pos - 1)
+            int(pos) - 1)
 
     def _to_caller_naming(
         self, hit: tuple[str, int, str, int] | None,

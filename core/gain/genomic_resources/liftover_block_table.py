@@ -16,6 +16,8 @@ forward strand of the target. The rows are sorted by ``chrom, start``.
 from __future__ import annotations
 
 import functools
+import glob
+import io
 import re
 import threading
 from array import array
@@ -485,11 +487,15 @@ _TARGET_POSITION_SQL = """
     END
 """
 
+# Both queries read the columns only from the file. With hive partitioning,
+# a directory such as ``start=7`` in the path would replace the column.
+
 # ruff: ignore[hardcoded-sql-expression] -- the expression is a constant
 _POINT_QUERY = f"""
     SELECT
         b.tchrom, {_TARGET_POSITION_SQL}, b.strand, b.score
-    FROM read_parquet($url) AS b, (SELECT $pos::BIGINT AS pos) AS q
+    FROM read_parquet($url, hive_partitioning = false) AS b,
+        (SELECT $pos::BIGINT AS pos) AS q
     WHERE b.chrom = $chrom AND b.start <= q.pos AND q.pos < b."end"
     ORDER BY b.start
     LIMIT 1
@@ -498,7 +504,7 @@ _POINT_QUERY = f"""
 _BATCH_QUERY = """
     WITH b AS (
         SELECT chrom, start, "end", tchrom, tstart, tend, strand, score
-        FROM read_parquet($url)
+        FROM read_parquet($url, hive_partitioning = false)
         WHERE chrom IN ({chroms})
             AND start <= $max_pos AND "end" > $min_pos
     )
@@ -642,6 +648,28 @@ def _prepare_batch_query(
 
 Hit = tuple[str, int, str, int]
 
+_FOOTER_READ_SIZE = 64 * 1024
+
+
+def _read_footer(infile: IO) -> bytes:
+    """Return the end of a Parquet file, with its whole footer.
+
+    A Parquet file ends with the footer, the length of the footer in 4
+    bytes and the magic bytes ``PAR1``. The first read takes the last
+    64 KiB, as Arrow does, so a small file takes one read from its start.
+    An HTTP server without range requests serves only such a read.
+    """
+    size = infile.seek(0, io.SEEK_END)
+    start = max(0, size - _FOOTER_READ_SIZE)
+    infile.seek(start)
+    tail: bytes = infile.read()
+    footer_start = size - 8 - int.from_bytes(tail[-8:-4], "little")
+    if tail[-4:] != b"PAR1" or footer_start >= start:
+        return tail
+    infile.seek(max(0, footer_start))
+    footer: bytes = infile.read()
+    return footer
+
 
 class BlockTableReader:
     """Look positions up in the block table of a liftover chain.
@@ -673,26 +701,38 @@ class BlockTableReader:
         """Check the columns of the table in the Parquet footer.
 
         The check reads no rows. It accepts other columns next to the
-        columns of `BLOCK_TABLE_SCHEMA`.
+        columns of `BLOCK_TABLE_SCHEMA`, if their names differ in more
+        than case.
 
         Raises
         ------
         MalformedResourceError
             If the file is not a Parquet file, or a column of the block
-            table is absent or has another type.
+            table is absent, occurs twice or has another type.
         """
         with self.resource.open_raw_file(self.filename, "rb") as infile:
-            try:
-                schema = pq.read_schema(infile)
-            except pa.ArrowInvalid as error:
-                raise self._malformed(
-                    f"is not a readable Parquet file: {error}") from error
+            footer = _read_footer(infile)
+        # The parse reads only memory, so an ``OSError`` here is a damaged
+        # footer and not a failed read.
+        try:
+            schema = pq.read_schema(pa.BufferReader(footer))
+        except (pa.ArrowException, OSError, UnicodeDecodeError) as error:
+            raise self._malformed(
+                f"is not a readable Parquet file: {error}") from error
         for field in BLOCK_TABLE_SCHEMA:
             indices = schema.get_all_field_indices(field.name)
             if len(indices) != 1:
                 raise self._malformed(
                     f"has {len(indices)} columns {field.name!r}; a block "
                     f"table has one")
+            # DuckDB binds a column name without its case, so another
+            # spelling of the name could replace the column.
+            spellings = [
+                name for name in schema.names if name.lower() == field.name]
+            if len(spellings) != 1:
+                raise self._malformed(
+                    f"has the columns {spellings}, which differ only in "
+                    f"case; a block table has only {field.name!r}")
             found = schema.field(indices[0]).type
             if found != field.type:
                 raise self._malformed(
@@ -714,9 +754,10 @@ class BlockTableReader:
         resource = self.resource
         proto = resource.proto
         url = proto.get_resource_file_url(resource, self.filename)
-        parsed = urlparse(url)
-        if parsed.scheme in {"", "file"}:
-            return parsed.path
+        if urlparse(url).scheme in {"", "file"}:
+            # The path is not a URL: ``#`` and ``?`` are part of the name.
+            # DuckDB reads a path as a glob pattern.
+            return glob.escape(url.removeprefix("file://"))
         if isinstance(proto, CachingProtocol) or \
                 not isinstance(proto, FsspecReadOnlyProtocol):
             raise TypeError(

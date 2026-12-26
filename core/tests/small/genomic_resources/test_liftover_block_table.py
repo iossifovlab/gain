@@ -23,6 +23,7 @@ from typing import Any, ClassVar
 
 import duckdb
 import fsspec.implementations.http as fsspec_http
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -232,6 +233,20 @@ def test_a_conversion_before_open_is_refused(
         convert(chain)
 
 
+@pytest.mark.parametrize("resource_id", ["chain", "parquet"])
+def test_a_numpy_position_converts_as_an_int_does(
+    tmp_path: pathlib.Path, resource_id: str,
+) -> None:
+    chain = opened(build_both_formats(tmp_path, a_liftover_chain()),
+                   resource_id)
+    position: Any = np.int64(5)
+
+    assert chain.convert_coordinate("chr1", position) == \
+        ("chr1", 15, "+", 1000)
+    assert chain.convert_coordinates([("chr1", position)]) == [
+        ("chr1", 15, "+", 1000)]
+
+
 def test_an_explicit_format_reads_a_table_with_another_name(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -245,6 +260,44 @@ def test_an_explicit_format_reads_a_table_with_another_name(
     chain = opened(build_filesystem_test_repository(tmp_path), "chain")
 
     assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
+
+
+def open_a_table_named(root: pathlib.Path, filename: str) -> LiftoverChain:
+    """Open the default chain from a block table with this ``filename``."""
+    a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
+        .build_repo(root)
+    resource_dir = root / "chain"
+    table_file = resource_dir / filename
+    table_file.parent.mkdir(exist_ok=True)
+    (resource_dir / TABLE_FILE).rename(table_file)
+    (resource_dir / "genomic_resource.yaml").write_text(
+        f"type: liftover_chain\nfilename: '{filename}'\n")
+    return opened(build_filesystem_test_repository(root), "chain")
+
+
+@pytest.mark.parametrize("filename", [
+    "start=7/x.parquet", "chrom=chr9/x.parquet"])
+def test_a_directory_named_like_a_column_changes_no_lift(
+    tmp_path: pathlib.Path, filename: str,
+) -> None:
+    chain = open_a_table_named(tmp_path, filename)
+
+    assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
+    assert chain.convert_coordinates([("chr1", 5)]) == [
+        ("chr1", 15, "+", 1000)]
+
+
+@pytest.mark.parametrize("filename", ["x# 1.parquet", "a?b.parquet"])
+def test_a_local_table_name_can_hold_url_and_glob_characters(
+    tmp_path: pathlib.Path, filename: str,
+) -> None:
+    chain = open_a_table_named(tmp_path, filename)
+    # The pattern ``a?b.parquet`` also matches this file.
+    (tmp_path / "chain" / "axb.parquet").write_bytes(b"not a parquet file")
+
+    assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
+    assert chain.convert_coordinates([("chr1", 5)]) == [
+        ("chr1", 15, "+", 1000)]
 
 
 #: Batches that start inside a block, cover one contig or a sub-range,
@@ -483,8 +536,25 @@ def a_table_with_two_start_columns(path: pathlib.Path) -> None:
         table.append_column("start", table.column("start")), path)
 
 
+def a_table_with_a_start_column_in_another_case(path: pathlib.Path) -> None:
+    table = pq.read_table(path)
+    pq.write_table(table.add_column(
+        0, "Start", pa.array([3] * table.num_rows, pa.int64())), path)
+
+
 def a_chain_file(path: pathlib.Path) -> None:
     path.write_bytes(gzip.compress(GAPPED_CHR1.encode()))
+
+
+def a_table_with_a_damaged_footer(path: pathlib.Path) -> None:
+    """Overwrite the footer, and keep its length and the magic bytes.
+
+    The extra byte changes the file size, so the repair of the test
+    updates the checksum of the file.
+    """
+    data = path.read_bytes()
+    length = int.from_bytes(data[-8:-4], "little")
+    path.write_bytes(data[:-8 - length] + b"\xff" * (length + 1) + data[-8:])
 
 
 #: Edits of the data file that ``open()`` refuses, and the refusals.
@@ -492,7 +562,11 @@ BAD_TABLES: dict[str, tuple[Callable[[pathlib.Path], None], str]] = {
     "missing-column": (a_table_that_lacks_tchrom, "'tchrom'"),
     "wrong-type": (a_table_with_a_32_bit_start, r"int32 .*'start'.*int64"),
     "doubled-column": (a_table_with_two_start_columns, "2 columns 'start'"),
+    "column-in-another-case": (
+        a_table_with_a_start_column_in_another_case, "'Start', 'start'"),
     "chain-file": (a_chain_file, "not a readable Parquet file"),
+    "damaged-footer": (
+        a_table_with_a_damaged_footer, "not a readable Parquet file"),
 }
 
 
@@ -519,6 +593,30 @@ def test_open_refuses_a_file_that_is_no_block_table(
 
     assert "<chain>" in str(caught.value)
     assert TABLE_FILE in str(caught.value)
+    assert not chain.is_open()
+
+
+class UnreadableFile(io.BytesIO):
+    """A file of which each read fails as a redacted http read does."""
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        raise OSError("connection lost")
+
+
+def test_open_lets_a_read_error_through(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
+        .build_repo(tmp_path)
+    data = (tmp_path / "chain" / TABLE_FILE).read_bytes()
+    chain = build_liftover_chain_from_resource(repo.get_resource("chain"))
+    monkeypatch.setattr(
+        chain.resource, "open_raw_file",
+        lambda *_args, **_kwargs: UnreadableFile(data))
+
+    with pytest.raises(OSError, match=r"^connection lost$"):
+        chain.open()
+
     assert not chain.is_open()
 
 

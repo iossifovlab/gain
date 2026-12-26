@@ -158,11 +158,13 @@ def test_a_batch_lifts_with_one_query_as_pyliftover_does(
         chain.annotate(annotatable, {})["liftover_annotatable"]
         for annotatable in batch]
     queries = mocker.spy(BlockTableReader, "lookup")
+    point_queries = mocker.spy(BlockTableReader, "lookup_one")
 
     batch_result = lifted(parquet.batch_annotate(batch, contexts))
 
     assert batch_result == expected
     assert queries.call_count == 1
+    assert point_queries.call_count == 0
     assert expected[batch.index(raising)] is None
     assert any(isinstance(lift, VCFAllele) for lift in expected)
     for annotatable, lift in zip(batch, expected, strict=True):
@@ -170,6 +172,7 @@ def test_a_batch_lifts_with_one_query_as_pyliftover_does(
         assert parquet.annotate(annotatable, {})["liftover_annotatable"] \
             == lift
         assert queries.call_count <= 1
+    assert point_queries.call_count == 0
 
 
 @pytest.mark.parametrize("chain_format", ["chain", "parquet"])
@@ -350,3 +353,23 @@ def test_a_subclass_that_overrides_the_internal_lift_uses_its_chain(
     result = annotator.liftover_allele(allele)
 
     assert result == VCFAllele("chr22", 5, "TAA", "T")
+
+
+@pytest.mark.parametrize("chain_format", ["chain", "parquet"])
+def test_an_annotation_uses_the_internal_lift_of_a_subclass(
+    tmp_path: pathlib.Path, chain_format: str,
+) -> None:
+    donor = open_annotator(
+        tmp_path, setup_liftover_ex4, chain_format, "bcf_liftover_annotator")
+    annotator = _ChainLiftAnnotator(
+        MagicMock(), donor.get_info(), donor.chain,
+        donor.source_genome, donor.target_genome)
+    annotator.open()
+    allele = VCFAllele("22", 25, "TAA", "T")
+
+    one = annotator.annotate(allele, {})
+    many = annotator.batch_annotate([allele, None], [{}, {}])
+
+    lift = VCFAllele("chr22", 5, "TAA", "T")
+    assert one["liftover_annotatable"] == lift
+    assert lifted(many) == [lift, None]
