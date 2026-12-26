@@ -1,5 +1,3 @@
-# W0621: a test takes a fixture by name. C0116: the test names say what holds.
-# pylint: disable=W0621,C0116
 """No automatic garbage collection runs while the cache builds a pipeline.
 
 A full collection stops every thread of the backend, and a build makes
@@ -61,8 +59,8 @@ class CollectionRecorder:
         gc.callbacks.append(self)
 
 
-@pytest.fixture
-def collections() -> Iterator[CollectionRecorder]:
+@pytest.fixture(name="collections")
+def collections_fixture() -> Iterator[CollectionRecorder]:
     """Record nothing until a build calls ``start``."""
     recorder = CollectionRecorder()
     yield recorder
@@ -116,8 +114,9 @@ class FakeBuilds:
         return self.pipelines[raw]
 
 
-@pytest.fixture
-def builds(mocker: MockerFixture) -> FakeBuilds:
+@pytest.fixture(name="builds")
+def builds_fixture(mocker: MockerFixture) -> FakeBuilds:
+    """Put the fake in the place of the pipeline load of the cache."""
     fake = FakeBuilds()
     mocker.patch(
         "web_annotation.pipeline_cache.load_pipeline_from_yaml", fake.load)
@@ -134,6 +133,7 @@ def test_a_build_starts_no_collection(
     builds: FakeBuilds,
     collections: CollectionRecorder,
 ) -> None:
+    """The load call and ``open()`` both make objects in the pause."""
     cache = LRUPipelineCache(test_grr, 2)
     builds.first_steps["config"] = collections.start
 
@@ -154,6 +154,7 @@ def test_collection_is_on_and_skips_the_pipeline_after_a_build(
     test_grr: GenomicResourceRepo,
     builds: FakeBuilds,
 ) -> None:
+    """The end of the build freezes the objects of the pipeline."""
     cache = LRUPipelineCache(test_grr, 2)
 
     cache.put_pipeline("A", "config")
@@ -167,6 +168,7 @@ def test_collection_that_was_off_stays_off_after_a_build(
     test_grr: GenomicResourceRepo,
     builds: FakeBuilds,
 ) -> None:
+    """The end of the build restores the state that the build found."""
     cache = LRUPipelineCache(test_grr, 2)
     gc.disable()
 
@@ -185,6 +187,7 @@ def test_collection_is_on_after_a_build_that_raises(
     test_grr: GenomicResourceRepo,
     builds: FakeBuilds,
 ) -> None:
+    """A failed build ends the pause as a good build does."""
     cache = LRUPipelineCache(test_grr, 2)
     builds.first_steps["config"] = _fail
 
@@ -233,6 +236,7 @@ def test_collection_stays_off_until_the_last_parallel_build_ends(
     collections: CollectionRecorder,
     cache_count: int,
 ) -> None:
+    """One count covers the builds of one cache and of two caches."""
     caches = [LRUPipelineCache(test_grr, 2) for _ in range(cache_count)]
 
     _run_overlapping_builds(caches[0], caches[-1], builds, collections.start)
@@ -246,6 +250,7 @@ def test_a_last_build_that_raises_ends_the_pause_of_the_first(
     test_grr: GenomicResourceRepo,
     builds: FakeBuilds,
 ) -> None:
+    """The failed last build also freezes the pipeline of the first."""
     cache = LRUPipelineCache(test_grr, 2)
 
     _run_overlapping_builds(cache, cache, builds, _fail)
