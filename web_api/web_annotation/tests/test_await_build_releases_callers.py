@@ -24,7 +24,6 @@ import pytest
 from gain.annotation.annotatable import Annotatable, Position
 from rest_framework.request import Request
 
-from web_annotation.annotation_base_view import AnnotationBaseView
 from web_annotation.executor import ThreadedTaskExecutor
 from web_annotation.models import BaseUser
 from web_annotation.pipeline_cache import (
@@ -162,7 +161,7 @@ def test_failed_annotate_releases_the_pipeline_and_the_request(
     executor: ThreadedTaskExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(AnnotationBaseView, "ANNOTATE_EXECUTOR", executor)
+    monkeypatch.setattr(SingleAnnotation, "ANNOTATE_EXECUTOR", executor)
 
     failed = asyncio.run(_fail_to_annotate(error, monkeypatch))
 
