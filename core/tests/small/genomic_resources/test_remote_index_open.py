@@ -16,13 +16,18 @@ import re
 import subprocess
 import sys
 import tempfile
+import weakref
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, ClassVar
 
+import aiohttp
 import pysam
 import pytest
 import pytest_mock
-from gain.genomic_resources.fsspec_protocol import build_fsspec_protocol
+from gain.genomic_resources.fsspec_protocol import (
+    FsspecReadOnlyProtocol,
+    build_fsspec_protocol,
+)
 from gain.genomic_resources.repository import ReadOnlyRepositoryProtocol
 from gain.genomic_resources.testing import (
     build_filesystem_test_protocol,
@@ -39,7 +44,7 @@ from gain.genomic_resources.testing.vcf_info_score_builder import (
     a_vcf_info_score,
 )
 
-from .conftest import serving_http
+from .conftest import CutShortHTTPRequestHandler, serving_http
 
 
 @contextlib.contextmanager
@@ -289,3 +294,71 @@ def test_remote_open_leaves_the_process_cwd_alone(
 
     assert chdirs == []
     assert cwds_at_open == [str(workdir)]
+
+
+class _Held:
+    """An object that a caller of the open holds in a local variable."""
+
+
+def _drop_a_failed_open(
+    proto: ReadOnlyRepositoryProtocol, opener: str, filename: str,
+) -> tuple[weakref.ref[_Held], str]:
+    """Catch and drop a failed open while a local holds an object."""
+    held = _Held()
+    caught = ""
+    try:
+        getattr(proto, opener)(proto.get_resource("res"), filename)
+    except OSError as exc:
+        caught = str(exc)
+    return weakref.ref(held), caught
+
+
+@_ONE_ROW_OPENS
+@pytest.mark.usefixtures("no_cyclic_gc")
+def test_a_dropped_index_fetch_failure_frees_the_locals_of_the_caller(
+    builder: PositionScoreBuilder | VcfInfoScoreBuilder, filename: str,
+    opener: str, pysam_class: str,
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "grr"
+    a_grr().with_resource("res", builder).build_repo(root)
+
+    with serving_http(root) as base_url:
+        proto = build_fsspec_protocol(f"i2808-{filename}", base_url)
+        assert isinstance(proto, FsspecReadOnlyProtocol)
+        real_open = proto.filesystem.open
+
+        def failing_open(path: str, *args: Any, **kwargs: Any) -> Any:
+            if path.endswith(".tbi"):
+                # Not an ``OSError``: the protocol converts it into one.
+                raise aiohttp.ClientPayloadError("payload is not completed")
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(proto.filesystem, "open", failing_open)
+
+        ref, caught = _drop_a_failed_open(proto, opener, filename)
+
+    assert f"could not fetch index '{filename}.tbi'" in caught
+    assert ref() is None
+
+
+@_ONE_ROW_OPENS
+@pytest.mark.usefixtures("no_cyclic_gc")
+def test_a_dropped_index_fetch_cut_short_frees_the_locals_of_the_caller(
+    builder: PositionScoreBuilder | VcfInfoScoreBuilder, filename: str,
+    opener: str, pysam_class: str, tmp_path: pathlib.Path,
+) -> None:
+    # A real server: the ``sync`` of fsspec keeps the error in its own frame,
+    # which an error raised from a patched ``open`` never passes.
+    # Every GET is cut, because the existence check of a VCF open is a GET too.
+    class Handler(CutShortHTTPRequestHandler):
+        cuts: ClassVar = {".tbi": 100}
+
+    a_grr().with_resource("res", builder).build_repo(tmp_path)
+
+    with serving_http(tmp_path, Handler) as base_url:
+        proto = build_fsspec_protocol(f"i2808-cut-{filename}", base_url)
+        ref, caught = _drop_a_failed_open(proto, opener, filename)
+
+    assert f"could not fetch index '{filename}.tbi'" in caught
+    assert ref() is None

@@ -14,6 +14,7 @@ import os
 import pathlib
 import tempfile
 import time
+import traceback
 import uuid
 from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, suppress
@@ -1246,7 +1247,6 @@ class FsspecReadOnlyProtocol(
         error, for example an internal bug, passes through with its type and
         traceback.
         """
-        converted: OSError | None = None
         try:
             return self._copy_resource_file_to_local(
                 resource, index_filename, dest_dir)
@@ -1257,7 +1257,15 @@ class FsspecReadOnlyProtocol(
                 f"could not fetch index '{index_filename}' of resource "
                 f"'{resource.resource_id}': "
                 f"{_error_without_url_credentials(exc)}")
-        raise converted
+            # The ``sync`` of fsspec keeps the original error in its own
+            # frame, and the traceback of that error holds the frame.
+            exc.__traceback__ = None
+        # The traceback of the raised error holds this frame, so a local that
+        # still names the error closes a cycle (ADR 0036).
+        try:
+            raise converted
+        finally:
+            del converted
 
     def open_fasta_file(
             self, resource: GenomicResource,
@@ -2260,6 +2268,8 @@ class FsspecReadWriteProtocol(
         if self.filesystem.exists(statepath):
             self.filesystem.delete(statepath)
 
+    # R1710: pylint does not see that the last ``try`` of the method raises.
+    # pylint: disable-next=inconsistent-return-statements
     def copy_resource_file(
             self,
             remote_resource: GenomicResource,
@@ -2331,11 +2341,18 @@ class FsspecReadWriteProtocol(
                     expected_size=manifest_entry.size,
                     on_bytes=wrapped_on_bytes)
             except _RETRYABLE_COPY_ERRORS as error:
-                last_error = error
                 if on_bytes is not None and attempt_bytes:
                     # roll back the partially-credited bytes of this attempt
                     on_bytes(-attempt_bytes)
                 if attempt >= _COPY_MAX_ATTEMPTS:
+                    # Only a spent budget keeps the error. Its traceback holds
+                    # this frame, so a local that still names it on return
+                    # closes a cycle, which keeps the frames of every caller
+                    # until a garbage collection (ADR 0036). An error of the
+                    # publish does not pass the redaction guard, so clear the
+                    # frame of ``sync`` here. The traceback lines survive.
+                    traceback.clear_frames(error.__traceback__)
+                    last_error = error
                     break
                 delay = _COPY_BACKOFF_BASE * (3 ** (attempt - 1))
                 # A read failure arrives already redacted by the handle; a
@@ -2347,6 +2364,10 @@ class FsspecReadWriteProtocol(
                     dest_resource.resource_id, filename,
                     strip_url_credentials(str(error)),
                     delay, attempt + 1, _COPY_MAX_ATTEMPTS)
+                # The ``sync`` of fsspec keeps the error in its own frame, and
+                # the traceback holds that frame: a cycle that this loop can
+                # only break here (ADR 0036).
+                error.__traceback__ = None
                 time.sleep(delay)
 
         assert last_error is not None
@@ -2369,7 +2390,10 @@ class FsspecReadWriteProtocol(
         # preserves retryability, rebuilding a transient failure it cannot
         # reconstruct as ``RetryableCopyError`` rather than ``OSError``. The
         # retry budget survives redaction wherever redaction happens.
-        raise _error_without_url_credentials(last_error)
+        try:
+            raise _error_without_url_credentials(last_error)
+        finally:
+            del last_error
 
     def _download_resource_file(
             self,

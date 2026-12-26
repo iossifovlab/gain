@@ -1,21 +1,34 @@
 # pylint: disable=W0621,C0114,C0116,W0212,W0613
+import asyncio
 import os
+import pathlib
 import time
+import weakref
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
+import aiohttp
 import pytest
+from fsspec.asyn import get_loop, sync
 from fsspec.exceptions import FSTimeoutError
 from gain.genomic_resources.fsspec_errors import (
     ChecksumMismatchError,
     TruncatedDownloadError,
 )
-from gain.genomic_resources.fsspec_protocol import FsspecReadWriteProtocol
+from gain.genomic_resources.fsspec_protocol import (
+    FsspecReadWriteProtocol,
+    build_fsspec_protocol,
+)
 from gain.genomic_resources.repository import GenomicResource
 from gain.genomic_resources.testing import build_inmemory_test_protocol
+from gain.genomic_resources.testing.builders import a_basic_resource, a_grr
 from pytest_mock import MockerFixture
 
-from .conftest import assert_state_matches_accessors
+from .conftest import (
+    CutShortHTTPRequestHandler,
+    assert_state_matches_accessors,
+    serving_http,
+)
 
 
 def _grr_dir_entries(
@@ -703,6 +716,108 @@ def test_copy_resource_file_raises_after_retries_exhausted(
     # When / Then
     with pytest.raises(FSTimeoutError):
         proto.copy_resource_file(src_res, dst_res, "genes.gtf")
+
+
+class _Held:
+    """An object that a caller of the download holds in a local variable."""
+
+
+def _download_while_a_local_holds_an_object(
+    src_res: GenomicResource, proto: FsspecReadWriteProtocol,
+) -> tuple[weakref.ref[_Held], str]:
+    """Download the file, drop any failure, and say how the download ended."""
+    held = _Held()
+    dst_res = GenomicResource(src_res.resource_id, src_res.version, proto)
+    try:
+        proto.copy_resource_file(src_res, dst_res, "genes.gtf")
+        outcome = "downloaded"
+    except (FSTimeoutError, aiohttp.ClientError, ConnectionError):
+        outcome = "failed"
+    return weakref.ref(held), outcome
+
+
+@pytest.mark.usefixtures("no_cyclic_gc")
+@pytest.mark.parametrize("stalled_attempts, expected", [
+    pytest.param(1, "downloaded", id="a retry succeeds"),
+    pytest.param(4, "failed", id="every attempt fails"),
+])
+def test_a_retried_download_frees_the_locals_of_the_caller(
+        content_fixture: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+        stalled_attempts: int, expected: str) -> None:
+    src_res = build_inmemory_test_protocol(
+        content_fixture).get_resource("sub/two")
+    real_open = src_res.open_raw_file
+    stalls = [_StallingFile() for _ in range(stalled_attempts)]
+
+    def flaky_open(*args: Any, **kwargs: Any) -> Any:
+        return stalls.pop() if stalls else real_open(*args, **kwargs)
+
+    monkeypatch.setattr(src_res, "open_raw_file", flaky_open)
+    monkeypatch.setattr(
+        "gain.genomic_resources.fsspec_protocol.time.sleep", lambda _: None)
+
+    ref, outcome = _download_while_a_local_holds_an_object(
+        src_res, build_inmemory_test_protocol({}))
+
+    assert outcome == expected
+    assert not stalls
+    assert ref() is None
+
+
+@pytest.mark.usefixtures("no_cyclic_gc")
+@pytest.mark.parametrize("cut_attempts, expected", [
+    pytest.param(1, "downloaded", id="a retry succeeds"),
+    pytest.param(4, "failed", id="every attempt fails"),
+])
+def test_a_download_with_cut_bodies_frees_the_locals_of_the_caller(
+        tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+        cut_attempts: int, expected: str) -> None:
+    # A real server: the ``sync`` of fsspec keeps the error in its own frame,
+    # which an error raised from a patched ``open`` never passes.
+    class Handler(CutShortHTTPRequestHandler):
+        cuts: ClassVar = {"/genes.gtf": cut_attempts}
+
+    a_grr().with_resource(
+        "res", a_basic_resource().with_file("genes.gtf", "gene\n" * 100),
+    ).build_repo(tmp_path)
+    monkeypatch.setattr(
+        "gain.genomic_resources.fsspec_protocol.time.sleep", lambda _: None)
+
+    with serving_http(tmp_path, Handler) as base_url:
+        remote = build_fsspec_protocol(
+            f"i2808-cut-download-{cut_attempts}", base_url)
+        ref, outcome = _download_while_a_local_holds_an_object(
+            remote.get_resource("res"), build_inmemory_test_protocol({}))
+
+    assert outcome == expected
+    assert Handler.cuts == {"/genes.gtf": 0}
+    assert ref() is None
+
+
+@pytest.mark.usefixtures("no_cyclic_gc")
+def test_a_download_that_cannot_publish_frees_the_locals_of_the_caller(
+        content_fixture: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    # The move of the file into its place does not pass the redaction guard.
+    async def reset() -> None:
+        await asyncio.sleep(0)
+        raise ConnectionResetError("simulated drop")
+
+    def failing_mv(*_args: Any, **_kwargs: Any) -> None:
+        sync(get_loop(), reset)
+
+    src_res = build_inmemory_test_protocol(
+        content_fixture).get_resource("sub/two")
+    proto = build_inmemory_test_protocol({})
+    monkeypatch.setattr(proto.filesystem, "mv", failing_mv)
+    monkeypatch.setattr(
+        "gain.genomic_resources.fsspec_protocol.time.sleep", lambda _: None)
+
+    ref, outcome = _download_while_a_local_holds_an_object(src_res, proto)
+
+    assert outcome == "failed"
+    assert ref() is None
 
 
 @pytest.mark.grr_rw

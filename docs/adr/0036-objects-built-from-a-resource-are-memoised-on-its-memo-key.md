@@ -10,6 +10,8 @@ and [gain#1059](https://github.com/iossifovlab/gain/issues/1059) (the two
 resource-keyed caches that deliberately do not follow this rule);
 [gain#2655](https://github.com/iossifovlab/gain/issues/2655) (weak references for
 liftover chains and gene models);
+[gain#2808](https://github.com/iossifovlab/gain/issues/2808) (the
+reference cycles that kept a closed pipeline);
 [ADR 0006](0006-resource-value-identity.md)
 
 ## Context
@@ -80,7 +82,8 @@ block table adds from 39 to 483 MiB. A web backend that once opened a pipeline
 kept these objects until it stopped, also after the pipeline left its cache.
 
 Reference counts must release the object, with no run of the cyclic garbage
-collector. Three references had to change for that:
+collector. Seven things had to change for that. gain#2655 changed the first
+three, and gain#2808 added the last four:
 
 - `Annotator.pipeline` is weak. A pipeline holds its annotators, so a strong
   reference back made a cycle.
@@ -89,6 +92,40 @@ collector. Three references had to change for that:
 - `LRUPipelineCache.put_pipeline` holds a replaced pipeline until the new build
   under the same id ends, also when that build fails. A `Future` keeps its done
   callbacks, so the callback holds only a list, which it empties.
+- `_run_redacting_url_credentials` deletes its local reference to the exception
+  when it raises. The traceback of the exception holds the frame, so the local
+  closed a cycle. The `StopIteration` at the end of each resource file ran this
+  code, and the cycle kept the frames up to `AnnotationPipeline.open`. The `sync`
+  function of `fsspec` also keeps the exception in its own frame, so each HTTP
+  failure closed a second cycle. When the function rebuilds the exception, it
+  clears the traceback of the original. When it raises the original, it clears
+  the locals of the finished frames, and the traceback keeps its lines.
+- `copy_resource_file` keeps the exception of a failed download only when no
+  retry is left, and deletes the local when it raises. Before, a download that
+  succeeded on a retry left the same cycle. It also clears the traceback of the
+  exception before each retry, for the same `sync` frame. After the last attempt
+  it clears only the locals of the finished frames, because the caller gets the
+  exception. A failed publish needs this, because it does not pass
+  `_run_redacting_url_credentials`.
+- `_fetch_index_to_local` deletes its local reference to the converted exception
+  when it raises. Before, a failed fetch of a remote index left the same cycle.
+  It also clears the traceback of the original exception, for the same `sync`
+  frame.
+- `_load_annotator_factory_plugins` runs one `gc.collect()` after it loads the
+  plugins. The first build of a process usually imports them, and third-party
+  code, for example `pyparsing`, leaves exceptions in cycles during these imports.
+  When a build ran the imports, the tracebacks kept its frames, and these frames
+  held the first pipeline. This repo cannot change those cycles, so the collection
+  removes them.
+
+The collection runs when a process first loads the plugins, and not again after
+that load. The first build usually loads them. The first call of
+`get_available_annotator_types` or `register_annotator_factory` also loads them
+when it comes before any build. The web editor calls
+`get_available_annotator_types` in its requests, so an editor request can run
+the collection. The plugin load has no lock, so parallel first loads can each run
+one collection. Five parallel first builds ran three collections, and each took
+at most 0.13 s.
 
 The alternatives, and why each lost:
 
@@ -162,9 +199,9 @@ watching a test go red.
 - A new strong reference cycle through an annotator, or a class-level cache of
   one, brings the retention back. The release tests turn the garbage collector
   off to catch it.
-- The first pipeline of a process can wait for one garbage collection. Its build
-  imports the annotator plugins, and the first import of `matplotlib` leaves
-  exceptions in a cycle that holds the frames of the build. The web backend
-  imports `matplotlib` at start, before it builds a pipeline.
+- The call that first loads the annotator plugins in a process pays for one full
+  garbage collection. This call is usually the first build, but it can also be a
+  call that lists or registers annotator types. In return, reference counts also
+  free the first pipeline of a process.
 - A release does not return all memory to the system. After the last reference
   to the 2659 MiB resource, 368 MiB stayed in the process.
