@@ -635,6 +635,23 @@ def test_open_accepts_a_table_with_an_extra_column(
     assert chain.convert_coordinate("chr1", 5) == ("chr1", 15, "+", 1000)
 
 
+def test_open_accepts_a_table_with_a_footer_above_the_first_read(
+    tmp_path: pathlib.Path,
+) -> None:
+    builder = a_liftover_chain().with_chain(
+        a_chain_of_unit_blocks("chr1", 10_000, 1))
+    repo = a_grr().with_resource("chain", builder.as_parquet()) \
+        .build_repo(tmp_path)
+    path = tmp_path / "chain" / TABLE_FILE
+    pq.write_table(pq.read_table(path), path, row_group_size=100)
+    footer_size = int.from_bytes(path.read_bytes()[-8:-4], "little")
+    assert footer_size > liftover_block_table._FOOTER_READ_SIZE
+
+    chain = opened(repo, "chain")
+
+    assert chain.convert_coordinate("chr1", 5) == ("chr1", 5, "+", 1000)
+
+
 def test_open_refuses_a_parquet_file_in_the_chain_format(
     tmp_path: pathlib.Path,
 ) -> None:

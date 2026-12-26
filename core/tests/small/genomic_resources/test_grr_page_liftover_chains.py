@@ -1,4 +1,3 @@
-# pylint: disable=C0116
 """The liftover chain examples of the page ``grr`` are valid resources.
 
 The tests read the YAML examples of the section "Liftover chains" of
@@ -67,6 +66,7 @@ def test_the_page_has_an_example_with_a_format_and_one_without() -> None:
 def test_a_page_example_builds_a_chain_that_lifts(
     tmp_path: pathlib.Path, index: int,
 ) -> None:
+    """Each example builds with a data file of its name, and it lifts."""
     example = _page_examples()[index]
     config = _config(example)
     resource_dir = tmp_path / "grr" / "example"
