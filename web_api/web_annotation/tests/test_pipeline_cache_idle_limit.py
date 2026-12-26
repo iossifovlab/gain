@@ -1,6 +1,5 @@
 # W0621: a test takes a fixture by name. C0116: the test names say what holds.
-# W0212: a test wraps the private build step and reads the closed state.
-# pylint: disable=W0621,C0116,W0212
+# pylint: disable=W0621,C0116
 """A put drops the pipelines that nobody used within the idle limit (#2791).
 
 The tests move an injected clock, so no test sleeps to pass the limit.
