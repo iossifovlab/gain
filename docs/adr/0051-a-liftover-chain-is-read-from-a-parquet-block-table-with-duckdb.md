@@ -1,6 +1,7 @@
 # 51. A liftover chain is read from a Parquet block table with DuckDB
 
-- **Status:** accepted
+- **Status:** accepted; the build in the repair amended by
+  [ADR 0052](0052-a-liftover-resource-declares-one-data-file-chain-or-parquet.md)
 - **Date:** 2026-12-16
 - **Issues:** [gain#2656](https://github.com/iossifovlab/gain/issues/2656) (the
   choice), [gain#2653](https://github.com/iossifovlab/gain/issues/2653) (the
