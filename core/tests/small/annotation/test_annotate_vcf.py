@@ -2115,11 +2115,13 @@ def _unreadable_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
         if "cannot read the value of INFO field a" in rec.getMessage()]
 
 
-def _too_few_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """Return the warnings about too few values of ``a``."""
+def _too_few_warnings(
+    caplog: pytest.LogCaptureFixture, field: str = "a",
+) -> list[str]:
+    """Return the warnings about too few values of the field."""
     return [
         rec.getMessage() for rec in caplog.records
-        if "too few values for INFO field a" in rec.getMessage()]
+        if f"too few values for INFO field {field}" in rec.getMessage()]
 
 
 @pytest.fixture
@@ -2358,6 +2360,23 @@ def test_annotate_vcf_reannotation_warns_once_about_too_few_values(
     assert len(warnings) == 1
     assert "INFO field a at 1:15;" in warnings[0]
     assert _unreadable_warnings(caplog) == []
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_reannotation_warns_about_too_few_values_of_each_field(
+    copy_a_compute_b: ReannotationPipeline,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    batch_size: int,
+) -> None:
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        _reannotate_info(
+            copy_a_compute_b, tmp_path,
+            ["a,Number=A,Type=Float", "c,Number=A,Type=Float"],
+            "T,A", "a=1;c=1", batch_size)
+
+    assert len(_too_few_warnings(caplog, "a")) == 1
+    assert len(_too_few_warnings(caplog, "c")) == 1
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
