@@ -375,6 +375,32 @@ class AnnotationMixin:
             raise self._missing_pipeline_to_drf(
                 pipeline_id) from lookup_error
 
+    @staticmethod
+    async def _arun_off_loop(
+        func: Callable[[str, BaseUser], None],
+        pipeline_id: str, user: BaseUser,
+    ) -> None:
+        """Run ``func`` via ``sync_to_async``, and raise its error here.
+
+        An exception that leaves ``sync_to_async`` makes a reference cycle:
+        the frame of asgiref holds the future, the future holds the
+        exception, and the traceback holds the frame. The cycle keeps
+        ``func``, its view and its user (iossifovlab/gain#2810). So the
+        worker thread hands the exception over in a list, and the ``pop``
+        leaves no frame that holds it.
+        """
+        errors: list[Exception] = []
+
+        def run() -> None:
+            try:
+                func(pipeline_id, user)
+            except Exception as error:  # ruff: ignore[blind-except]
+                errors.append(error)
+
+        await sync_to_async(run)()
+        if errors:
+            raise errors.pop()
+
     async def _acheck_pipeline_access_or_404(
         self, pipeline_id: str, user: BaseUser,
     ) -> None:
@@ -382,8 +408,8 @@ class AnnotationMixin:
 
         The check runs ORM queries, which raise on the loop thread.
         """
-        await sync_to_async(self._check_pipeline_access_or_404)(
-            pipeline_id, user)
+        await self._arun_off_loop(
+            self._check_pipeline_access_or_404, pipeline_id, user)
 
     def put_grr_pipeline(self, pipeline_id: str) -> None:
         """Load a GRR pipeline by ID and notify the global channel.
@@ -483,6 +509,14 @@ class AnnotationMixin:
         """
         return NotFound(f"Pipeline {pipeline_id} could not be loaded")
 
+    def _log_cache_miss(self, pipeline_id: str, attempt: int) -> None:
+        """Log the miss of the 0-based ``attempt`` of a pipeline getter."""
+        logger.warning(
+            "pipeline %s missed in cache on attempt %d/%d; "
+            "reloading and retrying",
+            pipeline_id, attempt + 1, self.GET_PIPELINE_MAX_ATTEMPTS,
+        )
+
     def get_pipeline(
         self, pipeline_id: str, user: BaseUser,
     ) -> ThreadSafePipeline:
@@ -511,34 +545,41 @@ class AnnotationMixin:
         # #163 to avoid altering existing sync callers; 404 is the eventual
         # goal (``LoadPipeline`` already uses the helper, #1666).
         last_error: PipelineNotCached | None = None
-        for attempt in range(self.GET_PIPELINE_MAX_ATTEMPTS):
-            if self.lru_cache.has_pipeline(pipeline_id):
-                self._check_pipeline_access(pipeline_id, user)
-            else:
+        try:
+            for attempt in range(self.GET_PIPELINE_MAX_ATTEMPTS):
+                if self.lru_cache.has_pipeline(pipeline_id):
+                    self._check_pipeline_access(pipeline_id, user)
+                else:
+                    self.put_pipeline(pipeline_id, user)
+                try:
+                    return self.lru_cache.get_pipeline(pipeline_id)
+                except PipelineNotCached as error:
+                    # The entry vanished between put and the cache's pin
+                    # (residual eviction window), or was force-reloaded while
+                    # we awaited. Reload from source and retry rather than
+                    # emit a spurious 4xx for a pipeline that is actually
+                    # available.
+                    last_error = error
+                    self._log_cache_miss(pipeline_id, attempt)
+                except Exception as build_error:
+                    # The deferred background build itself failed
+                    # (missing/invalid resource, bad config -- the annotation
+                    # factory raises these as
+                    # ValueError/AnnotationConfigurationError/etc, distinct
+                    # from the PipelineNotCached cache-miss above).
+                    raise self._build_error_to_drf(
+                        build_error) from build_error
+                # Outside the ``except`` block: asgiref stores the active
+                # exception in a frame of its own, which makes a cycle.
                 self.put_pipeline(pipeline_id, user)
-            try:
-                return self.lru_cache.get_pipeline(pipeline_id)
-            except PipelineNotCached as error:
-                # The entry vanished between put and the cache's pin (residual
-                # eviction window), or was force-reloaded while we
-                # awaited. Reload from source and retry rather than emit a
-                # spurious 4xx for a pipeline that is actually available.
-                last_error = error
-                logger.warning(
-                    "pipeline %s missed in cache on attempt %d/%d; "
-                    "reloading and retrying",
-                    pipeline_id, attempt + 1, self.GET_PIPELINE_MAX_ATTEMPTS,
-                )
-                self.put_pipeline(pipeline_id, user)
-            except Exception as build_error:
-                # The deferred background build itself failed (missing/invalid
-                # resource, bad config -- the annotation factory raises these
-                # as ValueError/AnnotationConfigurationError/etc, distinct from
-                # the PipelineNotCached cache-miss above).
-                raise self._build_error_to_drf(build_error) from build_error
-        # Exhausted the reload-on-miss bound: the pipeline is genuinely not
-        # available.
-        raise self._missing_pipeline_to_drf(pipeline_id) from last_error
+            # Exhausted the reload-on-miss bound: the pipeline is genuinely
+            # not available.
+            raise self._missing_pipeline_to_drf(pipeline_id) from last_error
+        finally:
+            # The traceback of the miss holds this frame. Without the reset
+            # the frame holds the miss, and the cycle keeps the pipeline, the
+            # view and the frames of the callers (iossifovlab/gain#2810).
+            last_error = None
 
     async def aget_pipeline(
         self, pipeline_id: str, user: BaseUser,
@@ -569,27 +610,30 @@ class AnnotationMixin:
         A caller that has already run the access check of the user for
         this request passes ``checked=True``.
         """
-        last_error: BaseException | None = None
-        for attempt in range(self.GET_PIPELINE_MAX_ATTEMPTS):
-            if self.lru_cache.has_pipeline(pipeline_id):
-                if not checked:
-                    await self._acheck_pipeline_access_or_404(
-                        pipeline_id, user)
-            else:
+        last_error: PipelineNotCached | None = None
+        try:
+            for attempt in range(self.GET_PIPELINE_MAX_ATTEMPTS):
+                if self.lru_cache.has_pipeline(pipeline_id):
+                    if not checked:
+                        await self._acheck_pipeline_access_or_404(
+                            pipeline_id, user)
+                else:
+                    await self._aput_pipeline_or_404(pipeline_id, user)
+                try:
+                    return await self.lru_cache.aget_pipeline(pipeline_id)
+                except PipelineNotCached as error:
+                    last_error = error
+                    self._log_cache_miss(pipeline_id, attempt)
+                except Exception as build_error:  # pylint: disable=broad-except
+                    raise self._build_error_to_drf(
+                        build_error) from build_error
+                # Outside the ``except`` block, as in ``get_pipeline``.
                 await self._aput_pipeline_or_404(pipeline_id, user)
-            try:
-                return await self.lru_cache.aget_pipeline(pipeline_id)
-            except PipelineNotCached as error:
-                last_error = error
-                logger.warning(
-                    "pipeline %s missed in cache on attempt %d/%d; "
-                    "reloading and retrying",
-                    pipeline_id, attempt + 1, self.GET_PIPELINE_MAX_ATTEMPTS,
-                )
-                await self._aput_pipeline_or_404(pipeline_id, user)
-            except Exception as build_error:  # pylint: disable=broad-except
-                raise self._build_error_to_drf(build_error) from build_error
-        raise self._missing_pipeline_to_drf(pipeline_id) from last_error
+            raise self._missing_pipeline_to_drf(pipeline_id) from last_error
+        finally:
+            # Break the cycle of the miss and this frame, as in
+            # ``get_pipeline``.
+            last_error = None
 
     async def aget_pipeline_if_loaded(
         self, pipeline_id: str, user: BaseUser,
@@ -662,7 +706,8 @@ class AnnotationMixin:
         ``put_pipeline`` runs via ``sync_to_async`` so its ``async_to_sync``
         channel callbacks stay legal on a worker thread.
         """
-        await sync_to_async(self._put_pipeline_or_404)(pipeline_id, user)
+        await self._arun_off_loop(
+            self._put_pipeline_or_404, pipeline_id, user)
 
     def get_genome(self, data: QueryDict) -> str:
         """Get genome from a request; an empty field means no genome.
