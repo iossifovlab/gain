@@ -3,7 +3,7 @@ import asyncio
 import os
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import CancelledError, Future
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -476,6 +476,9 @@ class LoadingDetails:
     ``dropped`` is set once the entry leaves the cache. Its build may still
     be running; from then on it reports nothing.
 
+    ``last_used`` is the time of the last use of the entry, on the clock of
+    the cache.
+
     ``replaced`` holds the builds that this entry replaced under the same
     id. It is emptied when the build of this entry ends.
     """
@@ -483,6 +486,7 @@ class LoadingDetails:
     pipeline_id: str
     future: Future[ThreadSafePipeline]
     dropped: threading.Event
+    last_used: float
     replaced: list[Future[ThreadSafePipeline]] = field(default_factory=list)
 
     def __hash__(self) -> int:
@@ -494,9 +498,18 @@ class LRUPipelineCache:
 
     A pipeline build that has started is never timed out: its loader thread
     runs until the build finishes. Its cache entry is removed only by
-    capacity eviction of an unpinned entry, by a force/config reload, by
-    an unload, or by a reader finding the build cancelled by the loader
-    pool (see ``_unload_cancelled_build``).
+    capacity eviction of an unpinned entry, by the idle limit, by a
+    force/config reload, by an unload, or by a reader finding the build
+    cancelled by the loader pool (see ``_unload_cancelled_build``).
+
+    Each put first drops the idle entries: those that nobody used for more
+    than ``idle_limit_seconds``. A limit of 0 or less drops nothing. A put,
+    ``get_pipeline``, ``aget_pipeline`` and ``get_pipeline_future`` are
+    uses. The status reads are not. An entry stays, whatever its idle time,
+    when its id is the one being put or is in ``exempt_ids``, when it is
+    pinned, or when its build is unfinished. Capacity eviction can still
+    drop an exempt entry.
+
     ``load_timeout`` is passed to the loader pool as its ``job_timeout``;
     see ``ThreadedTaskExecutor`` for what that does and does not cancel.
 
@@ -520,8 +533,13 @@ class LRUPipelineCache:
         capacity: int,
         load_workers: int = 8,
         load_timeout: float = 5 * 60,
+        *,
+        idle_limit_seconds: float = 0.0,
+        exempt_ids: Iterable[str] = (),
+        clock: Callable[[], float] = time.monotonic,
     ):
         self._grr = grr
+        self._clock = clock
         # Typed to the TaskExecutor interface (the cache only uses .execute).
         # Production uses ThreadedTaskExecutor for real concurrency; tests may
         # swap in a SequentialTaskExecutor, now behaviorally interchangeable on
@@ -533,6 +551,8 @@ class LRUPipelineCache:
         )
 
         self.capacity = capacity
+        self.idle_limit_seconds = idle_limit_seconds
+        self.exempt_ids = frozenset(exempt_ids)
         self._cache: dict[str, LoadingDetails] = {}
         self._pipeline_callbacks: dict[str, Callable | None] = {}
         self._cache_lock: LoggedRLock = LoggedRLock("pipeline_cache")
@@ -540,8 +560,8 @@ class LRUPipelineCache:
         # Refcount of pipelines currently being resolved by a get_pipeline
         # caller, keyed by pipeline_id (the cache key / name) -- NOT by the
         # identity of a particular LoadingDetails entry. A pinned (in-use)
-        # pipeline is never chosen for LRU eviction (#140), so it cannot be
-        # evicted out from under an in-flight caller by capacity pressure.
+        # pipeline is never chosen for LRU eviction (#140) or dropped at the
+        # idle limit, so neither takes it from under an in-flight caller.
         # The pin is name-scoped: a force/config-change delete+re-put of the
         # same id pops the pin, so a concurrent awaiter is no longer pinning
         # the replacement entry -- that residual case is recovered by the
@@ -551,7 +571,10 @@ class LRUPipelineCache:
     def has_pipeline(
         self, pipeline_id: str,
     ) -> bool:
-        """Check if a pipeline is in the cache."""
+        """Check if a pipeline is in the cache.
+
+        The check is not a use of the pipeline.
+        """
         with self._cache_lock:
             return pipeline_id in self._cache
 
@@ -563,17 +586,15 @@ class LRUPipelineCache:
         A finished-but-failed load is *not* loaded: ``Future.done()`` is True
         for a failed future too, so check that it completed without an
         exception (resource validation is deferred to this load, #150 H1, so
-        failed builds are an expected state).
+        failed builds are an expected state). The check is not a use of the
+        pipeline.
         """
         with self._cache_lock:
-            try:
-                future = self.get_pipeline_future(pipeline_id)
-            except PipelineNotCached:
-                return False
-            if not future.done():
+            entry = self._cache.get(pipeline_id)
+            if entry is None or not entry.future.done():
                 return False
             try:
-                return future.exception() is None
+                return entry.future.exception() is None
             except CancelledError:
                 return False
 
@@ -582,20 +603,19 @@ class LRUPipelineCache:
     ) -> BaseException | None:
         """Return the build exception of a finished-but-failed load, else None.
 
-        Lets the listing surface a durable 'failed' status with a reason after
-        a page refresh (#155): the cache retains the failed future, so the
-        exception that broke the deferred build is still recoverable. Returns
-        None for loaded, in-flight, cancelled, or not-cached pipelines.
+        Lets the listing surface a 'failed' status with a reason after a page
+        refresh (#155): the cache retains the failed future, so the exception
+        that broke the deferred build is still recoverable. The status lasts
+        until the entry leaves the cache, for example at the idle limit.
+        Returns None for loaded, in-flight, cancelled, or not-cached
+        pipelines. The call is not a use of the pipeline.
         """
         with self._cache_lock:
-            try:
-                future = self.get_pipeline_future(pipeline_id)
-            except PipelineNotCached:
-                return None
-            if not future.done():
+            entry = self._cache.get(pipeline_id)
+            if entry is None or not entry.future.done():
                 return None
             try:
-                return future.exception()
+                return entry.future.exception()
             except CancelledError:
                 return None
 
@@ -674,6 +694,33 @@ class LRUPipelineCache:
                 return pipeline_id
         return None
 
+    def _detach_idle_locked(
+        self, *, keep_id: str,
+    ) -> list[tuple[LoadingDetails, Callable | None]]:
+        """Remove every idle entry but ``keep_id`` from the cache dict.
+
+        An exempt entry, a pinned entry and an entry with an unfinished
+        build stay.
+
+        Must be called while holding ``_cache_lock``. Returns what the
+        caller passes to ``_close_detached`` *outside* the lock.
+        """
+        if self.idle_limit_seconds <= 0:
+            return []
+        now = self._clock()
+        idle = [
+            pipeline_id for pipeline_id, entry in self._cache.items()
+            if now - entry.last_used > self.idle_limit_seconds
+            and pipeline_id != keep_id
+            and pipeline_id not in self.exempt_ids
+            and self._in_use.get(pipeline_id, 0) == 0
+            and entry.future.done()
+        ]
+        return [
+            self._detach_pipeline_locked(pipeline_id, do_cancel=False)
+            for pipeline_id in idle
+        ]
+
     def put_pipeline(  # pylint: disable=too-many-arguments
         self,
         pipeline_id: str,
@@ -686,6 +733,9 @@ class LRUPipelineCache:
         force: bool = False,
     ) -> None:
         """Put a pipeline into the cache.
+
+        Every put, also one that starts no build, first drops the other
+        entries that passed the idle limit.
 
         A put that starts a build announces it through the callbacks:
         ``begin_load_callback`` (``loading``) on the calling thread, then
@@ -726,9 +776,9 @@ class LRUPipelineCache:
             "thread %s calling put_pipeline for %s", thread, pipeline_id)
         same_config = False
         same_config_future: Future[ThreadSafePipeline] | None = None
-        detached: list[tuple[LoadingDetails, Callable | None]] = []
         replaced: list[Future[ThreadSafePipeline]] = []
         with self._cache_lock:
+            detached = self._detach_idle_locked(keep_id=pipeline_id)
             if pipeline_id in self._cache:
                 details = self._cache[pipeline_id]
                 # A build the loader pool cancelled on its own (its
@@ -745,6 +795,7 @@ class LRUPipelineCache:
                 ):
                     same_config = True
                     same_config_future = details.future
+                    self._mark_used_locked(details)
                 else:
                     # Copied before the detach: it cancels a queued build,
                     # and the end of that build empties its own list.
@@ -786,6 +837,7 @@ class LRUPipelineCache:
                     config_hash=pipeline_config_hash,
                     future=pipeline_future,
                     dropped=dropped,
+                    last_used=self._clock(),
                     replaced=replaced,
                 )
                 # The future keeps this callback after the build ends, so
@@ -796,6 +848,9 @@ class LRUPipelineCache:
                 self._pipeline_callbacks[pipeline_id] = delete_callback
                 self._cache[pipeline_id] = loading_details
                 self._order.append(pipeline_id)
+
+        for old_details, old_delete_cb in detached:
+            self._close_detached(old_details, old_delete_cb)
 
         if same_config:
             # The cached entry already has this exact config. Only announce a
@@ -816,9 +871,6 @@ class LRUPipelineCache:
                     finish_load_callback()
             return
 
-        for old_details, old_delete_cb in detached:
-            self._close_detached(old_details, old_delete_cb)
-
         announcements.begin()
 
         elapsed = time.time() - started
@@ -832,7 +884,7 @@ class LRUPipelineCache:
         return self._resolve_entry(pipeline_id).future
 
     def _resolve_entry(self, pipeline_id: str) -> LoadingDetails:
-        """Return the cache entry of the id, marking it most recently used."""
+        """Return the cache entry of the id and count the call as a use."""
         started = time.time()
         logger.debug(
             "thread %s calling get_pipeline_future for %s",
@@ -841,12 +893,21 @@ class LRUPipelineCache:
             if pipeline_id not in self._cache:
                 raise PipelineNotCached(
                     f"Pipeline {pipeline_id} not found")
-            self._order.remove(pipeline_id)
-            self._order.append(pipeline_id)
+            entry = self._cache[pipeline_id]
+            self._mark_used_locked(entry)
             elapsed = time.time() - started
             logger.debug(
                 "get_pipeline_future %s in %.2f seconds", pipeline_id, elapsed)
-            return self._cache[pipeline_id]
+            return entry
+
+    def _mark_used_locked(self, entry: LoadingDetails) -> None:
+        """Renew the idle time of the entry; make it most recently used.
+
+        Must be called while holding ``_cache_lock``, for a cached entry.
+        """
+        entry.last_used = self._clock()
+        self._order.remove(entry.pipeline_id)
+        self._order.append(entry.pipeline_id)
 
     def _detach_pipeline_locked(
         self, pipeline_id: str, *, do_cancel: bool = True,

@@ -215,3 +215,38 @@ def test_pipeline_build_warn_seconds_defaults_to_60(
     importlib.reload(settings_default)
 
     assert settings_default.PIPELINE_BUILD_WARN_SECONDS == 60.0
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("90.5", 90.5),
+        ("0", 0.0),
+        ("not-a-number", 3600.0),
+        ("nan", 3600.0),
+        ("inf", 3600.0),
+    ],
+)
+def test_pipeline_idle_limit_seconds_reads_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    restore_settings_default: None,
+    raw: str,
+    expected: float,
+) -> None:
+    monkeypatch.setenv("GPFWA_PIPELINE_IDLE_LIMIT_SECONDS", raw)
+
+    importlib.reload(settings_default)
+
+    idle_limit = settings_default.PIPELINE_IDLE_LIMIT_SECONDS
+    assert idle_limit == expected
+
+
+def test_pipeline_idle_limit_seconds_defaults_to_one_hour(
+    monkeypatch: pytest.MonkeyPatch,
+    restore_settings_default: None,
+) -> None:
+    monkeypatch.delenv("GPFWA_PIPELINE_IDLE_LIMIT_SECONDS", raising=False)
+
+    importlib.reload(settings_default)
+
+    assert settings_default.PIPELINE_IDLE_LIMIT_SECONDS == 3600.0

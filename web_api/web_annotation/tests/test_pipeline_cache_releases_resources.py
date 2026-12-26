@@ -11,6 +11,7 @@ import gc
 import threading
 import time
 from collections.abc import Callable, Iterator
+from unittest.mock import Mock
 
 import pytest
 from gain.genomic_resources.gene_models import gene_models_factory
@@ -33,6 +34,7 @@ OTHER_GENES_CONFIG = """
 NO_GENES_CONFIG = "- position_score: scores/pos1"
 UNBUILDABLE_CONFIG = "- position_score: scores/NONEXISTENT"
 TIMEOUT = 30
+IDLE_LIMIT = 100.0
 
 
 @pytest.fixture(autouse=True)
@@ -123,21 +125,39 @@ def _change_to_a_config_that_fails(cache: LRUPipelineCache) -> None:
     _put_built(cache, "A", UNBUILDABLE_CONFIG)
 
 
+def _pass_the_idle_limit(cache: LRUPipelineCache, clock: Mock) -> None:
+    # Room for both entries, so capacity eviction drops nothing.
+    cache.capacity = 2
+    clock.return_value += IDLE_LIMIT + 1
+    _put_built(cache, "other", NO_GENES_CONFIG)
+
+
 @pytest.mark.parametrize(
     "drop",
-    [_unload, _evict, _change_config, _change_to_a_config_that_fails],
-    ids=["unload", "evict", "config_change", "failed_config_change"],
+    [
+        lambda cache, _clock: _unload(cache),
+        lambda cache, _clock: _evict(cache),
+        lambda cache, _clock: _change_config(cache),
+        lambda cache, _clock: _change_to_a_config_that_fails(cache),
+        _pass_the_idle_limit,
+    ],
+    ids=[
+        "unload", "evict", "config_change", "failed_config_change",
+        "idle_limit",
+    ],
 )
 def test_a_pipeline_that_leaves_the_cache_releases_its_gene_models(
     test_grr: GenomicResourceRepo,
     gene_models_memo: Memo,
-    drop: Callable[[LRUPipelineCache], None],
+    drop: Callable[[LRUPipelineCache, Mock], None],
 ) -> None:
-    cache = LRUPipelineCache(test_grr, 1)
+    clock = Mock(return_value=0.0)
+    cache = LRUPipelineCache(
+        test_grr, 1, idle_limit_seconds=IDLE_LIMIT, clock=clock)
     _put_built(cache, "A", GENES_CONFIG)
     entries_while_cached = len(gene_models_memo)
 
-    drop(cache)
+    drop(cache, clock)
 
     assert entries_while_cached == 1
     assert _entries_after_release(gene_models_memo) == 0
