@@ -1322,6 +1322,36 @@ def test_a_second_open_does_not_move_a_duckdb_memory_file(
     assert data == bytes([10, 11, 12, 13])
 
 
+def test_a_memory_file_reader_moves_its_position(memory_path: str) -> None:
+    reader = liftover_block_table._MemoryFileReader(
+        MemoryFileSystem().open(memory_path, "rb"))
+
+    first = reader.read(2)
+    second = reader.read(2)
+    relative = reader.seek(100, 1)
+    position = reader.tell()
+    rest = reader.read()
+
+    assert first + second == bytes([0, 1, 2, 3])
+    assert relative == position == 104
+    assert rest == bytes(range(104, 256))
+    assert reader.tell() == 256
+
+
+def test_a_readline_of_a_duckdb_memory_file_does_not_move_a_stock_file(
+    memory_path: str,
+) -> None:
+    duckdb_fs = liftover_block_table._duckdb_filesystem(MemoryFileSystem())
+    file = duckdb_fs.open(memory_path, "rb")
+    stock = MemoryFileSystem().open(memory_path, "rb")
+    stock.seek(100)
+
+    line = file.readline()
+
+    assert line == bytes(range(11))
+    assert stock.tell() == 100
+
+
 def test_an_open_of_a_duckdb_memory_file_does_not_copy_the_file(
     memory_path: str,
 ) -> None:

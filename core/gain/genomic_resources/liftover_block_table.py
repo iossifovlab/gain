@@ -420,20 +420,27 @@ class _PositionedFile:
         self.close()
 
 
-class _MemoryFileReader:
+class _MemoryFileReader(io.RawIOBase):
     """A reader of a stored memory file, with a position of its own.
 
     A read copies only its slice of the stored bytes, and it never uses
     the position of the stored file. Do not share the stored buffer, for
     example with ``BytesIO(stored.getvalue())``: the next ``size`` of
     the stored file then copies the whole file, and DuckDB opens the
-    file many times in one query (#2820). The other attributes are the
-    attributes of the stored file.
+    file many times in one query (#2820). The base class builds
+    ``readline`` and ``readlines`` on ``read``.
     """
 
     def __init__(self, stored: MemoryFile) -> None:
+        super().__init__()
         self._stored = stored
         self._position = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
 
     def seek(self, offset: int, whence: int = 0) -> int:
         """Move the position of this reader only."""
@@ -452,9 +459,6 @@ class _MemoryFileReader:
         data = bytes(self._stored.getbuffer()[start:end])
         self._position = start + len(data)
         return data
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._stored, name)
 
 
 class _PositionedReads(fsspec.AbstractFileSystem):  # pylint: disable=abstract-method
