@@ -1,4 +1,7 @@
-# pylint: disable=W0621,C0114,C0116
+# W0621: a test takes the pytest fixture `table_path` of this module as an
+# argument, and pylint reads that as a redefined name.
+# C0116: the name of each test states the behavior, so a docstring repeats it.
+# pylint: disable=W0621,C0116
 import hashlib
 import json
 import logging
