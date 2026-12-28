@@ -39,8 +39,9 @@ resources of `grr_species` had a table. The liftover resources of the public
    the `chain` format.
 5. **The checks follow [ADR 0008](0008-scan-owns-validation.md).** `open()` reads
    the Parquet footer and refuses a file with wrong columns or types. The repair
-   reads the rows and refuses a table that is not sorted or that has overlapping
-   source blocks.
+   reads the rows and refuses a table that has a null in `chrom`, `start` or
+   `end`, a block whose `end` is not greater than its `start`, rows that are not
+   sorted, or overlapping source blocks.
 
 ## Considered options
 

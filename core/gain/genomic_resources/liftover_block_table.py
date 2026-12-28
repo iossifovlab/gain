@@ -305,6 +305,28 @@ def count_overlapping_blocks(table: pa.Table) -> int:
     return int(np.count_nonzero(same_chrom & (start[1:] < reach[:-1])))
 
 
+def _find_first(mask: pa.ChunkedArray | pa.Array) -> int | None:
+    """Return the index of the first true value, or None."""
+    index: int = pc.index(mask, value=True).as_py()
+    return None if index < 0 else index
+
+
+def _find_row_out_of_order(table: pa.Table) -> int | None:
+    """Return the first row that sorts before the row above it, or None.
+
+    The order is the order of `sort_blocks`.
+    """
+    chrom, start = table.column("chrom"), table.column("start")
+    previous_chrom, previous_start = chrom[:-1], start[:-1]
+    chrom, start = chrom[1:], start[1:]
+    index = _find_first(pc.or_(
+        pc.less(chrom, previous_chrom),
+        pc.and_(
+            pc.equal(chrom, previous_chrom),
+            pc.less(start, previous_start))))
+    return None if index is None else index + 1
+
+
 def write_block_table(table: pa.Table, outfile: IO) -> None:
     """Write a sorted block table to ``outfile`` as Parquet."""
     pq.write_table(
@@ -799,6 +821,43 @@ class BlockTableReader:
                 raise self._malformed(
                     f"has the type {found} for the column {field.name!r}; "
                     f"a block table has the type {field.type}")
+
+    def check_rows(self) -> None:
+        """Check the source blocks of the table, after its footer.
+
+        A table with no rows passes. An error of the read passes through.
+
+        Raises
+        ------
+        MalformedResourceError
+            If `check_footer` refuses the file, a ``chrom``, a ``start``
+            or an ``end`` is null, a block does not end after its start,
+            the rows are not in the order of `sort_blocks`, or two source
+            blocks overlap. The rows are numbered from 0.
+        """
+        self.check_footer()
+        with self.resource.open_raw_file(self.filename, "rb") as infile:
+            table = pq.ParquetFile(infile).read(
+                columns=["chrom", "start", "end"])
+        for column in table.column_names:
+            if table[column].null_count:
+                raise self._malformed(f"has a null in the column {column!r}")
+        row = _find_first(pc.less_equal(table["end"], table["start"]))
+        if row is not None:
+            raise self._malformed(
+                f"has an empty or inverted block: row {row} "
+                f"(chrom {table['chrom'][row]}, start {table['start'][row]}, "
+                f"end {table['end'][row]})")
+        # The overlap count is correct only for sorted rows.
+        row = _find_row_out_of_order(table)
+        if row is not None:
+            raise self._malformed(
+                f"is not sorted by chrom, start: row {row} "
+                f"(chrom {table['chrom'][row]}, start {table['start'][row]}) "
+                f"sorts before the row above it")
+        overlaps = count_overlapping_blocks(table)
+        if overlaps:
+            raise self._malformed(f"has overlapping source blocks: {overlaps}")
 
     def _malformed(self, detail: str) -> MalformedResourceError:
         return MalformedResourceError(

@@ -24,6 +24,9 @@ The tests pin these claims:
   does not set it. Both formats give the same results.
 - ``open()`` refuses a file that is not gzipped in the ``chain`` format,
   for example a Parquet file, and a block table with an absent column.
+- ``open()`` does not check the rows of a block table. The repair refuses
+  a table with a null, an empty or inverted block, rows out of order or
+  overlapping blocks.
 - ``liftover_chain_to_parquet`` refuses a chain whose blocks overlap.
 - ``chrom_prefix`` renames the input contig before the chain and the
   target contig after it.
@@ -33,10 +36,13 @@ twice: a chain with overlapping blocks has no block table.
 """
 import pathlib
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from gain import grr
 from gain.genomic_resources import liftover_chain_to_parquet
+from gain.genomic_resources.cli import cli_manage
+from gain.genomic_resources.liftover_block_table import BLOCK_TABLE_SCHEMA
 from gain.genomic_resources.liftover_chain import LiftoverChain
 from gain.genomic_resources.repository import GenomicResourceRepo
 from gain.genomic_resources.resource_errors import MalformedResourceError
@@ -227,6 +233,36 @@ def test_open_refuses_a_block_table_with_an_absent_column(
 
     with pytest.raises(MalformedResourceError):
         chain.open()
+
+
+@pytest.mark.parametrize("blocks", [
+    [("chr1", 0, 10), ("chr1", 20, None)],
+    [("chr1", 0, 10), ("chr1", 20, 20)],
+    [("chr1", 0, 10), ("chr1", 20, 15)],
+    [("chr1", 20, 30), ("chr1", 0, 10)],
+    [("chr1", 0, 10), ("chr1", 5, 20)],
+], ids=["null", "empty", "inverted", "out-of-order", "overlap"])
+def test_the_repair_refuses_a_bad_block_table_that_open_accepts(
+    tmp_path: pathlib.Path, blocks: list[tuple[str, int, int | None]],
+) -> None:
+    """The repair checks the rows, and ``open()`` does not."""
+    repo = a_grr().with_resource(
+        "liftover", a_liftover_chain().as_parquet()).build_repo(tmp_path)
+    pq.write_table(pa.Table.from_pylist([
+        {
+            "chrom": chrom, "start": start, "end": end,
+            "tchrom": "chr1", "tstart": 0, "tend": 10,
+            "strand": "+", "score": 1000, "chain_id": "1",
+        }
+        for chrom, start, end in blocks
+    ], schema=BLOCK_TABLE_SCHEMA), tmp_path / "liftover" / "liftover.parquet")
+    chain = grr.build_liftover_chain_from_resource_id("liftover", repo)
+
+    assert chain.open().is_open()
+    with pytest.raises(SystemExit) as caught:
+        cli_manage(["repo-repair", "-R", str(tmp_path), "-j", "1"])
+
+    assert caught.value.code not in {None, 0}
 
 
 def test_the_convert_command_refuses_overlapping_blocks(

@@ -81,6 +81,8 @@ The ``filename`` of a liftover chain resource names its data file, and the attri
 
 The optional ``format`` field of the configuration sets the format. Without it, a file name that ends in ``.parquet`` means ``parquet``, and every other name means ``chain``. ``open()`` raises ``MalformedResourceError`` when a file in the ``chain`` format is not gzipped, for example a Parquet file, or when a file in the ``parquet`` format is not a Parquet file. It raises the same error when a column of the block table is absent or has another type. It does not check the content of a gzipped chain file, so a damaged one can raise another error.
 
+``open()`` does not check the rows of a block table, so a bad table can give wrong results. The repair of the repository with ``grr_manage`` reads the rows. It refuses a table that has a null in the column ``chrom``, ``start`` or ``end``, an empty or inverted block, rows out of order, or source blocks that overlap. The rows must be sorted by ``chrom, start``.
+
 The command :doc:`liftover_chain_to_parquet </cli/liftover_chain_to_parquet>` converts a UCSC chain file to a block table. It refuses a chain whose source blocks overlap, so such a chain stays a chain file. For every chain that the command accepts, the two formats give the same results.
 
 Chromosome naming conventions

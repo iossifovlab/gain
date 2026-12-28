@@ -1106,6 +1106,15 @@ A chain whose target side names contigs with a ``chr`` prefix the target genome 
 
 The configuration is validated when the chain object is built, before its file is opened: a missing ``filename``, a ``format`` other than ``chain`` and ``parquet``, a resource-specific key not in this table, or a ``chrom_prefix`` that is not a mapping of these two subsections, refuses the resource with an error naming it. Opening the chain then refuses a chain file that is not gzipped, a block table that is not a Parquet file, and a block table with a missing column or a column of another type.
 
+Opening the chain does not check the rows of a block table. ``grr_manage repo-repair`` and ``grr_manage resource-repair`` read the rows and refuse a block table with one of these faults:
+
+* a null in the column ``chrom``, ``start`` or ``end``;
+* an empty or inverted block, whose ``end`` is not greater than its ``start``;
+* rows out of order: the table must be sorted by ``chrom, start``, and the names of the contigs sort as text, so ``chr10`` comes before ``chr2``;
+* source blocks that overlap. Blocks that only touch do not overlap.
+
+The error names the resource, the file and the fault, and the repair exits with a status that is not zero. The next repair checks the table again. After a successful check, a repair reads the table again only when the file or its format changes.
+
 A Parquet block table opens fast and needs little memory, because each conversion queries the file. A chain whose source blocks overlap has no block table, so keep it as a chain file.
 
 
