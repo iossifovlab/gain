@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import copy
+import json
 from typing import Any, ClassVar
 
 from gain import logging
 from gain.genomic_resources import GenomicResource
+from gain.genomic_resources.cli_errors import report_resource_failure
+from gain.genomic_resources.liftover_block_table import BlockTableReader
 from gain.genomic_resources.liftover_chain import (
     build_liftover_chain_from_resource,
 )
@@ -16,7 +19,7 @@ from gain.genomic_resources.resource_implementation import (
     GenomicResourceImplementation,
     InfoImplementationMixin,
 )
-from gain.task_graph.graph import TaskDesc
+from gain.task_graph.graph import TaskDesc, TaskGraph
 from gain.templates.markdown_support import render_markdown as markdown
 
 logger = logging.getLogger(__name__)
@@ -84,11 +87,42 @@ class LiftoverChainImplementation(
         return b"placeholder"
 
     def calc_statistics_hash(self) -> bytes:
-        return b"placeholder"
+        if self.liftover_chain.format == "chain":
+            return b"placeholder"
+        manifest = self.resource.get_manifest()
+        return json.dumps({
+            "config": {
+                "format": self.liftover_chain.format,
+            },
+            "files_md5": {
+                file_name: manifest[file_name].md5
+                for file_name in sorted(self.liftover_chain.files)},
+        }, sort_keys=True, indent=2).encode()
 
     def create_statistics_build_tasks(
         self, *,
         region_size: int = DEFAULT_STATISTICS_REGION_SIZE,  # ruff: ignore[unused-method-argument]
         grr: GenomicResourceRepo | None = None,  # ruff: ignore[unused-method-argument]
     ) -> list[TaskDesc]:
-        return []
+        if self.liftover_chain.format == "chain":
+            return []
+        return [TaskGraph.make_task(
+            f"{self.resource_id}_check_block_table",
+            self._check_block_table,
+            args=[self.resource, self.liftover_chain.config["filename"]],
+            deps=[])]
+
+    @staticmethod
+    def _check_block_table(resource: GenomicResource, filename: str) -> None:
+        """Refuse a bad block table; the task writes no statistics.
+
+        The task graph's own report names no resource, so the task reports
+        each error here and raises it again.
+        """
+        try:
+            BlockTableReader(resource, filename).check_rows()
+        except Exception as err:
+            report_resource_failure(
+                err, f"could not check the block table {filename} of",
+                resource.resource_id)
+            raise

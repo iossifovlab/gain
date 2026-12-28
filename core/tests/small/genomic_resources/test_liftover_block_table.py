@@ -604,7 +604,7 @@ def a_chain_file(path: pathlib.Path) -> None:
 def a_table_with_a_damaged_footer(path: pathlib.Path) -> None:
     """Overwrite the footer, and keep its length and the magic bytes.
 
-    The extra byte changes the file size, so the repair of the test
+    The extra byte changes the file size, so a manifest update of the test
     updates the checksum of the file.
     """
     data = path.read_bytes()
@@ -648,7 +648,8 @@ def test_open_refuses_a_file_that_is_no_block_table(
     a_grr().with_resource("chain", a_liftover_chain().as_parquet()) \
         .build_repo(root)
     spoil(root / "chain" / TABLE_FILE)
-    repair(root)
+    # A repair refuses the file, so only the manifest is updated.
+    cli_manage(["repo-manifest", "-R", str(root)])
 
     with served_repo(root, grr_scheme) as served:
         repo = served
