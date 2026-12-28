@@ -35,6 +35,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from fsspec.implementations.http import HTTPFileSystem, HTTPStreamFile
+from fsspec.implementations.memory import MemoryFileSystem
 
 from gain.genomic_resources.cached_repository import CachingProtocol
 from gain.genomic_resources.fsspec_protocol import FsspecReadOnlyProtocol
@@ -430,9 +431,13 @@ class _PositionedReads(fsspec.AbstractFileSystem):  # pylint: disable=abstract-m
     own filesystem, and its files keep the stock fsspec behavior.
 
     A class with ``_file_for_each_thread`` set gives each reading thread
-    a file of its own. The other classes read one file under a lock:
-    the ``_open`` of the memory filesystem returns the one stored file
-    for each open, so a second open gives no second file.
+    a file of its own. In the other classes, the threads that share one
+    open file read it under a lock.
+
+    The ``_open`` of the stock memory filesystem returns the one stored
+    file, with one position, for each open. Here each open of a memory
+    file for binary reads gets a private copy of the stored bytes, so no
+    other open can move its position (#2820).
     """
 
     _file_for_each_thread = False
@@ -453,6 +458,8 @@ class _PositionedReads(fsspec.AbstractFileSystem):  # pylint: disable=abstract-m
         file = open_file()
         if mode != "rb":
             return file
+        if isinstance(self, MemoryFileSystem):
+            file = io.BytesIO(file.getvalue())
         # A server without range reads gives a stream file, and an open
         # with a known size would give a ranged file that fails.
         if not self._file_for_each_thread or \

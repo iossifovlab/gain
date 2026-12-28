@@ -1190,10 +1190,9 @@ class FakeStreamFile(HTTPStreamFile):
 
 
 @pytest.mark.parametrize(("filesystem_class", "wrap"), [
-    (MemoryFileSystem, lambda file: file),
     (LocalFileSystem, lambda file: file),
     (HTTPFileSystem, FakeStreamFile),
-], ids=["memory", "local", "http-stream"])
+], ids=["local", "http-stream"])
 def test_the_other_duckdb_files_are_one_file_under_a_lock(
     monkeypatch: pytest.MonkeyPatch,
     filesystem_class: type[AbstractFileSystem],
@@ -1236,6 +1235,90 @@ def test_the_other_duckdb_files_are_one_file_under_a_lock(
     assert reads == {0: data[:4], 100: data[100:104]}
     assert overlaps == [False, False]
     assert len(opens) == 1
+
+
+class HookedFile:
+    """A proxy of a file that calls ``after_seek`` after each ``seek``."""
+
+    def __init__(self, file: Any, after_seek: Callable[[], object]) -> None:
+        self._file = file
+        self._after_seek = after_seek
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        position: int = self._file.seek(offset, whence)
+        self._after_seek()
+        return position
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._file, name)
+
+
+@pytest.fixture
+def memory_path() -> Generator[str, None, None]:
+    """The path of a memory file of the bytes 0 to 255."""
+    filesystem = MemoryFileSystem()
+    path = "/gain-2820/blocks.parquet"
+    filesystem.pipe_file(path, bytes(range(256)))
+    yield path
+    filesystem.rm("/gain-2820", recursive=True)
+
+
+#: The two ways to open a memory file a second time.
+second_filesystems = pytest.mark.parametrize("second_filesystem", [
+    liftover_block_table._duckdb_filesystem(MemoryFileSystem()),
+    MemoryFileSystem(),
+], ids=["duckdb", "stock"])
+
+
+@second_filesystems
+def test_a_read_of_a_second_open_does_not_move_a_duckdb_memory_file(
+    monkeypatch: pytest.MonkeyPatch,
+    memory_path: str,
+    second_filesystem: AbstractFileSystem,
+) -> None:
+    duckdb_fs = liftover_block_table._duckdb_filesystem(MemoryFileSystem())
+    first = duckdb_fs.open(memory_path, "rb")
+    second = second_filesystem.open(memory_path, "rb")
+    second_reads: list[bytes] = []
+
+    def read_the_second_file() -> None:
+        second.seek(100)
+        second_reads.append(second.read(4))
+
+    # The hook runs between the inner ``seek`` and the inner ``read``.
+    monkeypatch.setattr(
+        first, "_file", HookedFile(first._file, read_the_second_file))
+    first.seek(10)
+
+    data = first.read(4)
+
+    assert second_reads == [bytes([100, 101, 102, 103])]
+    assert data == bytes([10, 11, 12, 13])
+
+
+@second_filesystems
+def test_a_second_open_does_not_move_a_duckdb_memory_file(
+    monkeypatch: pytest.MonkeyPatch,
+    memory_path: str,
+    second_filesystem: AbstractFileSystem,
+) -> None:
+    duckdb_fs = liftover_block_table._duckdb_filesystem(MemoryFileSystem())
+    first = duckdb_fs.open(memory_path, "rb")
+    second_positions: list[int] = []
+
+    def open_a_second_file() -> None:
+        second = second_filesystem.open(memory_path, "rb")
+        second_positions.append(second.tell())
+
+    # The hook runs between the inner ``seek`` and the inner ``read``.
+    monkeypatch.setattr(
+        first, "_file", HookedFile(first._file, open_a_second_file))
+    first.seek(10)
+
+    data = first.read(4)
+
+    assert second_positions == [0]
+    assert data == bytes([10, 11, 12, 13])
 
 
 # fsspec leaves ``_rm`` and ``sign`` abstract in `LocalFileSystem` too, and
