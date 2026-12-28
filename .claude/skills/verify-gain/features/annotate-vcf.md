@@ -22,7 +22,8 @@ pipeline from a GRR, and writes each pipeline attribute as an `INFO` field.
   pipeline attribute: the new value replaces the old one. When the new
   annotation has no value for a record, the old value is removed from that
   record. An incremental `--reannotate` keeps the values of the attributes
-  that it copies.
+  that it copies. A field declared as `Number=G` with the name of a
+  computed attribute is an error, and the run writes no output file.
 - `mini_pipeline` has one annotator, `position_score: mini_positionscore_bw`,
   which adds the `pos_bw_0` attribute.
 

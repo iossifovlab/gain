@@ -2078,9 +2078,24 @@ def _reannotate_infos(
     infos: list[str],
     batch_size: int,
 ) -> pathlib.Path:
-    """Reannotate one record for each info, at 1:15, 1:16 and so on.
+    """Reannotate one record for each info, at 1:15, 1:16 and so on."""
+    in_file = _write_infos(tmp_path, declarations, alts, infos)
+    out_file = tmp_path / "out.vcf"
+    annotate_vcf(
+        str(in_file), pipeline, str(out_file),
+        _build_annotate_vcf_args(batch_size=batch_size))
+    return out_file
 
-    The input is in Latin-1, so a non-ASCII info is not valid UTF-8.
+
+def _write_infos(
+    tmp_path: pathlib.Path,
+    declarations: list[str],
+    alts: str,
+    infos: list[str],
+) -> pathlib.Path:
+    """Write a VCF with one record for each info, at 1:15, 1:16 and so on.
+
+    The file is in Latin-1, so a non-ASCII info is not valid UTF-8.
     """
     in_file = tmp_path / "in.vcf"
     setup_vcf(in_file, "\n".join([
@@ -2092,11 +2107,7 @@ def _reannotate_infos(
           for pos, info in enumerate(infos, start=15)),
     ]))
     in_file.write_text(in_file.read_text("utf8"), "latin-1")
-    out_file = tmp_path / "out.vcf"
-    annotate_vcf(
-        str(in_file), pipeline, str(out_file),
-        _build_annotate_vcf_args(batch_size=batch_size))
-    return out_file
+    return in_file
 
 
 def _info_columns(vcf_path: pathlib.Path) -> list[str]:
@@ -2169,6 +2180,9 @@ def copy_a_compute_b(
     ("A", "Float", "T,A", "a=1"),
     ("A", "Float", "T,A", "a"),
     ("A", "Float", "T", "a"),
+    ("G", "Float", "T", "a=0.5,0.25,0.75"),
+    ("G", "Integer", "T,A", "a=1,2,3,4,5,6"),
+    ("G", "String", "T", "a=x,y,z"),
 ])
 def test_annotate_vcf_reannotation_keeps_the_input_value_of_a_copied_field(
     copy_a_compute_b: ReannotationPipeline,
@@ -2405,22 +2419,150 @@ def test_annotate_vcf_reannotation_warns_about_each_problem_of_a_field(
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
-def test_annotate_vcf_stops_on_a_number_g_field(
-    copy_a_compute_b: ReannotationPipeline,
+@pytest.mark.parametrize(("info_type", "alts", "info"), [
+    ("Float", "T", "a=0.5,0.25,0.75"),
+    ("Float", "T,A", "a=0.5,0.25,0.75,1.5,2.5,3.5"),
+    ("Integer", "T", "a=1,2,3"),
+    ("Integer", "T,A", "a=1,2,3,4,5,6"),
+    ("String", "T", "a=u,v,w"),
+    ("String", "T,A", "a=u,v,w,x,y,z"),
+    ("Float", "T", "a=."),
+    ("Integer", "T,A", "a=."),
+    ("String", "T", "a=."),
+    ("Float", "T,A", "a"),
+    ("Integer", "T", "a"),
+    ("String", "T,A", "a"),
+])
+def test_annotate_vcf_keeps_the_input_value_of_a_number_g_field(
+    single_score_grr: GenomicResourceRepo,
     tmp_path: pathlib.Path,
     caplog: pytest.LogCaptureFixture,
+    info_type: str,
+    alts: str,
+    info: str,
     batch_size: int,
 ) -> None:
-    with caplog.at_level("WARNING", logger="annotate_vcf"), \
-            pytest.raises(
-                ValueError,
-                # The start of the message depends on the pysam version.
-                match=r"(?i)is only valid as a format field"):
-        _reannotate_info(
-            copy_a_compute_b, tmp_path,
-            ["a,Number=G,Type=Integer"], "T", "a=1,2,3", batch_size)
+    pipeline = build_annotation_pipeline(
+        [_score_annotator("b")], single_score_grr, work_dir=tmp_path)
+    in_file = _write_infos(
+        tmp_path, [f"a,Number=G,Type={info_type}"], alts, [info])
+    out_file = tmp_path / "out.vcf"
 
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        annotate_vcf(
+            str(in_file), pipeline, str(out_file),
+            _build_annotate_vcf_args(batch_size=batch_size))
+
+    computed = {"T": "b=0.5", "T,A": "b=0.5,0.5"}[alts]
+    assert _info_columns(out_file) == [f"{info};{computed}"]
     assert _unreadable_warnings(caplog) == []
+
+
+def test_vcf_source_gives_none_for_a_number_g_field(
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    in_file = _write_infos(
+        tmp_path, ["a,Number=G,Type=Integer"], "T,A", ["a=1,2,3,4,5,6"])
+
+    with caplog.at_level("WARNING", logger="annotate_vcf"), \
+            _VCFSource(str(in_file)) as source:
+        records = list(source.fetch())
+
+    contexts = [
+        annotation.context
+        for record in records for annotation in record.annotations]
+    assert contexts == [{"a": None}, {"a": None}]
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_rejects_a_computed_attribute_declared_number_g(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    pipeline = build_annotation_pipeline(
+        [_score_annotator("a")], single_score_grr, work_dir=tmp_path)
+    # No record has the field, so only a check of the header finds it.
+    in_file = _write_infos(tmp_path, ["a,Number=G,Type=String"], "T", ["."])
+    out_file = tmp_path / "out.vcf"
+
+    with pytest.raises(ValueError, match=r"INFO field a .*Number=G"):
+        annotate_vcf(
+            str(in_file), pipeline, str(out_file),
+            _build_annotate_vcf_args(batch_size=batch_size))
+
+    assert not out_file.exists()
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_rejects_an_annotator_that_reads_a_number_g_field(
+    copy_a_read_a: tuple[_ContextReader, ReannotationPipeline],
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    reader, pipeline = copy_a_read_a
+
+    # No record has the field, so only a check of the header finds it.
+    with pytest.raises(ValueError, match=r"INFO field a .*Number=G"):
+        _reannotate_info(
+            pipeline, tmp_path,
+            ["a,Number=G,Type=String"], "T", ".", batch_size)
+
+    assert reader.seen == []
+    assert not (tmp_path / "out.vcf").exists()
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_internal_attribute_can_have_the_name_of_a_number_g_field(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    reader = _ContextReader(tmp_path)
+    pipeline = build_annotation_pipeline(
+        [{"position_score": {
+            "resource_id": "score",
+            "attributes": [{"source": "s", "name": "a", "internal": True}]}}],
+        single_score_grr, work_dir=tmp_path)
+    pipeline.add_annotator(reader)
+    in_file = _write_infos(
+        tmp_path, ["a,Number=G,Type=Integer"], "T", ["a=1,2,3"])
+    out_file = tmp_path / "out.vcf"
+
+    annotate_vcf(
+        str(in_file), pipeline, str(out_file),
+        _build_annotate_vcf_args(batch_size=batch_size))
+
+    assert reader.seen == [0.5]
+    assert _info_columns(out_file) == ["a=1,2,3;read=done"]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_deletes_a_number_g_attribute(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    pipeline = ReannotationPipeline(
+        build_annotation_pipeline(
+            [_score_annotator("b")], single_score_grr, work_dir=tmp_path),
+        build_annotation_pipeline(
+            [_score_annotator("a")], single_score_grr, work_dir=tmp_path))
+    in_file = _write_infos(
+        tmp_path, ["a,Number=G,Type=Integer"], "T", ["a=1,2,3", "a=."])
+    out_file = tmp_path / "out.vcf"
+
+    annotate_vcf(
+        str(in_file), pipeline, str(out_file),
+        _build_annotate_vcf_args(batch_size=batch_size),
+        attributes_to_delete=pipeline.deleted_attributes)
+
+    assert pipeline.deleted_attributes == ["a"]
+    with pysam.VariantFile(str(out_file)) as vcf_file:
+        assert "a" not in vcf_file.header.info
+    assert _info_columns(out_file) == ["b=0.5", "."]
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
