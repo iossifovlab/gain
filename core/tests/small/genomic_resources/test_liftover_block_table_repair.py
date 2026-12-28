@@ -66,22 +66,40 @@ def refusal_of_the_repair(
     assert not (table_path.parent / STATS_HASH).exists()
     refusals = [
         record.getMessage() for record in caplog.records
-        if record.name == "grr_manage" and TABLE_FILE in record.getMessage()]
+        if record.name == "grr_manage"
+        and table_path.name in record.getMessage()]
     assert len(refusals) == 1
     assert "<chain>" in refusals[0]
     return refusals[0]
 
 
+@pytest.mark.parametrize(("blocks", "overlaps"), [
+    ([("chr1", 0, 50), ("chr1", 10, 20), ("chr1", 30, 40), ("chr2", 0, 10)],
+     2),
+    ([("chr1", 0, 10), ("chr1", 0, 20)], 1),
+], ids=["nested", "equal-start"])
 def test_a_repair_refuses_overlapping_source_blocks(
     table_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+    blocks: list[Block], overlaps: int,
 ) -> None:
-    write_blocks(table_path, [
-        ("chr1", 0, 50), ("chr1", 10, 20), ("chr1", 30, 40),
-        ("chr2", 0, 10)])
+    write_blocks(table_path, blocks)
 
     refusal = refusal_of_the_repair(table_path, caplog)
 
-    assert "overlapping source blocks: 2" in refusal
+    assert f"overlapping source blocks: {overlaps}" in refusal
+
+
+def test_a_repair_checks_a_table_that_only_its_format_field_names(
+    table_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    renamed = table_path.rename(table_path.with_name("blocks.pq"))
+    (renamed.parent / "genomic_resource.yaml").write_text(
+        "type: liftover_chain\nfilename: blocks.pq\nformat: parquet\n")
+    write_blocks(renamed, [("chr1", 0, 50), ("chr1", 10, 20)])
+
+    refusal = refusal_of_the_repair(renamed, caplog)
+
+    assert "overlapping source blocks: 1" in refusal
 
 
 @pytest.mark.parametrize(("blocks", "row"), [
