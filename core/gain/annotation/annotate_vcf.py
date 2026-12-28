@@ -173,13 +173,14 @@ class _VCFSource(Source):
         return values[alt_idx]
 
     def _convert_info(self, alt_idx: int, variant: VariantRecord) -> dict:
-        result = {}
+        result: dict[str, Any] = {}
         for k in variant.info:
             number = self.info[k].number
             if number == "G":
-                # pysam rejects each ``Number=G`` field with a ``ValueError``.
-                # The value is not unreadable, so the error must propagate.
-                result[k] = variant.info[k]
+                # pysam cannot read a ``Number=G`` field of ``INFO``.  No
+                # annotator reads it: ``_check_number_g_fields`` stops
+                # such a run.  The output record keeps the value.
+                result[k] = None
             elif number == "A":
                 result[k] = self._read_allele_value(k, variant, alt_idx)
             elif number == ".":
@@ -814,6 +815,36 @@ def cli(argv: list[str] | None = None) -> None:
     maybe_remove_work_dir(args, result=result)
 
 
+def _check_number_g_fields(
+    header: VariantHeader,
+    pipeline: AnnotationPipeline,
+    computed_attributes: Collection[str],
+) -> None:
+    """Raise ``ValueError`` if the run needs the value of a ``Number=G`` field.
+
+    pysam can neither read nor write such a field of ``INFO``.
+    """
+    number_g_fields = {
+        name for name, field in header.info.items() if field.number == "G"}
+
+    for annotator in pipeline.annotators:
+        for attr in annotator.attributes:
+            if attr.name in number_g_fields and not attr.internal:
+                raise ValueError(
+                    f"the input VCF declares the INFO field {attr.name} as "
+                    f"Number=G, so annotate_vcf cannot write the computed "
+                    f"attribute {attr.name}; give the attribute another "
+                    f"name")
+        for name in annotator.used_context_attributes:
+            # An annotator that runs may compute the attribute.  The reader
+            # then gets the computed value, not the value of the input.
+            if name in number_g_fields and name not in computed_attributes:
+                raise ValueError(
+                    f"the input VCF declares the INFO field {name} as "
+                    f"Number=G, so the annotator "
+                    f"{annotator.get_info().type} cannot read its value")
+
+
 def _annotate_vcf_helper(
     input_path: str,
     pipeline: AnnotationPipeline,
@@ -848,6 +879,7 @@ def _annotate_vcf_helper(
     if batch_size <= 0:
         source = _VCFSource(input_path)
         header = source.header.copy()
+        _check_number_g_fields(header, pipeline, computed_attributes)
         filters.extend([
             AnnotationPipelineAnnotatablesFilter(pipeline),
             _VCFWriter(output_path,
@@ -860,6 +892,7 @@ def _annotate_vcf_helper(
         source = _VCFBatchSource(
             input_path, batch_size=batch_size)
         header = source.source.header.copy()
+        _check_number_g_fields(header, pipeline, computed_attributes)
         filters.extend([
             AnnotationPipelineAnnotatablesBatchFilter(pipeline),
             _VCFBatchWriter(output_path,
