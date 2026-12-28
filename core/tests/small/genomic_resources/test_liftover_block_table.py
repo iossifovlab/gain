@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import tomllib
+import tracemalloc
 from collections import Counter
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
@@ -1319,6 +1320,32 @@ def test_a_second_open_does_not_move_a_duckdb_memory_file(
 
     assert second_positions == [0]
     assert data == bytes([10, 11, 12, 13])
+
+
+def test_an_open_of_a_duckdb_memory_file_does_not_copy_the_file(
+    memory_path: str,
+) -> None:
+    # DuckDB opens the file many times in one query, and it asks for the
+    # size after an open.
+    file_size = 4 * 1024 * 1024
+    duckdb_fs = liftover_block_table._duckdb_filesystem(MemoryFileSystem())
+    duckdb_fs.pipe_file(memory_path, bytes(file_size))
+    # The first ``size`` of a stored file copies the bytes of the caller.
+    assert duckdb_fs.size(memory_path) == file_size
+
+    tracemalloc.start()
+    try:
+        with duckdb_fs.open(memory_path, "rb") as file:
+            file.seek(-4, 2)
+            data = file.read(4)
+            size = duckdb_fs.size(memory_path)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert data == bytes(4)
+    assert size == file_size
+    assert peak < file_size // 4
 
 
 # fsspec leaves ``_rm`` and ``sign`` abstract in `LocalFileSystem` too, and

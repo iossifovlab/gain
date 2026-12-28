@@ -35,7 +35,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from fsspec.implementations.http import HTTPFileSystem, HTTPStreamFile
-from fsspec.implementations.memory import MemoryFileSystem
+from fsspec.implementations.memory import MemoryFile, MemoryFileSystem
 
 from gain.genomic_resources.cached_repository import CachingProtocol
 from gain.genomic_resources.fsspec_protocol import FsspecReadOnlyProtocol
@@ -420,6 +420,43 @@ class _PositionedFile:
         self.close()
 
 
+class _MemoryFileReader:
+    """A reader of a stored memory file, with a position of its own.
+
+    A read copies only its slice of the stored bytes, and it never uses
+    the position of the stored file. Do not share the stored buffer, for
+    example with ``BytesIO(stored.getvalue())``: the next ``size`` of
+    the stored file then copies the whole file, and DuckDB opens the
+    file many times in one query (#2820). The other attributes are the
+    attributes of the stored file.
+    """
+
+    def __init__(self, stored: MemoryFile) -> None:
+        self._stored = stored
+        self._position = 0
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        """Move the position of this reader only."""
+        base = {0: 0, 1: self._position, 2: self._stored.size}[whence]
+        self._position = base + offset
+        return self._position
+
+    def tell(self) -> int:
+        """Return the position of this reader."""
+        return self._position
+
+    def read(self, size: int = -1) -> bytes:
+        """Read at the position of this reader, then move it."""
+        start = self._position
+        end = None if size < 0 else start + size
+        data = bytes(self._stored.getbuffer()[start:end])
+        self._position = start + len(data)
+        return data
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stored, name)
+
+
 class _PositionedReads(fsspec.AbstractFileSystem):  # pylint: disable=abstract-method
     """Open each file for binary reads as a `_PositionedFile`.
 
@@ -436,8 +473,8 @@ class _PositionedReads(fsspec.AbstractFileSystem):  # pylint: disable=abstract-m
 
     The ``_open`` of the stock memory filesystem returns the one stored
     file, with one position, for each open. Here each open of a memory
-    file for binary reads gets a private copy of the stored bytes, so no
-    other open can move its position (#2820).
+    file for binary reads gets a `_MemoryFileReader` with a position of
+    its own, so no other open can move its position (#2820).
     """
 
     _file_for_each_thread = False
@@ -459,7 +496,7 @@ class _PositionedReads(fsspec.AbstractFileSystem):  # pylint: disable=abstract-m
         if mode != "rb":
             return file
         if isinstance(self, MemoryFileSystem):
-            file = io.BytesIO(file.getvalue())
+            file = _MemoryFileReader(file)
         # A server without range reads gives a stream file, and an open
         # with a known size would give a ranged file that fails.
         if not self._file_for_each_thread or \
