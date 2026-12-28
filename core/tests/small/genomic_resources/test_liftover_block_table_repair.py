@@ -136,6 +136,18 @@ def test_a_repair_refuses_a_block_that_does_not_end_after_its_start(
         f"(chrom chr1, start {start}, end {end})") in refusal
 
 
+def test_a_repair_reports_an_inverted_block_before_rows_out_of_order(
+    table_path: pathlib.Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    write_blocks(table_path, [("chr1", 20, 15), ("chr1", 10, 12)])
+
+    refusal = refusal_of_the_repair(table_path, caplog)
+
+    assert (
+        "an empty or inverted block: row 0 "
+        "(chrom chr1, start 20, end 15)") in refusal
+
+
 @pytest.mark.parametrize(
     ("spoil", "message"), BAD_TABLES.values(), ids=BAD_TABLES.keys())
 def test_a_repair_refuses_a_file_that_is_no_block_table(
