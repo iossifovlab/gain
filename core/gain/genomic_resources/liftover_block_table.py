@@ -436,6 +436,12 @@ class _MemoryFileReader(io.RawIOBase):
         self._stored = stored
         self._position = 0
 
+    @property
+    def size(self) -> int:
+        """The number of the stored bytes."""
+        size: int = self._stored.size
+        return size
+
     def readable(self) -> bool:
         return True
 
@@ -444,7 +450,7 @@ class _MemoryFileReader(io.RawIOBase):
 
     def seek(self, offset: int, whence: int = 0) -> int:
         """Move the position of this reader only."""
-        base = {0: 0, 1: self._position, 2: self._stored.size}[whence]
+        base = {0: 0, 1: self._position, 2: self.size}[whence]
         self._position = base + offset
         return self._position
 
@@ -452,10 +458,10 @@ class _MemoryFileReader(io.RawIOBase):
         """Return the position of this reader."""
         return self._position
 
-    def read(self, size: int = -1) -> bytes:
+    def read(self, size: int | None = -1) -> bytes:
         """Read at the position of this reader, then move it."""
         start = self._position
-        end = None if size < 0 else start + size
+        end = None if size is None or size < 0 else start + size
         data = bytes(self._stored.getbuffer()[start:end])
         self._position = start + len(data)
         return data
