@@ -72,3 +72,19 @@ E2E_SESSION_SCOPED_THROTTLE = True
 # the auth_confirm rate here rather than in settings_default: production is
 # where that bucket has to bind.
 E2E_DISABLE_IDENTIFIER_THROTTLE = True
+
+# Hash new passwords with MD5 instead of the Django default, PBKDF2
+# (gain#2835). PBKDF2 is slow on purpose, up to about a second per hash on a
+# CI agent, and the e2e suite pays for one hash at each registration and each
+# login. The e2e database is temporary and holds only test accounts, so its
+# hashes need no protection. Never set in production: a fast hash makes a
+# stolen password table easy to attack.
+#
+# Django hashes with the first entry and verifies with any entry, so a PBKDF2
+# hash that another settings module made still verifies here. A login with
+# such a hash rewrites it as MD5, and that account then cannot log in under a
+# settings module without the MD5 hasher.
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.MD5PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+]
