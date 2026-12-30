@@ -311,6 +311,37 @@ def _coerce_info_value(
     return False, None
 
 
+def _fit_info_values(
+    values: list, number: str | int | None, info_type: str | None,
+    n_alts: int,
+) -> tuple[bool, list]:
+    """Fit the values of a record to the declaration of the field.
+
+    Return ``(True, values)`` when the values fit, and ``(False, missing)``
+    when they do not.  ``missing`` holds as many missing values as the
+    declaration asks for.  An empty ``missing`` means that the record must
+    not have the field.
+    """
+    if info_type == "Flag":
+        # pysam gives ``Number`` 0 for each Flag, but takes one value.
+        # The membership test is the one of pysam: 1 and 0 pass too.
+        fits = len(values) == 1 and values[0] in (True, False, None)
+        return fits, values if fits else []
+    expected = n_alts + 1 if number == "R" else number
+    if not isinstance(expected, int) or len(values) == expected:
+        return True, values
+    # pysam writes ``None`` in a String field as an empty value.
+    missing = "." if info_type == "String" else None
+    return False, [missing] * expected
+
+
+def _has_info_value(values: list, info_type: str | None) -> bool:
+    """Tell if a record loses anything when it loses these values."""
+    # VCF writes a false Flag as no field, so its loss loses nothing.
+    empty = (None, False, "") if info_type == "Flag" else (None, ".")
+    return any(value not in empty for value in values)
+
+
 class _VCFWriter(Filter):
     """A filter that writes variants to a VCF file."""
 
@@ -336,6 +367,7 @@ class _VCFWriter(Filter):
         ]
         self.attributes_to_delete = attributes_to_delete
         self._overflow_warned: set[str] = set()
+        self._misfit_warned: set[str] = set()
 
     @staticmethod
     def _update_header(
@@ -388,16 +420,20 @@ class _VCFWriter(Filter):
         attributes: Sequence[Attribute],
         attributes_to_delete: Sequence[str],
         overflow_warned: set[str] | None = None,
+        misfit_warned: set[str] | None = None,
     ) -> None:
         if overflow_warned is None:
             overflow_warned = set()
+        if misfit_warned is None:
+            misfit_warned = set()
         buffers: list[list] = [[] for _ in attributes]
 
         _VCFWriter._delete_attributes(vcf_var, attributes_to_delete)
         _VCFWriter._fill_buffers(
             vcf_var, allele_annotations, attributes, buffers,
             overflow_warned)
-        _VCFWriter._write_buffers(vcf_var, attributes, buffers)
+        _VCFWriter._write_buffers(
+            vcf_var, attributes, buffers, misfit_warned)
 
     @staticmethod
     def _delete_attributes(
@@ -440,22 +476,34 @@ class _VCFWriter(Filter):
         vcf_var: VariantRecord,
         attributes: Sequence[Attribute],
         buffers: list[list],
+        misfit_warned: set[str],
     ) -> None:
         # If all the values for a given attribute are
         # empty (i.e. - "."), then that attribute has no
         # values to be written.  A value that the input carried under
         # the name of a computed attribute is dropped, otherwise it would
         # pass for a result of this annotation.
-        has_value = {
-            attr.name: len(list(filter(lambda x: x != ".", buffers[idx])))
-            for idx, attr in enumerate(attributes)
-        }
         for buff, attribute in zip(buffers, attributes, strict=True):
-            if not has_value[attribute.name]:
-                if attribute.name in vcf_var.info:
-                    del vcf_var.info[attribute.name]
-                continue
-            vcf_var.info[attribute.name] = buff
+            values: list = []
+            if any(value != "." for value in buff):
+                field = vcf_var.header.info[attribute.name]
+                fits, values = _fit_info_values(
+                    buff, field.number, field.type, len(vcf_var.alts or ()))
+                if not fits and attribute.name not in misfit_warned \
+                        and _has_info_value(buff, field.type):
+                    misfit_warned.add(attribute.name)
+                    logger.warning(
+                        "attribute %s has values at %s:%s that do not fit "
+                        "its declaration in the input VCF (Number=%s, "
+                        "Type=%s); the values are lost; further records "
+                        "that lose the values of this attribute are not "
+                        "reported",
+                        attribute.name, vcf_var.chrom, vcf_var.pos,
+                        field.number, field.type)
+            if values:
+                vcf_var.info[attribute.name] = values
+            elif attribute.name in vcf_var.info:
+                del vcf_var.info[attribute.name]
 
     def __enter__(self) -> _VCFWriter:
         self.output_file = VariantFile(self.path, "w", header=self.header)
@@ -484,6 +532,7 @@ class _VCFWriter(Filter):
             self.computed_attributes,
             self.attributes_to_delete,
             self._overflow_warned,
+            self._misfit_warned,
         )
         self.output_file.write(data.source)
 

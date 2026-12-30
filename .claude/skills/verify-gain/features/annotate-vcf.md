@@ -24,6 +24,15 @@ pipeline from a GRR, and writes each pipeline attribute as an `INFO` field.
   record. An incremental `--reannotate` keeps the values of the attributes
   that it copies. A field declared as `Number=G` with the name of a
   computed attribute is an error, and the run writes no output file.
+- An input field with the name of a computed attribute keeps its `##INFO`
+  line. When the values of a record do not fit that line, for example one
+  value for each of two alternative alleles in a `Number=1` field, the run
+  does not stop. It writes a missing value for each value that `Number`
+  asks for, such as `a=.` for `Number=1`, or `a=.,.` for `Number=R` and one
+  alternative allele. A `Flag`, or a field with `Number=0`, leaves the
+  record. The old value never stays. A `Type=String` attribute with no
+  value for the record leaves no field, as above. `annotate_vcf` logs one
+  warning for each attribute that loses a computed value.
 - `mini_pipeline` has one annotator, `position_score: mini_positionscore_bw`,
   which adds the `pos_bw_0` attribute.
 
@@ -76,7 +85,8 @@ output (`evidence/annotate-vcf/old-values/output.vcf`):
 
 Pass: `old-values/exit_code.txt` and `old-values/readback_exit_code.txt`
 are `0`. The drive passes the expected rows to the read-back as its second
-argument. The drive does not cover `--reannotate`: the tests in
+argument. The drive does not cover `--reannotate`, or a field whose
+declaration does not fit: the tests in
 `core/tests/small/annotation/test_annotate_vcf.py` do.
 
 ## Gotchas
