@@ -64,10 +64,16 @@ class Memo[K: Hashable, V]:
     """A thread-safe memo from a key to a built object.
 
     ``get_or_build`` returns the object stored under a key, building and
-    storing it first on a miss. The build runs under the memo's lock, so
-    two callers racing on one key build it once and both receive the very
-    same object; a builder must therefore not call back into the same
-    memo. The memo never evicts on its own: objects are held by strong
+    storing it first on a miss. A call waits only for a running build of
+    its own key, so two callers racing on one key build it once and both
+    receive the very same object. A call for a stored object, and a build
+    of another key, do not wait.
+
+    A builder must not call back into the same memo. A call for the key
+    that it builds waits for itself, and two builders that ask for the
+    keys of each other wait for each other.
+
+    The memo never evicts on its own: objects are held by strong
     reference until ``clear`` drops them all, or ``discard`` drops the
     ones whose key a predicate accepts. ``WeakMemo`` is the variant that
     holds its objects by weak reference.
@@ -75,7 +81,12 @@ class Memo[K: Hashable, V]:
 
     def __init__(self) -> None:
         self._built: MutableMapping[K, V] = {}
+        # Guards the two mappings, and is never held during a build.
         self._lock = Lock()
+        # The lock of each key that a call builds or waits for. Only the
+        # calls hold these locks, so an entry goes with its last call.
+        self._build_locks: WeakValueDictionary[K, Lock] = (
+            WeakValueDictionary())
 
     def _keys(self) -> list[K]:
         return list(self._built)
@@ -83,16 +94,29 @@ class Memo[K: Hashable, V]:
     def get_or_build(self, key: K, build: Callable[[], V]) -> V:
         """Return the object memoised under ``key``, building it if absent.
 
-        A builder that raises leaves nothing stored under ``key``.
+        A builder that raises leaves nothing stored under ``key``. Only
+        the caller of that build gets the exception: a caller that waited
+        for it then runs its own ``build``.
         """
         with self._lock:
             # One lookup, not a test and then a lookup: an entry of a
             # WeakMemo can go between the two.
             with suppress(KeyError):
                 return self._built[key]
-            built = build()
-            self._built[key] = built
-            return built
+            build_lock = self._build_locks.setdefault(key, Lock())
+        try:
+            with build_lock:
+                # The call may have waited for a build that stored the key.
+                with self._lock, suppress(KeyError):
+                    return self._built[key]
+                built = build()
+                with self._lock:
+                    self._built[key] = built
+                return built
+        finally:
+            # The traceback of an exception holds this frame, and the local
+            # would keep the entry of the key as long as the exception.
+            del build_lock
 
     def clear(self) -> None:
         """Drop every memoised object."""
@@ -125,13 +149,15 @@ class WeakMemo[K: Hashable, V](Memo[K, V]):
 
     The memo holds its objects by weak reference. While any caller holds
     an object, each ``get_or_build`` of its key returns that same object.
+    A caller that waited for a build gets the object of that build under
+    the same condition.
     The entry goes when the last reference outside the memo goes, and the
     next ``get_or_build`` builds the object again. ``V`` must support weak
     references.
 
     The removal of a dead entry does not take the memo's lock. An object
-    can die on the thread that holds the lock, for example inside a
-    builder, and the lock is not reentrant.
+    can die on the thread that holds the lock, for example inside the
+    predicate of ``discard``, and the lock is not reentrant.
     """
 
     def __init__(self) -> None:
