@@ -2939,19 +2939,68 @@ def test_annotate_vcf_does_not_warn_when_no_computed_value_is_lost(
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize(("number", "values", "alts", "expected"), [
+    ("1", [0.5, 0.25, 0.75], ["T", "T,A"], ["a=0.5", "a=."]),
+    ("2", [0.5, 0.25, 0.75], ["T,A", "T"], ["a=0.5,0.25", "a=.,."]),
+])
 def test_annotate_vcf_writes_the_values_of_the_records_that_fit(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    number: str,
+    values: list[Any],
+    alts: list[str],
+    expected: list[str],
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=values)
+
+    out_file = _annotate_records(
+        pipeline, tmp_path, [f"a,Number={number},Type=Float"],
+        [(alt, "a=" + ",".join(["7"] * int(number))) for alt in alts],
+        batch_size)
+
+    assert _info_columns(out_file) == expected
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize("info_type", ["Float", "Integer", "String"])
+# htslib reads the negative ``Number`` of an old VCF as 1048575.
+@pytest.mark.parametrize("number", ["-1", "1048575", "257"])
+def test_annotate_vcf_leaves_no_field_when_number_is_over_the_limit(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    number: str,
+    info_type: str,
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=[5, 6, None])
+
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        out_file = _annotate_records(
+            pipeline, tmp_path, [f"a,Number={number},Type={info_type}"],
+            [("T,A", "a=7"), ("T", "a=7")], batch_size)
+
+    # Compare the size first: a failed comparison of the columns would
+    # print millions of characters.
+    assert out_file.stat().st_size < 10_000
+    assert _info_columns(out_file) == [".", "."]
+    assert len(_lost_warnings(caplog)) == 1
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_writes_missing_values_for_a_number_at_the_limit(
     single_score_grr: GenomicResourceRepo,
     tmp_path: pathlib.Path,
     batch_size: int,
 ) -> None:
-    pipeline = _values_pipeline(
-        single_score_grr, tmp_path, a=[0.5, 0.25, 0.75])
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=[0.5])
 
     out_file = _annotate_records(
-        pipeline, tmp_path, ["a,Number=1,Type=Float"],
-        [("T", "a=7"), ("T,A", "a=7")], batch_size)
+        pipeline, tmp_path, ["a,Number=256,Type=Float"],
+        [("T", ".")], batch_size)
 
-    assert _info_columns(out_file) == ["a=0.5", "a=."]
+    assert _info_columns(out_file) == ["a=" + ",".join(["."] * 256)]
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])

@@ -311,6 +311,12 @@ def _coerce_info_value(
     return False, None
 
 
+# The most missing values that a fixed ``Number`` of the input can ask for.
+# The input is not trusted: a few bytes of header could otherwise add
+# megabytes to each output record.  htslib reads ``Number=-1`` as 1048575.
+_MAX_MISSING_VALUES = 256
+
+
 def _fit_info_values(
     values: list, number: str | int | None, info_type: str | None,
     n_alts: int,
@@ -320,7 +326,8 @@ def _fit_info_values(
     Return ``(True, values)`` when the values fit, and ``(False, missing)``
     when they do not.  ``missing`` holds as many missing values as the
     declaration asks for.  An empty ``missing`` means that the record must
-    not have the field.
+    not have the field.  That is also the result for a fixed ``number``
+    over ``_MAX_MISSING_VALUES``.
     """
     if info_type == "Flag":
         # pysam gives ``Number`` 0 for each Flag, but takes one value.
@@ -330,6 +337,8 @@ def _fit_info_values(
     expected = n_alts + 1 if number == "R" else number
     if not isinstance(expected, int) or len(values) == expected:
         return True, values
+    if number != "R" and expected > _MAX_MISSING_VALUES:
+        return False, []
     # pysam writes ``None`` in a String field as an empty value.
     missing = "." if info_type == "String" else None
     return False, [missing] * expected

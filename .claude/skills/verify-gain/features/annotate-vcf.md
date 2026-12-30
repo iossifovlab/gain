@@ -29,10 +29,11 @@ pipeline from a GRR, and writes each pipeline attribute as an `INFO` field.
   value for each of two alternative alleles in a `Number=1` field, the run
   does not stop. It writes a missing value for each value that `Number`
   asks for, such as `a=.` for `Number=1`, or `a=.,.` for `Number=R` and one
-  alternative allele. A `Flag`, or a field with `Number=0`, leaves the
-  record. The old value never stays. A `Type=String` attribute with no
-  value for the record leaves no field, as above. `annotate_vcf` logs one
-  warning for each attribute that loses a computed value.
+  alternative allele. A `Flag`, or a field with `Number=0`, a negative
+  `Number` or a `Number` over 256, leaves the record. The old value never
+  stays. A `Type=String` attribute with no value for the record leaves no
+  field, as above. `annotate_vcf` logs one warning for each attribute that
+  loses a computed value.
 - `mini_pipeline` has one annotator, `position_score: mini_positionscore_bw`,
   which adds the `pos_bw_0` attribute.
 
