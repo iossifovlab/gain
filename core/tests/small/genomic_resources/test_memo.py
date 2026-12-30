@@ -28,6 +28,23 @@ class Key:
     """A memo key that a weak reference can point at."""
 
 
+class CollidingKey:
+    """A memo key that counts its comparisons with other keys.
+
+    All the keys have one hash, so a mapping that holds one of them
+    compares it with each other key that a caller looks up.
+    """
+
+    comparisons = 0
+
+    def __hash__(self) -> int:
+        return 0
+
+    def __eq__(self, other: object) -> bool:
+        CollidingKey.comparisons += 1
+        return self is other
+
+
 def test_config_memo_key_accepts_a_config_json_cannot_spell() -> None:
     """A bare date and an int key next to a str key still give a key.
 
@@ -202,6 +219,8 @@ def race_on_one_key[K: Hashable](
     def call(name: str, build: Callable[[], Built]) -> None:
         try:
             outcomes[name] = memo.get_or_build(key, build)
+        # The tests also raise KeyboardInterrupt. An exception that leaves
+        # the thread does not reach the test, so the thread returns it.
         except BaseException as error:  # ruff: ignore[blind-except]
             outcomes[name] = error
 
@@ -289,18 +308,20 @@ def test_a_caller_waits_for_the_build_that_follows_a_failed_build(
 def test_a_held_exception_keeps_no_record_of_its_build(
     memo_type: type[Memo],
 ) -> None:
-    """The test reads a private mapping: no public call shows the record."""
-    memo: Memo[str, Built] = memo_type()
+    """A record left behind is compared with the key of the next call."""
+    memo: Memo[CollidingKey, Built] = memo_type()
 
     def failing_build() -> Built:
         raise RuntimeError("build failed")
 
     with no_cyclic_gc():
         with pytest.raises(RuntimeError, match="build failed") as held:
-            memo.get_or_build("key", failing_build)
+            memo.get_or_build(CollidingKey(), failing_build)
+        comparisons_before = CollidingKey.comparisons
+        memo.get_or_build(CollidingKey(), Built)
 
         assert held.value.__traceback__ is not None
-        assert len(memo._build_locks) == 0
+        assert CollidingKey.comparisons == comparisons_before
 
 
 def test_discard_drops_only_the_keys_the_predicate_accepts() -> None:
