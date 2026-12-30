@@ -246,6 +246,63 @@ def test_a_caller_that_waited_for_a_failed_build_builds_itself(
     assert events == ["first build ends", "second build starts"]
 
 
+@pytest.mark.parametrize("memo_type", [Memo, WeakMemo])
+def test_a_caller_waits_for_the_build_that_follows_a_failed_build(
+    memo_type: type[Memo],
+) -> None:
+    """A third caller arrives while the second caller runs its own build."""
+    memo: Memo[str, Built] = memo_type()
+    built = Built()
+    third_builds: list[Built] = []
+    third_results: list[Built] = []
+    third_caller_entering = threading.Event()
+
+    def failing_build() -> Built:
+        raise RuntimeError("build failed")
+
+    def third_build() -> Built:
+        third_builds.append(Built())
+        return third_builds[-1]
+
+    def third_call() -> None:
+        third_caller_entering.set()
+        third_results.append(memo.get_or_build("key", third_build))
+
+    third = threading.Thread(target=third_call, daemon=True)
+
+    def second_build() -> Built:
+        third.start()
+        third_caller_entering.wait(timeout=5.0)
+        time.sleep(0.2)
+        return built
+
+    outcomes = race_on_one_key(memo, "key", failing_build, second_build)
+    third.join(timeout=5.0)
+
+    assert isinstance(outcomes["first"], RuntimeError)
+    assert outcomes["second"] is built
+    assert third_builds == []
+    assert third_results == [built]
+
+
+@pytest.mark.parametrize("memo_type", [Memo, WeakMemo])
+def test_a_held_exception_keeps_no_record_of_its_build(
+    memo_type: type[Memo],
+) -> None:
+    """The test reads a private mapping: no public call shows the record."""
+    memo: Memo[str, Built] = memo_type()
+
+    def failing_build() -> Built:
+        raise RuntimeError("build failed")
+
+    with no_cyclic_gc():
+        with pytest.raises(RuntimeError, match="build failed") as held:
+            memo.get_or_build("key", failing_build)
+
+        assert held.value.__traceback__ is not None
+        assert len(memo._build_locks) == 0
+
+
 def test_discard_drops_only_the_keys_the_predicate_accepts() -> None:
     memo: Memo[str, str] = Memo()
     built: list[str] = []
