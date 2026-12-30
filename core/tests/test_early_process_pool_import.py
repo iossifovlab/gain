@@ -1,4 +1,3 @@
-# pylint: disable=W0621,C0114,C0116,W0212,W0613
 """Guard the early import of ``concurrent.futures.process`` (#2743).
 
 ``pytest.ini`` loads the module as an early plugin, so that coverage does not
