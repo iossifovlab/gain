@@ -1,3 +1,4 @@
+# The name of each test says what it checks, so a docstring would repeat it.
 # pylint: disable=C0116
 """``settings_e2e`` hashes passwords fast; the production settings do not.
 
@@ -17,7 +18,8 @@ from pytest_django.fixtures import SettingsWrapper
 
 from web_annotation import settings_daphne, settings_e2e, settings_gunicorn
 
-PASSWORD = "correct horse"  # ruff: ignore[hardcoded-password-string]
+# ruff: ignore[hardcoded-password-string] -- a made-up value, no real account
+PASSWORD = "correct horse"
 
 
 def use_hashers_of(module: ModuleType, settings: SettingsWrapper) -> None:
