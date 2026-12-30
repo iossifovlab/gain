@@ -4,15 +4,17 @@
 ``config_memo_key`` is the one spelling of "config -> memo key": both
 ``GenomicResource.get_memo_key()`` and the two ``build_*_from_file``
 factories use it (gain#938). ``Memo`` owns the check -> build -> store
-sequence and the lock around it for all six memos. ``WeakMemo`` is the
-variant that lets go of an object with its last user (gain#2655).
+sequence for all six memos, and makes a call wait only for a build of its
+own key (gain#2832). ``WeakMemo`` is the variant that lets go of an object
+with its last user (gain#2655).
 """
 import contextlib
 import datetime
 import gc
 import threading
 import time
-from collections.abc import Callable, Iterator
+import weakref
+from collections.abc import Callable, Hashable, Iterator
 
 import pytest
 from gain.genomic_resources.memo import Memo, WeakMemo, config_memo_key
@@ -20,6 +22,27 @@ from gain.genomic_resources.memo import Memo, WeakMemo, config_memo_key
 
 class Built:
     """An object that a weak reference can point at."""
+
+
+class Key:
+    """A memo key that a weak reference can point at."""
+
+
+class CollidingKey:
+    """A memo key that counts its comparisons with other keys.
+
+    All the keys have one hash, so a mapping that holds one of them
+    compares it with each other key that a caller looks up.
+    """
+
+    comparisons = 0
+
+    def __hash__(self) -> int:
+        return 0
+
+    def __eq__(self, other: object) -> bool:
+        CollidingKey.comparisons += 1
+        return self is other
 
 
 def test_config_memo_key_accepts_a_config_json_cannot_spell() -> None:
@@ -50,11 +73,11 @@ def test_config_memo_key_ignores_the_order_keys_were_written_in() -> None:
 def test_two_threads_racing_on_one_key_build_once(
     memo_type: type[Memo],
 ) -> None:
-    """The build runs under the memo's lock, so a racer waits for it.
+    """A caller waits for a running build of its own key.
 
     The first build does not return until the second thread is calling
-    into the memo, and then lingers a little; were the build outside the
-    lock, the second thread would start a build of its own meanwhile.
+    into the memo, and then lingers a little; if the second caller did
+    not wait, it would start a build of its own meanwhile.
     """
     memo: Memo[str, Built] = memo_type()
     builds: list[Built] = []
@@ -91,6 +114,68 @@ def test_two_threads_racing_on_one_key_build_once(
     assert results[0] is results[1] is builds[0]
 
 
+@contextlib.contextmanager
+def open_build(memo: Memo[str, Built], key: str) -> Iterator[None]:
+    """Hold a build of ``key`` open on another thread for the block."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def build() -> Built:
+        started.set()
+        release.wait(timeout=10.0)
+        return Built()
+
+    builder = threading.Thread(
+        target=memo.get_or_build, args=(key, build), daemon=True)
+    builder.start()
+    try:
+        assert started.wait(timeout=5.0)
+        yield
+        assert builder.is_alive(), "the build ended inside the block"
+    finally:
+        release.set()
+        builder.join(timeout=5.0)
+
+
+def get_on_a_thread(
+    memo: Memo[str, Built], key: str, build: Callable[[], Built],
+) -> list[Built]:
+    """Return the object of ``key``, or nothing when the call waits."""
+    results: list[Built] = []
+    caller = threading.Thread(
+        target=lambda: results.append(memo.get_or_build(key, build)),
+        daemon=True)
+    caller.start()
+    caller.join(timeout=2.0)
+    return list(results)
+
+
+@pytest.mark.parametrize("memo_type", [Memo, WeakMemo])
+def test_a_stored_object_does_not_wait_for_the_build_of_another_key(
+    memo_type: type[Memo],
+) -> None:
+    memo: Memo[str, Built] = memo_type()
+    stored = memo.get_or_build("stored", Built)
+
+    with open_build(memo, "slow"):
+        results = get_on_a_thread(memo, "stored", Built)
+
+        assert results == [stored]
+
+
+@pytest.mark.parametrize("memo_type", [Memo, WeakMemo])
+def test_builds_of_different_keys_do_not_wait_for_each_other(
+    memo_type: type[Memo],
+) -> None:
+    memo: Memo[str, Built] = memo_type()
+    built = Built()
+
+    with open_build(memo, "slow"):
+        results = get_on_a_thread(memo, "quick", lambda: built)
+
+        assert results == [built]
+
+
 @pytest.mark.parametrize("memo_type", [Memo, WeakMemo])
 def test_a_builder_that_raises_stores_nothing_and_a_retry_builds(
     memo_type: type[Memo],
@@ -106,6 +191,137 @@ def test_a_builder_that_raises_stores_nothing_and_a_retry_builds(
 
     assert len(memo) == 0
     assert memo.get_or_build("key", lambda: built) is built
+
+
+def race_on_one_key[K: Hashable](
+    memo: Memo[K, Built],
+    key: K,
+    first_build: Callable[[], Built],
+    second_build: Callable[[], Built],
+) -> dict[str, Built | BaseException]:
+    """Return what the ``first`` and the ``second`` caller of ``key`` get.
+
+    The first build stays open until the second caller enters the memo, and
+    then for a short time more. Each thread catches its own exception. The
+    traceback of an exception holds the returned dict, so a test that
+    counts references empties the dict and does not only drop it.
+    """
+    outcomes: dict[str, Built | BaseException] = {}
+    first_build_started = threading.Event()
+    second_caller_entering = threading.Event()
+
+    def held_first_build() -> Built:
+        first_build_started.set()
+        second_caller_entering.wait(timeout=5.0)
+        time.sleep(0.2)
+        return first_build()
+
+    def call(name: str, build: Callable[[], Built]) -> None:
+        try:
+            outcomes[name] = memo.get_or_build(key, build)
+        # The tests also raise KeyboardInterrupt. An exception that leaves
+        # the thread does not reach the test, so the thread returns it.
+        except BaseException as error:  # ruff: ignore[blind-except]
+            outcomes[name] = error
+
+    def second_call() -> None:
+        second_caller_entering.set()
+        call("second", second_build)
+
+    first = threading.Thread(
+        target=call, args=("first", held_first_build), daemon=True)
+    second = threading.Thread(target=second_call, daemon=True)
+    first.start()
+    assert first_build_started.wait(timeout=5.0)
+    second.start()
+    first.join(timeout=5.0)
+    second.join(timeout=5.0)
+    assert not first.is_alive()
+    assert not second.is_alive()
+    return outcomes
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt])
+@pytest.mark.parametrize("memo_type", [Memo, WeakMemo])
+def test_a_caller_that_waited_for_a_failed_build_builds_itself(
+    memo_type: type[Memo], error_type: type[BaseException],
+) -> None:
+    memo: Memo[str, Built] = memo_type()
+    built = Built()
+    events: list[str] = []
+
+    def failing_build() -> Built:
+        events.append("first build ends")
+        raise error_type("build failed")
+
+    def second_build() -> Built:
+        events.append("second build starts")
+        return built
+
+    outcomes = race_on_one_key(memo, "key", failing_build, second_build)
+
+    assert isinstance(outcomes["first"], error_type)
+    assert outcomes["second"] is built
+    assert events == ["first build ends", "second build starts"]
+
+
+@pytest.mark.parametrize("memo_type", [Memo, WeakMemo])
+def test_a_caller_waits_for_the_build_that_follows_a_failed_build(
+    memo_type: type[Memo],
+) -> None:
+    """A third caller arrives while the second caller runs its own build."""
+    memo: Memo[str, Built] = memo_type()
+    built = Built()
+    third_builds: list[Built] = []
+    third_results: list[Built] = []
+    third_caller_entering = threading.Event()
+
+    def failing_build() -> Built:
+        raise RuntimeError("build failed")
+
+    def third_build() -> Built:
+        third_builds.append(Built())
+        return third_builds[-1]
+
+    def third_call() -> None:
+        third_caller_entering.set()
+        third_results.append(memo.get_or_build("key", third_build))
+
+    third = threading.Thread(target=third_call, daemon=True)
+
+    def second_build() -> Built:
+        third.start()
+        third_caller_entering.wait(timeout=5.0)
+        time.sleep(0.2)
+        return built
+
+    outcomes = race_on_one_key(memo, "key", failing_build, second_build)
+    third.join(timeout=5.0)
+
+    assert isinstance(outcomes["first"], RuntimeError)
+    assert outcomes["second"] is built
+    assert third_builds == []
+    assert third_results == [built]
+
+
+@pytest.mark.parametrize("memo_type", [Memo, WeakMemo])
+def test_a_held_exception_keeps_no_record_of_its_build(
+    memo_type: type[Memo],
+) -> None:
+    """A record left behind is compared with the key of the next call."""
+    memo: Memo[CollidingKey, Built] = memo_type()
+
+    def failing_build() -> Built:
+        raise RuntimeError("build failed")
+
+    with no_cyclic_gc():
+        with pytest.raises(RuntimeError, match="build failed") as held:
+            memo.get_or_build(CollidingKey(), failing_build)
+        comparisons_before = CollidingKey.comparisons
+        memo.get_or_build(CollidingKey(), Built)
+
+        assert held.value.__traceback__ is not None
+        assert CollidingKey.comparisons == comparisons_before
 
 
 def test_discard_drops_only_the_keys_the_predicate_accepts() -> None:
@@ -212,7 +428,7 @@ def test_a_discard_survives_an_entry_that_goes_while_it_walks() -> None:
 
 
 def test_a_builder_may_drop_the_last_reference_to_another_object() -> None:
-    """The object dies on the thread that holds the memo's lock."""
+    """The object dies on the thread that runs a build of the memo."""
     memo: WeakMemo[str, Built] = WeakMemo()
     held = {"old": memo.get_or_build("old", Built)}
 
@@ -231,3 +447,51 @@ def test_a_builder_may_drop_the_last_reference_to_another_object() -> None:
     assert not builder.is_alive()
     assert list(held) == ["new"]
     assert len(memo) == 1
+
+
+def test_a_weak_memo_releases_an_object_that_a_second_caller_waited_for(
+) -> None:
+    memo: WeakMemo[Key, Built] = WeakMemo()
+    builds: list[str] = []
+
+    def build() -> Built:
+        builds.append("build")
+        return Built()
+
+    with no_cyclic_gc():
+        key = Key()
+        outcomes = race_on_one_key(memo, key, build, build)
+        built = outcomes["first"]
+        shared = outcomes["second"] is built
+        key_ref, built_ref = weakref.ref(key), weakref.ref(built)
+        del key, built
+        outcomes.clear()
+
+        assert builds == ["build"]
+        assert shared
+        assert built_ref() is None
+        assert key_ref() is None
+        assert len(memo) == 0
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt])
+@pytest.mark.parametrize("memo_type", [Memo, WeakMemo])
+def test_a_memo_releases_the_key_of_failed_builds(
+    memo_type: type[Memo], error_type: type[BaseException],
+) -> None:
+    memo: Memo[Key, Built] = memo_type()
+
+    def failing_build() -> Built:
+        raise error_type("build failed")
+
+    with no_cyclic_gc():
+        key = Key()
+        outcomes = race_on_one_key(memo, key, failing_build, failing_build)
+        failures = [type(outcome) for outcome in outcomes.values()]
+        key_ref = weakref.ref(key)
+        del key
+        outcomes.clear()
+
+        assert failures == [error_type, error_type]
+        assert key_ref() is None
+        assert len(memo) == 0

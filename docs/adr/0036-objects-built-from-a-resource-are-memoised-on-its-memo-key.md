@@ -12,6 +12,8 @@ resource-keyed caches that deliberately do not follow this rule);
 liftover chains and gene models);
 [gain#2808](https://github.com/iossifovlab/gain/issues/2808) (the
 reference cycles that kept a closed pipeline);
+[gain#2832](https://github.com/iossifovlab/gain/issues/2832) (a call waits only
+for a build of its own key);
 [ADR 0006](0006-resource-value-identity.md)
 
 ## Context
@@ -59,15 +61,38 @@ same function `get_memo_key()` uses, so there is one spelling of "config → mem
 key" for both. It lives in `gain.genomic_resources.memo`, beside the private
 canonicalisation it wraps.
 
-**The check → build → store sequence and its lock exist once**, in
+**The check → build → store sequence and its locks exist once**, in
 `gain.genomic_resources.memo.Memo`. All six memos are `Memo` instances, three of
-them of its subclass `WeakMemo`. The build runs under the memo's lock, so two
-callers racing on one key build it once and receive the same object; a hit
-returns the stored object itself (`is`). A `WeakMemo` makes that promise only
-while the program holds the object.
-Each memo now owns its own lock — the resource and file memos of one module no
-longer share one — which serialises less and changes nothing observable, since
-no builder calls back into either memo.
+them of its subclass `WeakMemo`. A call waits only for a running build of its own
+key (see "Which callers wait for a build"), so two callers racing on one key
+build it once and receive the same object; a hit returns the stored object
+itself (`is`). A `WeakMemo` makes that promise only while the program holds the
+object. Each memo owns its own locks: the resource and file memos of one module
+share none.
+
+### Which callers wait for a build
+
+**Amended in gain#2832.** Before, the build ran under the one lock of the memo,
+so a call for a stored object waited for the build of any other object. The wait
+was long for gene scores, because the constructor of `GeneScore` reads the whole
+data file. The rule is now:
+
+- A call for a stored object does not wait for a build.
+- Builds of different keys do not wait for each other. The memo sets no limit on
+  parallel builds. The memo of gene scores keeps every object, so a limit would
+  lower only the temporary memory of the reads.
+- A call for a key that another call builds waits for that build, and then
+  returns its object.
+- When a build raises, only its own caller gets the exception. A caller that
+  waited then builds the object itself, because a failed read can succeed on the
+  next call.
+
+Each running build holds a lock of its key. The lock of the memo guards only the
+mappings, and no build runs under it. The memo refers to the lock of a key
+weakly, and only the calls for that key hold it. The entry, and its reference to
+the key, thus go with the last call. A strong record of running builds would need
+a cleanup on every exit path, and a missed one would keep a key or an exception
+alive.
 
 ### Weak references for liftover chains and gene models
 
@@ -142,7 +167,8 @@ The alternatives, and why each lost:
   from 3 to 47 s.
 
 The removal of a dead entry does not take the memo's lock. An object can die on
-the thread that holds the lock, and the lock is not reentrant.
+the thread that holds the lock, for example inside the predicate of `discard`,
+and the lock is not reentrant.
 
 ### Two deliberate exceptions
 
@@ -181,9 +207,12 @@ watching a test go red.
 - There is one place to change how resource-built objects are cached, and one
   function to change how a config spells into a key. A change to
   `config_memo_key` now moves the keys of all six memos at once.
-- A builder passed to `Memo.get_or_build` must not call back into the same memo:
-  the lock is not reentrant, exactly as the hand-written blocks were not.
+- A builder passed to `Memo.get_or_build` must not call back into the same memo.
+  A call for the key that it builds waits for itself, because the lock of a key is
+  not reentrant. Two builders that ask for the keys of each other wait for each
+  other.
 - A builder that raises stores nothing, as before.
+- Parallel first builds of different objects each use memory at the same time.
 - The gene score and gene set memos never evict. A long-lived process that builds
   from many distinct resources or files holds every result.
 - A caller that drops a chain or gene models and builds them again pays for a
