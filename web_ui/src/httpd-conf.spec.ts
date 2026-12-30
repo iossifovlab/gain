@@ -764,3 +764,19 @@ describe('web_ui/httpd.conf compression', () => {
     expect(lines).toContain('DeflateAlterETag NoChange');
   });
 });
+
+describe('web_ui/httpd.conf reverse proxy', () => {
+  it('opens a new daphne connection for each /api/ request', () => {
+    // Daphne closes an idle connection after 60s. A request that Apache
+    // sends on a reused connection at that moment gets a false 502
+    // (iossifovlab/gain#2828).
+    const apiProxies = confText
+      .replace(/\\\r?\n/g, ' ')
+      .split('\n')
+      .map((line) => tokenize(line.trim()))
+      .filter((tokens) => tokens[0]?.toLowerCase() === 'proxypass' && tokens[1] === '/api/');
+
+    expect(apiProxies).toHaveLength(1);
+    expect(apiProxies[0].slice(3)).toContain('disablereuse=On');
+  });
+});
