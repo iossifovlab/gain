@@ -3004,6 +3004,22 @@ def test_annotate_vcf_writes_missing_values_for_a_number_at_the_limit(
 
 
 @pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_has_no_limit_of_missing_values_for_number_r(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=[0.5] * 256)
+    alts = ",".join("T" * length for length in range(1, 257))
+
+    out_file = _annotate_records(
+        pipeline, tmp_path, ["a,Number=R,Type=Float"],
+        [(alts, ".")], batch_size)
+
+    assert _info_columns(out_file) == ["a=" + ",".join(["."] * 257)]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
 @pytest.mark.parametrize(
     ("values", "expected", "n_rejected", "n_lost"), [
         ([0.5, 0.5], ["a=."], 1, 0),
