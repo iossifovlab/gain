@@ -145,7 +145,12 @@ test.describe('Add resource to pipeline tests', () => {
     await expect(resourceModal.nextButton).toBeEnabled();
     await resourceModal.next();
 
-    // // attribute step
+    // attribute step: the first summary checks below also match the previous
+    // step, so wait for the step itself
+    await utils.waitForSuccessOrError(
+      page, '#attribute-form', '.mat-horizontal-stepper-content-current .error-message',
+      { description: 'the step "Configure attributes"' }
+    );
     await expect(summary.locator('.resource-type-display-text').nth(0))
       .toHaveText('resource type gene_score');
     await expect(summary.locator('.resource-type-display-text').nth(1))

@@ -201,12 +201,15 @@ export async function registerUser(page: Page, email: string, password: string):
   await page.locator('#email').pressSequentially(email);
   await page.locator('#password').pressSequentially(password);
 
+  // Accept any status and assert it below: a filter on 200 would turn an error
+  // answer into a wait of the full budget that never names the status.
   const registerResponse = page.waitForResponse(
-    resp => resp.url().includes('/api/register') && resp.status() === 200
+    resp => resp.url().includes('/api/register') && resp.request().method() === 'POST',
+    { timeout: LONG_WAIT_TIMEOUT }
   );
   await page.getByRole('button', { name: 'Create' }).click();
 
-  await registerResponse;
+  expect((await registerResponse).status()).toBe(200);
 
   const href = await getLinkInEmail(page, email, 'GAIn: Registration validation');
   await page.goto(href, {waitUntil: 'load'});
