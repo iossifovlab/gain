@@ -2093,7 +2093,17 @@ def _write_infos(
     alts: str,
     infos: list[str],
 ) -> pathlib.Path:
-    """Write a VCF with one record for each info, at 1:15, 1:16 and so on.
+    """Write a VCF with one record for each info, at 1:15, 1:16 and so on."""
+    return _write_records(
+        tmp_path, declarations, [(alts, info) for info in infos])
+
+
+def _write_records(
+    tmp_path: pathlib.Path,
+    declarations: list[str],
+    records: list[tuple[str, str]],
+) -> pathlib.Path:
+    """Write a VCF with one record for each ``(alts, info)``, from 1:15 on.
 
     The file is in Latin-1, so a non-ASCII info is not valid UTF-8.
     """
@@ -2104,7 +2114,7 @@ def _write_infos(
         "##contig=<ID=1>",
         "#CHROM POS ID REF ALT QUAL FILTER INFO",
         *(f"1 {pos} . C {alts} . . {info}"
-          for pos, info in enumerate(infos, start=15)),
+          for pos, (alts, info) in enumerate(records, start=15)),
     ]))
     in_file.write_text(in_file.read_text("utf8"), "latin-1")
     return in_file
@@ -2644,3 +2654,427 @@ def test_annotate_vcf_keeps_a_field_that_is_not_utf8(
         for line in out_file.read_bytes().splitlines()[-2:]]
     assert info == [b"a=" + value + b";b=0.5"] * 2
     assert len(_unreadable_warnings(caplog)) == 1
+
+
+def _annotate_records(
+    pipeline: AnnotationPipeline,
+    tmp_path: pathlib.Path,
+    declarations: list[str],
+    records: list[tuple[str, str]],
+    batch_size: int,
+) -> pathlib.Path:
+    """Annotate one record for each ``(alts, info)``, from 1:15 on."""
+    in_file = _write_records(tmp_path, declarations, records)
+    out_file = tmp_path / "out.vcf"
+    annotate_vcf(
+        str(in_file), pipeline, str(out_file),
+        _build_annotate_vcf_args(batch_size=batch_size))
+    return out_file
+
+
+def _info_declarations(vcf_path: pathlib.Path, field: str) -> list[str]:
+    """Return the raw ``##INFO`` lines of the field."""
+    return [
+        line for line in vcf_path.read_text("latin-1").splitlines()
+        if line.startswith(f"##INFO=<ID={field},")]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize(("number", "info_type", "alts", "old", "expected"), [
+    ("1", "Float", "T,A", "a=7", "a=."),
+    ("1", "Integer", "T,A", "a=7", "a=."),
+    ("1", "String", "T,A", "a=7", "a=."),
+    ("2", "Float", "T", "a=7,8", "a=.,."),
+    ("2", "Integer", "T", "a=7,8", "a=.,."),
+    ("2", "String", "T", "a=7,8", "a=.,."),
+    ("R", "Float", "T", "a=7,8", "a=.,."),
+    ("R", "Integer", "T", "a=7,8", "a=.,."),
+    ("R", "String", "T", "a=7,8", "a=.,."),
+    ("R", "Float", "T,A", "a=7,8,9", "a=.,.,."),
+    ("R", "Integer", "T,A", "a=7,8,9", "a=.,.,."),
+    ("R", "String", "T,A", "a=7,8,9", "a=.,.,."),
+])
+def test_annotate_vcf_writes_missing_values_when_the_count_does_not_fit(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    number: str,
+    info_type: str,
+    alts: str,
+    old: str,
+    expected: str,
+    batch_size: int,
+) -> None:
+    pipeline = build_annotation_pipeline(
+        [_score_annotator("a")], single_score_grr, work_dir=tmp_path)
+
+    out_file = _annotate_records(
+        pipeline, tmp_path, [f"a,Number={number},Type={info_type}"],
+        [(alts, old)], batch_size)
+
+    assert _info_columns(out_file) == [expected]
+    assert _info_declarations(out_file, "a") == [
+        f'##INFO=<ID=a,Number={number},Type={info_type},Description="Input">']
+    with pysam.VariantFile(str(out_file)) as vcf_file:
+        assert ["a" in rec.info for rec in vcf_file.fetch()] == [True]
+
+
+class _ValuesAnnotator(AnnotatorBase):
+    """Give each attribute its listed values, one for each allele in turn."""
+
+    def __init__(
+        self, work_dir: pathlib.Path, values: dict[str, list[Any]],
+    ) -> None:
+        self._names = tuple(values)
+        self._rows = zip(*values.values(), strict=True)
+        super().__init__(None, AnnotatorInfo(
+            "values_annotator", attributes=[],
+            parameters={"work_dir": str(work_dir)}))
+
+    def get_attribute_specs(self) -> dict[str, AttributeSpec]:
+        return {
+            name: AttributeSpec(
+                source=name, value_type="object", description="Listed values")
+            for name in self._names
+        }
+
+    def _do_annotate(
+        self, annotatable: Annotatable | None, context: dict[str, Any],
+    ) -> AnnotatedValues:
+        return AnnotatedValues(
+            zip(self._names, next(self._rows), strict=True))
+
+
+def _values_pipeline(
+    grr: GenomicResourceRepo, tmp_path: pathlib.Path, **values: list[Any],
+) -> AnnotationPipeline:
+    """A pipeline that gives each attribute one listed value per allele."""
+    pipeline = build_annotation_pipeline([], grr, work_dir=tmp_path)
+    pipeline.add_annotator(_ValuesAnnotator(tmp_path, values))
+    return pipeline
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize("number", ["0", "1"])
+@pytest.mark.parametrize(("alts", "values", "expected"), [
+    ("T", [1], "a"),
+    ("T", [True], "a"),
+    ("T", [0], "."),
+    ("T", [False], "."),
+    ("T", [None], "."),
+    ("T", [0.5], "."),
+    ("T", ["yes"], "."),
+    ("T,A", [0.5, 0.5], "."),
+    ("T,A", [1, 1], "."),
+    ("T,A", [0, 0], "."),
+])
+def test_annotate_vcf_writes_a_flag_only_for_one_true_value(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    number: str,
+    alts: str,
+    values: list[Any],
+    expected: str,
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=values)
+
+    out_file = _annotate_records(
+        pipeline, tmp_path, [f"a,Number={number},Type=Flag"],
+        [(alts, "a")], batch_size)
+
+    assert _info_columns(out_file) == [expected]
+    with pysam.VariantFile(str(out_file)) as vcf_file:
+        assert len(list(vcf_file.fetch())) == 1
+        assert vcf_file.header.info["a"].type == "Flag"
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_keeps_the_declaration_of_a_flag_that_does_not_fit(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    pipeline = build_annotation_pipeline(
+        [_score_annotator("a")], single_score_grr, work_dir=tmp_path)
+
+    out_file = _annotate_records(
+        pipeline, tmp_path, ["a,Number=0,Type=Flag"],
+        [("T", "a"), ("T,A", "a")], batch_size)
+
+    assert _info_declarations(out_file, "a") == [
+        '##INFO=<ID=a,Number=0,Type=Flag,Description="Input">']
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize("info_type", ["Float", "Integer", "String"])
+@pytest.mark.parametrize("old", ["a=7", "a"])
+def test_annotate_vcf_leaves_no_field_for_a_number_0_declaration(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    info_type: str,
+    old: str,
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=[5, 5, 5])
+
+    out_file = _annotate_records(
+        pipeline, tmp_path, [f"a,Number=0,Type={info_type}"],
+        [("T", old), ("T,A", old)], batch_size)
+
+    assert _info_columns(out_file) == [".", "."]
+
+
+def _warnings_about(
+    caplog: pytest.LogCaptureFixture, field: str,
+) -> list[str]:
+    """Return each warning of ``annotate_vcf`` about the attribute."""
+    return [
+        rec.getMessage() for rec in caplog.records
+        if rec.name == "annotate_vcf"
+        and rec.levelname == "WARNING"
+        and f"attribute {field} " in rec.getMessage()]
+
+
+def _lost_warnings(
+    caplog: pytest.LogCaptureFixture, field: str = "a",
+) -> list[str]:
+    """Return the warnings about values that do not fit the declaration."""
+    return [
+        message for message in _warnings_about(caplog, field)
+        if "the values are lost" in message]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize(("declaration", "alts", "values", "expected"), [
+    ("Number=1,Type=Float", "T,A", [0.5, 0.25], "Number=1, Type=Float"),
+    ("Number=1,Type=Integer", "T,A", [5, 6], "Number=1, Type=Integer"),
+    ("Number=2,Type=String", "T", ["x"], "Number=2, Type=String"),
+    ("Number=R,Type=Float", "T", [0.5], "Number=R, Type=Float"),
+    ("Number=1,Type=Float", "T,A", [0.0, 0.0], "Number=1, Type=Float"),
+    # One of the values is missing, but the other one is lost.
+    ("Number=1,Type=Float", "T,A", [None, 0.5], "Number=1, Type=Float"),
+    ("Number=1,Type=String", "T,A", ["x", None], "Number=1, Type=String"),
+    ("Number=0,Type=Float", "T", [0.5], "Number=0, Type=Float"),
+    ("Number=0,Type=Flag", "T", [0.5], "Number=0, Type=Flag"),
+    ("Number=0,Type=Flag", "T,A", [1, 0], "Number=0, Type=Flag"),
+    ("Number=1,Type=Flag", "T", [0.5], "Type=Flag"),
+    ("Number=1,Type=Flag", "T,A", [1, 1], "Type=Flag"),
+])
+def test_annotate_vcf_warns_once_about_an_attribute_that_loses_its_values(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    declaration: str,
+    alts: str,
+    values: list[Any],
+    expected: str,
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=values * 2)
+
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        _annotate_records(
+            pipeline, tmp_path, [f"a,{declaration}"],
+            [(alts, "."), (alts, ".")], batch_size)
+
+    warnings = _warnings_about(caplog, "a")
+    assert len(warnings) == 1
+    assert expected in warnings[0]
+    assert "the values are lost" in warnings[0]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_warns_about_each_attribute_that_loses_its_values(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=[0.5], b=[5])
+
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        out_file = _annotate_records(
+            pipeline, tmp_path,
+            ["a,Number=R,Type=Float", "b,Number=2,Type=Integer"],
+            [("T", ".")], batch_size)
+
+    assert _info_columns(out_file) == ["a=.,.;b=.,."]
+    assert len(_lost_warnings(caplog, "a")) == 1
+    assert len(_lost_warnings(caplog, "b")) == 1
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize(
+    ("declaration", "alts", "values", "old", "expected"), [
+        ("Number=1,Type=Float", "T,A", [None, None], "a=7", "a=."),
+        ("Number=R,Type=Float", "T", [None], "a=7,8", "a=.,."),
+        ("Number=1,Type=String", "T,A", [None, None], "a=x", "."),
+        ("Number=R,Type=String", "T", [None], "a=x,y", "."),
+        ("Number=0,Type=Float", "T", [None], "a=7", "."),
+        ("Number=0,Type=Flag", "T,A", [0, None], "a", "."),
+        ("Number=0,Type=Flag", "T,A", [False, ""], "a", "."),
+        ("Number=0,Type=Flag", "T", [""], "a", "."),
+        ("Number=1,Type=Flag", "T,A", [0, 0], "a", "."),
+    ])
+def test_annotate_vcf_does_not_warn_when_no_computed_value_is_lost(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    declaration: str,
+    alts: str,
+    values: list[Any],
+    old: str,
+    expected: str,
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=values)
+
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        out_file = _annotate_records(
+            pipeline, tmp_path, [f"a,{declaration}"],
+            [(alts, old)], batch_size)
+
+    assert _info_columns(out_file) == [expected]
+    assert _warnings_about(caplog, "a") == []
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize(("number", "values", "alts", "expected"), [
+    ("1", [0.5, 0.25, 0.75], ["T", "T,A"], ["a=0.5", "a=."]),
+    ("2", [0.5, 0.25, 0.75], ["T,A", "T"], ["a=0.5,0.25", "a=.,."]),
+])
+def test_annotate_vcf_writes_the_values_of_the_records_that_fit(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    number: str,
+    values: list[Any],
+    alts: list[str],
+    expected: list[str],
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=values)
+
+    out_file = _annotate_records(
+        pipeline, tmp_path, [f"a,Number={number},Type=Float"],
+        [(alt, "a=" + ",".join(["7"] * int(number))) for alt in alts],
+        batch_size)
+
+    assert _info_columns(out_file) == expected
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize("info_type", ["Float", "Integer", "String"])
+# htslib reads the negative ``Number`` of an old VCF as 1048575.
+@pytest.mark.parametrize("number", ["-1", "1048575", "257"])
+def test_annotate_vcf_leaves_no_field_when_number_is_over_the_limit(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    number: str,
+    info_type: str,
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=[5, 6, None])
+
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        out_file = _annotate_records(
+            pipeline, tmp_path, [f"a,Number={number},Type={info_type}"],
+            [("T,A", "a=7"), ("T", "a=7")], batch_size)
+
+    # Compare the size first: a failed comparison of the columns would
+    # print millions of characters.
+    assert out_file.stat().st_size < 10_000
+    assert _info_columns(out_file) == [".", "."]
+    assert len(_lost_warnings(caplog)) == 1
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_writes_missing_values_for_a_number_at_the_limit(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=[0.5])
+
+    out_file = _annotate_records(
+        pipeline, tmp_path, ["a,Number=256,Type=Float"],
+        [("T", ".")], batch_size)
+
+    assert _info_columns(out_file) == ["a=" + ",".join(["."] * 256)]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+def test_annotate_vcf_has_no_limit_of_missing_values_for_number_r(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=[0.5] * 256)
+    alts = ",".join("T" * length for length in range(1, 257))
+
+    out_file = _annotate_records(
+        pipeline, tmp_path, ["a,Number=R,Type=Float"],
+        [(alts, ".")], batch_size)
+
+    assert _info_columns(out_file) == ["a=" + ",".join(["."] * 257)]
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize(
+    ("values", "expected", "n_rejected", "n_lost"), [
+        ([0.5, 0.5], ["a=."], 1, 0),
+        ([0.5, 0.5, 5, 6], ["a=.", "a=."], 1, 1),
+        ([0.5, 5], ["a=."], 1, 1),
+    ])
+def test_annotate_vcf_reports_a_type_misfit_apart_from_a_count_misfit(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    values: list[Any],
+    expected: list[str],
+    n_rejected: int,
+    n_lost: int,
+    batch_size: int,
+) -> None:
+    pipeline = _values_pipeline(single_score_grr, tmp_path, a=values)
+
+    with caplog.at_level("WARNING", logger="annotate_vcf"):
+        out_file = _annotate_records(
+            pipeline, tmp_path, ["a,Number=1,Type=Integer"],
+            [("T,A", "a=7")] * len(expected), batch_size)
+
+    assert _info_columns(out_file) == expected
+    rejected = [
+        message for message in _warnings_about(caplog, "a")
+        if "is declared as Integer" in message]
+    assert len(rejected) == n_rejected
+    assert len(_lost_warnings(caplog)) == n_lost
+    assert len(_warnings_about(caplog, "a")) == n_rejected + n_lost
+
+
+@pytest.mark.parametrize("batch_size", [0, 2])
+@pytest.mark.parametrize("full_reannotation", [False, True])
+@pytest.mark.parametrize(("alts", "old", "expected"), [
+    ("T", "a=7,8", "a=.,."),
+    ("T,A", "a=7,8,9", "a=.,.,."),
+])
+def test_annotate_vcf_reannotation_writes_missing_values_for_a_misfit(
+    single_score_grr: GenomicResourceRepo,
+    tmp_path: pathlib.Path,
+    full_reannotation: bool,
+    alts: str,
+    old: str,
+    expected: str,
+    batch_size: int,
+) -> None:
+    pipeline = ReannotationPipeline(
+        build_annotation_pipeline(
+            [_score_annotator("a")], single_score_grr, work_dir=tmp_path),
+        build_annotation_pipeline(
+            [_score_annotator("b")], single_score_grr, work_dir=tmp_path),
+        full_reannotation=full_reannotation)
+
+    out_file = _reannotate_info(
+        pipeline, tmp_path, ["a,Number=R,Type=Float"], alts, old, batch_size)
+
+    assert _info_columns(out_file) == [expected]
