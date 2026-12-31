@@ -16,12 +16,15 @@ Three checks, all printed so the console log carries the evidence
   ``VCS_VERSION`` the recipe stamps on the package -- so a mismatch
   means the solve picked up a different gain-core than the one copied
   from the upstream build.
-- The early pytest plugins ``pytest.ini`` names (``-p tests.dask_guard``,
-  ``-p tests.memory_guard``) resolve under the test bed, with the test
-  bed at ``sys.path[0]`` the way ``python -m pytest`` puts the cwd
-  there. They are module plugins, not distributions, so pytest's own
-  ``plugins:`` header never lists them; this is the only place the log
-  says where they came from.
+- The early pytest plugins from ``tests`` that ``pytest.ini`` names
+  (``-p tests.dask_guard``, ``-p tests.memory_guard``) resolve under the
+  test bed, with the test bed at ``sys.path[0]`` the way
+  ``python -m pytest`` puts the cwd there. ``pytest.ini`` also names
+  early plugins from outside ``tests``, such as the standard library's
+  ``concurrent.futures.process``; this script does not check those. The
+  plugins from ``tests`` are module plugins, not distributions, so
+  pytest's own ``plugins:`` header never lists them; this is the only
+  place the log says where they came from.
 """
 
 import importlib
