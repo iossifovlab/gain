@@ -5,7 +5,8 @@ schema_version: 1
 # `gain-spliceai-annotator-tensorflow` and `gain-spliceai-annotator-torch`
 # hold no files. Each metapackage requires the base package of the same
 # version and its backend runtime, `tensorflow` or `pytorch`, so its name
-# tells a conda user how to get that backend.
+# tells a conda user how to get that backend. The TensorFlow metapackage
+# also requires NumPy below 2.6 (#2839).
 #
 # scripts/conda_env.py compares the run list of the base output with
 # spliceai_annotator/pyproject.toml (core/tests/test_conda_deps.py).
@@ -114,6 +115,12 @@ outputs:
       run:
         - ${{ pin_subpackage("gain-spliceai-annotator", exact=True) }}
         - tensorflow >=2.18
+        # NumPy 2.6 changes the type of `np.issubdtype`, and `import
+        # tensorflow` then fails with an AttributeError (#2839). Remove
+        # this limit when the minimum TensorFlow version above is a
+        # release with the upstream fix. Keep it in step with the
+        # `tensorflow` extra in spliceai_annotator/pyproject.toml.
+        - numpy <2.6
     tests:
       # conda-builder/verify_packages.sh runs the same check in CI, and
       # gain-spliceai-integration annotates one variant with the
