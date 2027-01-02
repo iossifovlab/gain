@@ -44,6 +44,11 @@ dynamic = ["version"]
 # installed, and no Python 3.14 wheels (ADR 0042).
 tensorflow = [
     "tensorflow>=2.18",
+    # NumPy 2.6 changes the type of `np.issubdtype`, and `import tensorflow`
+    # then fails with an AttributeError (#2839). Remove this limit when the
+    # minimum TensorFlow version above is a release with the upstream fix.
+    # Keep it in step with the recipe's own limit.
+    "numpy<2.6",
 ]
 # The PyTorch backend: `pip install gain-spliceai-annotator[torch]`. It
 # runs the committed `.pt` files (ADR 0047). uv takes `torch` from the

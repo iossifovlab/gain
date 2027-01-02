@@ -1689,6 +1689,7 @@ dependencies = [
 
 [package.optional-dependencies]
 tensorflow = [
+    { name = "numpy" },
     { name = "tensorflow" },
 ]
 torch = [
@@ -1719,6 +1720,7 @@ torch-spike = [
 requires-dist = [
     { name = "gain-core", editable = "core" },
     { name = "numpy", specifier = ">=2.2" },
+    { name = "numpy", marker = "extra == 'tensorflow'", specifier = "<2.6" },
     { name = "onnxruntime", specifier = ">=1.26" },
     { name = "tensorflow", marker = "extra == 'tensorflow'", specifier = ">=2.18" },
     { name = "torch", marker = "extra == 'torch'", specifier = ">=2.15", index = "https://download.pytorch.org/whl/cpu" },

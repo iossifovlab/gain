@@ -999,8 +999,8 @@ To install the plugin, run the command below. The ``gain-spliceai-annotator`` pa
 The ``gain-spliceai-annotator`` package runs the models with ONNX Runtime.
 To use the ``tensorflow`` backend, install the metapackage
 ``gain-spliceai-annotator-tensorflow`` instead. The metapackage holds no files.
-It requires two packages: ``gain-spliceai-annotator`` of the same version, and
-TensorFlow.
+It requires three packages: ``gain-spliceai-annotator`` of the same version,
+TensorFlow, and NumPy below 2.6. TensorFlow fails on import with NumPy 2.6.
 
 .. code:: bash
 
